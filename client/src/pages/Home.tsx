@@ -23,6 +23,7 @@ import {
   Layers3,
   ListTodo,
   Linkedin,
+  LockKeyhole,
   Mail,
   Menu,
   Mic,
