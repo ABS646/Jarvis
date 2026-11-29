@@ -129,7 +129,7 @@ const chatMessageText = (content: ChatMessage["content"]) => typeof content === 
   : content.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join("\n");
 
 const workspaceRoutes: Record<View, string> = {
-  "Overview": "/",
+  "Overview": "/dashboard",
   "AI Assistant": "/assistant",
   "Tasks & Workflows": "/tasks",
   "Leads & Outreach": "/leads",
