@@ -582,3 +582,200 @@ kbd { padding: 2px 5px; border: 1px solid rgba(119, 177, 207, .24); border-botto
   .chat-focus-mode .jarvis-full-chat-composer .ai-input-row { gap: 2px; }
   .chat-focus-mode .jarvis-full-chat-composer .ai-input-row .primary-action { flex: 0 0 38px; }
 }
+
+
+/* Deep-space palette restoration only — preserve existing component layout. */
+html, body, #root {
+  background: #050a11;
+}
+.chat-focus-mode {
+  background: #050a11 !important;
+  color: #e8f5ff !important;
+}
+.chat-focus-mode .shell-body,
+.chat-focus-mode .shell-main,
+.chat-focus-mode .jarvis-full-chat,
+.chat-focus-mode .ai-conversation {
+  background: #050a11 !important;
+}
+.chat-focus-mode .ai-conversation {
+  border-color: rgba(89, 231, 255, .18) !important;
+  box-shadow: none !important;
+}
+.chat-focus-mode .jarvis-chat-topline,
+.chat-focus-mode .jarvis-full-chat-composer {
+  border-color: rgba(105, 174, 208, .16) !important;
+  background: rgba(5, 12, 21, .96) !important;
+}
+.chat-focus-mode .jarvis-chat-brand h2 { color: #e8f5ff !important; }
+.chat-focus-mode .jarvis-chat-brand .section-eyebrow,
+.chat-focus-mode .jarvis-chat-actions .secondary-action,
+.chat-focus-mode .jarvis-full-chat-composer .ai-attachments,
+.chat-focus-mode .jarvis-full-chat-composer .ai-composer-footer {
+  color: #7491a7 !important;
+}
+.chat-focus-mode .chat-drawer-trigger,
+.chat-focus-mode .chat-profile-trigger {
+  border-color: rgba(89, 231, 255, .3) !important;
+  background: rgba(20, 40, 57, .55) !important;
+  color: #59e7ff !important;
+}
+.chat-focus-mode .jarvis-chat-actions .secondary-action {
+  border-color: rgba(89, 231, 255, .22) !important;
+  background: rgba(15, 32, 46, .65) !important;
+}
+.chat-focus-mode .jarvis-full-chat-messages {
+  background: #050a11 !important;
+  scrollbar-color: rgba(89, 231, 255, .32) transparent;
+}
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble {
+  border-color: rgba(105, 174, 208, .2) !important;
+  background: rgba(11, 22, 36, .92) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16) !important;
+}
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble p { color: #e8f5ff !important; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble > span { color: #7491a7 !important; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble {
+  border-color: rgba(89, 231, 255, .38) !important;
+  background: rgba(22, 75, 98, .38) !important;
+}
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble p,
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble > span { color: #e8f5ff !important; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-avatar {
+  border-color: rgba(89, 231, 255, .3) !important;
+  background: rgba(89, 231, 255, .08) !important;
+  color: #59e7ff !important;
+}
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row {
+  border-color: rgba(89, 231, 255, .3) !important;
+  background: rgba(4, 12, 22, .96) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24) !important;
+}
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row input { color: #e8f5ff !important; }
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row input::placeholder { color: #7491a7 !important; }
+.chat-focus-mode .jarvis-full-chat-composer .secondary-action {
+  background: transparent !important;
+  color: #8daabd !important;
+}
+.chat-focus-mode .jarvis-full-chat-composer .primary-action {
+  border: 1px solid rgba(89, 231, 255, .48) !important;
+  background: #59e7ff !important;
+  color: #04121b !important;
+  box-shadow: 0 0 18px rgba(89, 231, 255, .18) !important;
+}
+.chat-focus-mode .app-sidebar {
+  border-color: rgba(89, 231, 255, .2) !important;
+  background: #07111d !important;
+  color: #e8f5ff !important;
+  box-shadow: 18px 0 55px rgba(0, 0, 0, .5) !important;
+}
+.chat-focus-mode .app-sidebar .sidebar-label,
+.chat-focus-mode .app-sidebar .sidebar-caption,
+.chat-focus-mode .app-sidebar .nav-group-label,
+.chat-focus-mode .drawer-history-heading { color: #7491a7 !important; }
+.chat-focus-mode .app-sidebar .app-nav-item { color: #9ab2c3 !important; }
+.chat-focus-mode .app-sidebar .app-nav-item.active {
+  border-color: rgba(89, 231, 255, .24) !important;
+  background: rgba(42, 126, 153, .2) !important;
+  color: #59e7ff !important;
+}
+.chat-focus-mode .drawer-chat-history,
+.chat-focus-mode .sidebar-footer { border-color: rgba(105, 174, 208, .16) !important; }
+.chat-focus-mode .drawer-history-item.active { background: rgba(89, 231, 255, .08) !important; }
+.chat-focus-mode .drawer-history-open { color: #d8edf5 !important; }
+.chat-focus-mode .drawer-history-open small,
+.chat-focus-mode .drawer-history-delete,
+.chat-focus-mode .drawer-archive-toggle,
+.chat-focus-mode .sidebar-health small,
+.chat-focus-mode .sidebar-profile small { color: #7491a7 !important; }
+.chat-focus-mode .drawer-history-heading button {
+  border-color: rgba(89, 231, 255, .24) !important;
+  background: rgba(15, 32, 46, .7) !important;
+  color: #59e7ff !important;
+}
+.chat-focus-mode .sidebar-health strong,
+.chat-focus-mode .sidebar-profile strong { color: #e8f5ff !important; }
+.chat-focus-mode .sidebar-overlay { background: rgba(0, 0, 0, .62) !important; }
+
+/* The Overview's existing monochrome class also receives the original palette. */
+.jarvis-monochrome .overview-chat-panel,
+.jarvis-monochrome .overview-chat-heading,
+.jarvis-monochrome .overview-chat-messages,
+.jarvis-monochrome .ai-composer,
+.jarvis-monochrome .surface-panel,
+.jarvis-monochrome .status-banner,
+.jarvis-monochrome .overview-date,
+.jarvis-monochrome .metric-tile,
+.jarvis-monochrome .action-card-v2 {
+  border-color: var(--jarvis-line) !important;
+  background: var(--jarvis-panel) !important;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .18) !important;
+}
+.jarvis-monochrome .overview-chat-heading h2,
+.jarvis-monochrome .ai-bubble p,
+.jarvis-monochrome .ai-message.user .ai-bubble p,
+.jarvis-monochrome .surface-panel h2,
+.jarvis-monochrome .metric-tile strong,
+.jarvis-monochrome .status-banner strong,
+.jarvis-monochrome .overview-date strong,
+.jarvis-monochrome .workflow-row strong,
+.jarvis-monochrome .health-rows b,
+.jarvis-monochrome .overview-greeting h1 { color: var(--jarvis-text) !important; }
+.jarvis-monochrome .overview-chat-heading .section-eyebrow,
+.jarvis-monochrome .ai-bubble > span,
+.jarvis-monochrome .overview-chat-hint,
+.jarvis-monochrome .section-eyebrow,
+.jarvis-monochrome .page-kicker,
+.jarvis-monochrome .section-muted,
+.jarvis-monochrome .overview-date span { color: var(--jarvis-cyan) !important; }
+.jarvis-monochrome .ai-avatar,
+.jarvis-monochrome .ai-message.user .ai-avatar {
+  border-color: rgba(89, 231, 255, .3) !important;
+  color: var(--jarvis-cyan) !important;
+  background: rgba(89, 231, 255, .08) !important;
+}
+.jarvis-monochrome .ai-bubble,
+.jarvis-monochrome .ai-message.user .ai-bubble {
+  border-color: rgba(105, 174, 208, .2) !important;
+  background: rgba(10, 25, 38, .88) !important;
+}
+.jarvis-monochrome .ai-input-row,
+.jarvis-monochrome .ai-input-row:focus-within {
+  border-color: var(--jarvis-line-bright) !important;
+  background: rgba(4, 12, 22, .9) !important;
+}
+.jarvis-monochrome .ai-input-row input { color: var(--jarvis-text) !important; }
+.jarvis-monochrome .ai-input-row input::placeholder,
+.jarvis-monochrome .surface-panel p,
+.jarvis-monochrome .workflow-row span,
+.jarvis-monochrome .health-rows span,
+.jarvis-monochrome .metric-tile-detail { color: var(--jarvis-muted) !important; }
+.jarvis-monochrome .primary-action,
+.jarvis-monochrome .secondary-action,
+.jarvis-monochrome .text-action { filter: none !important; }
+.jarvis-monochrome .overview-chat-panel .primary-action {
+  background: var(--jarvis-cyan) !important;
+  color: #04121b !important;
+}
+.jarvis-monochrome .overview-greeting h1 em { color: var(--jarvis-cyan) !important; }
+
+/* Keep the chat canvas painted through mobile browser viewport changes. */
+@media (max-width: 900px) {
+  html, body, #root { min-height: 100%; background: #050a11; }
+  .chat-focus-mode {
+    min-height: 100svh;
+    height: 100dvh;
+    background: #050a11 !important;
+  }
+  .chat-focus-mode .shell-body,
+  .chat-focus-mode .shell-main,
+  .chat-focus-mode .jarvis-full-chat,
+  .chat-focus-mode .ai-conversation {
+    min-height: 0;
+    height: 100%;
+    background: #050a11 !important;
+  }
+  .chat-focus-mode .jarvis-full-chat-composer {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
