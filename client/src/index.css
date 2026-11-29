@@ -398,3 +398,111 @@ kbd { padding: 2px 5px; border: 1px solid rgba(119, 177, 207, .24); border-botto
   .overview-main-column .page-intro h1 { font-size: clamp(27px, 8vw, 38px); }
   .overview-main-column .workflow-row strong, .overview-main-column .workflow-row span { white-space: normal; overflow-wrap: anywhere; }
 }
+
+
+/* Monochrome chat-first command workspace */
+.overview-split.jarvis-monochrome {
+  display: grid;
+  grid-template-columns: minmax(270px, 3fr) minmax(0, 7fr);
+  grid-template-areas:
+    "greeting greeting"
+    "chat dashboard";
+  align-items: start;
+  gap: 16px;
+  max-width: 1800px;
+}
+.jarvis-monochrome .overview-greeting { grid-area: greeting; margin-bottom: 0; }
+.jarvis-monochrome .overview-chat-panel {
+  grid-area: chat;
+  position: sticky;
+  top: 12px;
+  height: calc(100vh - 112px);
+  min-height: 560px;
+  max-height: 920px;
+  border-color: #d1d5db;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, .07);
+}
+.jarvis-monochrome .overview-main-column { grid-area: dashboard; min-width: 0; }
+.jarvis-monochrome .overview-chat-heading,
+.jarvis-monochrome .ai-composer { border-color: #e5e7eb; background: #fff; }
+.jarvis-monochrome .overview-chat-heading h2,
+.jarvis-monochrome .ai-bubble p,
+.jarvis-monochrome .ai-message.user .ai-bubble p { color: #111827; }
+.jarvis-monochrome .overview-chat-heading .section-eyebrow,
+.jarvis-monochrome .ai-bubble > span,
+.jarvis-monochrome .overview-chat-hint { color: #6b7280; }
+.jarvis-monochrome .overview-chat-messages { background: #fff; }
+.jarvis-monochrome .ai-avatar,
+.jarvis-monochrome .ai-message.user .ai-avatar {
+  border-color: #d1d5db;
+  color: #374151;
+  background: #f3f4f6;
+}
+.jarvis-monochrome .ai-bubble,
+.jarvis-monochrome .ai-message.user .ai-bubble {
+  border-color: #e5e7eb;
+  border-radius: 10px;
+  background: #f3f4f6;
+}
+.jarvis-monochrome .ai-input-row,
+.jarvis-monochrome .ai-input-row:focus-within {
+  border-color: #d1d5db;
+  background: #fff;
+  box-shadow: none;
+}
+.jarvis-monochrome .ai-input-row input { color: #111827; }
+.jarvis-monochrome .ai-input-row input::placeholder { color: #9ca3af; }
+.jarvis-monochrome .primary-action,
+.jarvis-monochrome .secondary-action,
+.jarvis-monochrome .text-action { filter: grayscale(1); }
+.jarvis-monochrome .overview-status-row { gap: 10px; }
+.jarvis-monochrome .metric-grid { gap: 10px; }
+.jarvis-monochrome .metric-tile { min-height: 100px; padding: 13px; }
+.jarvis-monochrome .overview-grid,
+.jarvis-monochrome .overview-bottom-grid { gap: 10px; }
+.jarvis-monochrome .surface-panel,
+.jarvis-monochrome .status-banner,
+.jarvis-monochrome .overview-date,
+.jarvis-monochrome .metric-tile,
+.jarvis-monochrome .action-card-v2 {
+  border-color: #e5e7eb;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .045);
+}
+.jarvis-monochrome .section-eyebrow,
+.jarvis-monochrome .page-kicker,
+.jarvis-monochrome .section-muted,
+.jarvis-monochrome .overview-date span { color: #6b7280; }
+.jarvis-monochrome .surface-panel h2,
+.jarvis-monochrome .metric-tile strong,
+.jarvis-monochrome .status-banner strong,
+.jarvis-monochrome .overview-date strong,
+.jarvis-monochrome .workflow-row strong,
+.jarvis-monochrome .health-rows b { color: #111827; }
+.jarvis-monochrome .surface-panel p,
+.jarvis-monochrome .workflow-row span,
+.jarvis-monochrome .health-rows span,
+.jarvis-monochrome .metric-tile-detail { color: #6b7280; }
+.jarvis-monochrome .overview-chat-panel .primary-action { background: #111827; color: #fff; }
+.jarvis-monochrome .overview-greeting h1 { color: #111827; }
+.jarvis-monochrome .overview-greeting h1 em { color: #4b5563; }
+@media (max-width: 820px) {
+  .overview-split.jarvis-monochrome {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "greeting" "chat" "dashboard";
+    gap: 12px;
+  }
+  .jarvis-monochrome .overview-chat-panel {
+    position: relative;
+    top: auto;
+    height: min(560px, 68vh);
+    min-height: 420px;
+    max-height: 560px;
+  }
+}
+@media (max-width: 520px) {
+  .jarvis-monochrome .overview-chat-panel { height: 500px; min-height: 390px; }
+  .jarvis-monochrome .overview-main-column .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
