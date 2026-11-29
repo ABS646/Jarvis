@@ -152,7 +152,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView = { ...Object.fromEntries(Object.entries(workspaceRoutes).map(([view, path]) => [path, view])), "/": "Overview" } as Record<string, View>;
+const routeToView = { ...Object.fromEntries(Object.entries(workspaceRoutes).map(([view, path]) => [path, view])), "/": "AI Assistant" } as Record<string, View>;
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hey Abubakar. I’m here and ready. How are you doing, and what do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
@@ -688,7 +688,10 @@ export default function Home() {
     processingRef.current = true;
     setProcessing(true);
     setLastAction("J.A.R.V.I.S IS THINKING");
-    addLog("info", "Processing command through the J.A.R.V.I.S reasoning core.");
+    addLog("info", "Processing command through the J.A.R.V.I.S reasoning core. No external workflow was started.");
+    addLog("info", "J.A.R.V.I.S reasoning core is analyzing the request...");
+    flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
+    setLastAction("REASONING CORE ACTIVE");
     try {
       const response = await assistantChat.mutateAsync({ messages: nextMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
@@ -697,22 +700,18 @@ export default function Home() {
       setChatHistory(updatedMessages);
       addLog("success", response.message);
       speakAssistant(response.message);
+      addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
+      setProcessing(false);
+      processingRef.current = false;
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
     } catch (error) {
-      // Clearly identified fallback for deployments where the AI provider key is not configured.
-      await new Promise(resolve => window.setTimeout(resolve, 1000));
-      const simulatedReply = "I am online and ready, Abubakar. How can I assist you today?";
-      const assistantMessage: ChatMessage = { role: "assistant", content: simulatedReply };
-      const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
-      chatHistoryRef.current = updatedMessages;
-      setChatHistory(updatedMessages);
-      addLog("wait", "Simulated reply shown because the live AI provider is unavailable.");
-      flash("Demo response", "This is a simulated fallback, not a live AI-generated answer.");
-      setLastAction("DEMO RESPONSE");
-    } finally {
+      const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
+      addLog("error", `Reasoning core error: ${message}`);
       setProcessing(false);
       processingRef.current = false;
+      setLastAction("SYSTEM READY");
+      flash("J.A.R.V.I.S needs attention", "The command was retained. Check the connection and try again.");
     }
   };
 
@@ -837,7 +836,7 @@ export default function Home() {
     </aside>
   );
   const renderOverview = () => (
-    <section className="workspace-page overview-split">
+    <section className="workspace-page overview-split jarvis-monochrome">
       <div className="page-intro overview-intro"><div><span className="page-kicker">OVERVIEW / COMMAND CENTER</span><h1>Good evening, <em>Abubakar.</em></h1><p>J.A.R.V.I.S is available for instructions. Operational telemetry is not configured yet.</p></div><div className="intro-actions"><span className="keyboard-hint"><kbd>/</kbd> Focus assistant</span><button className="secondary-action" onClick={() => { void connectorCatalog.refetch(); void connectorList.refetch(); flash("Status refreshed", "Only verified connector configuration is shown."); }}><RefreshCw size={14} /> Refresh status</button></div></div>
 
       {renderOverviewChat()}
