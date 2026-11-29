@@ -228,10 +228,10 @@ export default function Home() {
   const operator = auth.user ?? { name: "Client preview", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
   const connectorCatalog = trpc.connections.catalog.useQuery();
-  const connectorList = trpc.connections.list.useQuery();
+  const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
   const connectorDisconnect = trpc.connections.disconnect.useMutation();
-  const environmentQuery = trpc.environment.list.useQuery();
+  const environmentQuery = trpc.environment.list.useQuery(undefined, { enabled: !isPublicPreview });
   const environmentUpdate = trpc.environment.update.useMutation({
     onSuccess: async result => {
       await environmentQuery.refetch();
@@ -243,13 +243,13 @@ export default function Home() {
     onError: error => flash("API Vault update failed", error.message),
   });
   const environmentRemove = trpc.environment.remove.useMutation({ onSuccess: async (_result, variables) => { await environmentQuery.refetch(); await activityQuery.refetch(); flash("Credential removed", `${variables.name} was removed from your API Vault.`); }, onError: error => flash("Credential could not be removed", error.message) });
-  const activityQuery = trpc.workflows.activity.list.useQuery();
+  const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview });
   const activityRecord = trpc.workflows.activity.record.useMutation({ onSuccess: () => void activityQuery.refetch() });
-  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery();
+  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview });
   const workflowTaskCreate = trpc.workflows.tasks.create.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); setNewTaskTitle(""); setNewTaskDetail(""); flash("Task saved", "The task was persisted to your workspace."); }, onError: error => flash("Task could not be saved", error.message) });
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
   const workflowTaskDelete = trpc.workflows.tasks.delete.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); flash("Task deleted", "The task was removed from your workspace."); }, onError: error => flash("Task could not be deleted", error.message) });
-  const approvalsQuery = trpc.workflows.approvals.list.useQuery();
+  const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview });
   const approvalDecide = trpc.workflows.approvals.decide.useMutation({
     onSuccess: async () => {
       await approvalsQuery.refetch();
@@ -877,6 +877,7 @@ export default function Home() {
 
   return (
     <div className={`jarvis-shell ${isPublicPreview ? "public-preview" : ""}`}>
+      {isPublicPreview && <style>{`.public-preview .shell-main button, .public-preview .shell-main input, .public-preview .shell-main textarea, .public-preview .shell-main select { pointer-events: none !important; opacity: .55 !important; }`}</style>}
       <div className="shell-ambient shell-ambient-one" /><div className="shell-ambient shell-ambient-two" />
       <header className="app-topbar"><div className="topbar-left"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button><AppMark /><span className="topbar-rule" /><div className="topbar-breadcrumb"><span>OPERATIONS CONSOLE</span><strong>/</strong><span>{view.toUpperCase()}</span></div></div><div className="topbar-right"><div className="topbar-clock"><strong>{formatTime()}</strong><span>{formatDate()}</span></div><StatusPill tone={isPublicPreview ? "warning" : "online"}>{isPublicPreview ? "Public preview · read only" : "Session active"}</StatusPill><button className="topbar-icon-button" aria-label="Open approvals" onClick={() => navigateTo("Approval Center")}><Bell size={17} /><span>{approvals.length}</span></button><button className="topbar-avatar" aria-label="Open operator profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button></div></header>
       <div className="shell-body"><aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}><div className="sidebar-head"><div><span className="sidebar-label">J.A.R.V.I.S</span><span className="sidebar-caption">Command platform</span></div><button className="sidebar-collapse" aria-label="Collapse sidebar" onClick={() => setSidebarCollapsed(previous => !previous)}><ChevronRight size={16} /></button></div><nav className="app-nav" aria-label="Primary navigation">{(["Workspace", "Operations", "System"] as const).map(group => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>{workspaceNav.filter(item => item.group === group).map(item => { const Icon = item.icon; const active = item.label === view; return <button className={`app-nav-item ${active ? "active" : ""}`} key={item.label} onClick={() => navigateTo(item.label)}><Icon size={17} /><span>{item.label}</span>{item.label === "Approval Center" && approvals.length > 0 && <b>{approvals.length}</b>}</button>; })}</div>)}</nav><div className="sidebar-footer"><div className="sidebar-health"><span className="status-dot" /><div><strong>TELEMETRY UNVERIFIED</strong><small>Last checked {formatTime()}</small></div></div><button className="sidebar-profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}><span className="sidebar-profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{operator.name || "CEO"}</strong><small>{operator.email || "Operator"}</small></span><ChevronRight size={14} /></button></div></aside>{sidebarOpen && <button className="sidebar-overlay" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
