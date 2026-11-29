@@ -779,3 +779,99 @@ html, body, #root {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
 }
+
+
+/* Mobile navigation drawer: contained width and non-overlapping vertical sections. */
+.chat-focus-mode .app-sidebar {
+  width: min(340px, calc(100vw - 48px)) !important;
+  max-width: calc(100vw - 48px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.chat-focus-mode .app-sidebar.open {
+  width: min(340px, calc(100vw - 48px)) !important;
+  max-width: calc(100vw - 48px);
+}
+.chat-focus-mode .app-sidebar .sidebar-head,
+.chat-focus-mode .app-sidebar .app-nav,
+.chat-focus-mode .app-sidebar .sidebar-footer {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.chat-focus-mode .app-sidebar .app-nav {
+  min-height: 0;
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-focus-mode .app-sidebar .drawer-chat-history {
+  flex: 1 1 auto;
+  min-height: 90px;
+  max-height: 28dvh;
+  overflow: hidden;
+}
+.chat-focus-mode .app-sidebar .drawer-history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-focus-mode .app-sidebar .sidebar-footer {
+  margin-top: auto;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.chat-focus-mode .app-sidebar .sidebar-health {
+  min-width: 0;
+  gap: 8px;
+}
+.chat-focus-mode .app-sidebar .sidebar-health > div {
+  min-width: 0;
+}
+.chat-focus-mode .app-sidebar .sidebar-health strong,
+.chat-focus-mode .app-sidebar .sidebar-health small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.chat-focus-mode .app-sidebar .sidebar-profile {
+  min-width: 0;
+}
+.chat-focus-mode .app-sidebar .sidebar-profile > span:nth-child(2) {
+  min-width: 0;
+  overflow: hidden;
+}
+.chat-focus-mode .app-sidebar .sidebar-profile strong,
+.chat-focus-mode .app-sidebar .sidebar-profile small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-focus-mode .sidebar-overlay { z-index: 115; }
+.chat-focus-mode .app-sidebar { z-index: 120; }
+
+/* Overview is a concise operations summary; AI chat stays on its own page. */
+.overview-split.jarvis-monochrome {
+  display: block;
+  width: 100%;
+  max-width: 1700px;
+}
+.jarvis-monochrome .overview-main-column { width: 100%; }
+.jarvis-monochrome .overview-chat-panel { display: none; }
+.jarvis-monochrome .overview-main-column .metric-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.overview-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px;
+}
+@media (max-width: 700px) {
+  .jarvis-monochrome .overview-main-column .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .jarvis-monochrome .overview-main-column .overview-grid,
+  .jarvis-monochrome .overview-main-column .overview-bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
