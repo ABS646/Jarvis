@@ -506,3 +506,79 @@ kbd { padding: 2px 5px; border: 1px solid rgba(119, 177, 207, .24); border-botto
   .jarvis-monochrome .overview-chat-panel { height: 500px; min-height: 390px; }
   .jarvis-monochrome .overview-main-column .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* Full-screen chat with an edge-swipe navigation drawer */
+.chat-focus-mode { min-height: 100dvh; height: 100dvh; overflow: hidden; background: #f7f7f7; color: #171717; }
+.chat-focus-mode::before, .chat-focus-mode .shell-ambient { display: none; }
+.chat-focus-mode .app-topbar { display: none; }
+.chat-focus-mode .shell-body { height: 100dvh; min-height: 100dvh; }
+.chat-focus-mode .shell-main { width: 100%; height: 100dvh; min-height: 0; padding: 0; overflow: hidden; }
+.chat-focus-mode .shell-footer, .chat-focus-mode .mobile-page-bar { display: none; }
+.chat-focus-mode .jarvis-full-chat { display: flex; width: 100%; height: 100%; max-width: none; min-height: 0; margin: 0; padding: 0; }
+.chat-focus-mode .ai-conversation { display: flex; width: 100%; height: 100%; min-height: 0; flex-direction: column; border: 0; border-radius: 0; background: #fff; box-shadow: none; }
+.chat-focus-mode .jarvis-chat-topline { min-height: 70px; flex: 0 0 auto; padding: 12px 22px; border-bottom: 1px solid #e5e5e5; background: #fff; }
+.chat-focus-mode .jarvis-chat-brand, .chat-focus-mode .jarvis-chat-actions { display: flex; align-items: center; gap: 13px; }
+.chat-focus-mode .jarvis-chat-brand h2 { max-width: min(48vw, 520px); overflow: hidden; color: #171717; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-focus-mode .jarvis-chat-brand .section-eyebrow { color: #777; }
+.chat-focus-mode .chat-drawer-trigger, .chat-focus-mode .chat-profile-trigger { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid #e5e5e5; border-radius: 50%; background: #fff; color: #222; }
+.chat-focus-mode .chat-profile-trigger { border-color: #222; background: #222; color: #fff; font-size: 12px; font-weight: 600; }
+.chat-focus-mode .jarvis-chat-actions .secondary-action { min-height: 34px; border-color: #e5e5e5; background: #fff; color: #333; }
+.chat-focus-mode .jarvis-full-chat-messages { width: min(100%, 920px); margin: 0 auto; padding: 30px 28px 36px; flex: 1; gap: 22px; background: #fff; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message { max-width: 100%; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble { max-width: min(78%, 720px); border: 1px solid #e7e7e7; border-radius: 16px; background: #f4f4f4; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble p { color: #171717; font-size: 14px; line-height: 1.65; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-bubble > span { color: #777; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user { justify-content: flex-end; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble { border-color: #222; background: #222; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble p,
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user .ai-bubble > span { color: #fff; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-avatar { border: 1px solid #ddd; background: #f1f1f1; color: #222; }
+.chat-focus-mode .jarvis-full-chat-composer { width: min(100%, 920px); margin: 0 auto; padding: 12px 24px max(16px, env(safe-area-inset-bottom)); border: 0; background: #fff; }
+.chat-focus-mode .jarvis-full-chat-composer .ai-attachments { color: #777; }
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row { min-height: 54px; padding: 7px 8px 7px 16px; border: 1px solid #d9d9d9; border-radius: 28px; background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.05); }
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row input { color: #171717; font-size: 14px; }
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row input::placeholder { color: #888; }
+.chat-focus-mode .jarvis-full-chat-composer .secondary-action { min-width: 38px; padding: 0; border-color: transparent; background: transparent; color: #333; }
+.chat-focus-mode .jarvis-full-chat-composer .primary-action { min-width: 40px; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 50%; background: #222; color: #fff; filter: none; }
+.chat-focus-mode .jarvis-full-chat-composer .primary-action span { display: none; }
+.chat-focus-mode .jarvis-full-chat-composer .ai-composer-footer { color: #888; }
+.chat-focus-mode .app-sidebar { position: fixed; z-index: 120; top: 0; bottom: 0; left: 0; width: min(330px, 86vw); height: 100dvh; max-height: 100dvh; padding: 20px 14px max(18px, env(safe-area-inset-bottom)); flex: none; overflow: hidden; border-right: 1px solid #ddd; background: #fff; box-shadow: 18px 0 55px rgba(0,0,0,.12); color: #171717; transform: translateX(-105%); transition: transform .24s ease; }
+.chat-focus-mode .app-sidebar.open { width: min(330px, 86vw); flex-basis: auto; transform: translateX(0); }
+.chat-focus-mode .app-sidebar .sidebar-label,
+.chat-focus-mode .app-sidebar .sidebar-caption,
+.chat-focus-mode .app-sidebar .nav-group-label { color: #555; }
+.chat-focus-mode .app-sidebar .app-nav-item { color: #333; }
+.chat-focus-mode .app-sidebar .app-nav-item.active { border-color: #ddd; background: #f2f2f2; color: #111; }
+.chat-focus-mode .app-sidebar .sidebar-collapse { display: none; }
+.chat-focus-mode .sidebar-overlay { position: fixed; z-index: 110; inset: 0; display: block; border: 0; background: rgba(0,0,0,.35); }
+.chat-focus-mode .drawer-chat-history { display: flex; min-height: 0; flex: 1; flex-direction: column; margin: 14px 0; padding-top: 12px; border-top: 1px solid #e5e5e5; }
+.chat-focus-mode .drawer-history-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 8px; color: #777; font: 600 10px 'IBM Plex Mono', monospace; letter-spacing: .1em; }
+.chat-focus-mode .drawer-history-heading button { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #222; }
+.chat-focus-mode .drawer-history-list { min-height: 0; overflow-y: auto; }
+.chat-focus-mode .drawer-history-item { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 8px; }
+.chat-focus-mode .drawer-history-item.active { background: #f2f2f2; }
+.chat-focus-mode .drawer-history-open { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; padding: 9px; border: 0; background: transparent; color: #222; text-align: left; }
+.chat-focus-mode .drawer-history-open strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-focus-mode .drawer-history-open small { color: #888; font-size: 10px; }
+.chat-focus-mode .drawer-history-delete { display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: transparent; color: #777; }
+.chat-focus-mode .drawer-archive-toggle { margin: 8px 10px 0; padding: 8px 0; border: 0; background: transparent; color: #666; text-align: left; font-size: 11px; }
+.chat-focus-mode .sidebar-footer { border-top-color: #e5e5e5; }
+.chat-focus-mode .sidebar-health strong,
+.chat-focus-mode .sidebar-profile strong { color: #222; }
+.chat-focus-mode .sidebar-health small,
+.chat-focus-mode .sidebar-profile small { color: #777; }
+@media (max-width: 600px) {
+  .chat-focus-mode .jarvis-chat-topline { min-height: 62px; padding: 9px 12px; }
+  .chat-focus-mode .jarvis-chat-brand { gap: 9px; }
+  .chat-focus-mode .jarvis-chat-brand h2 { max-width: 42vw; font-size: 13px; }
+  .chat-focus-mode .jarvis-chat-actions { gap: 6px; }
+  .chat-focus-mode .jarvis-chat-actions .secondary-action { width: 34px; min-width: 34px; padding: 0; font-size: 0; }
+  .chat-focus-mode .jarvis-chat-actions .secondary-action svg { width: 15px; }
+  .chat-focus-mode .chat-profile-trigger { width: 34px; height: 34px; }
+  .chat-focus-mode .jarvis-full-chat-messages { padding: 22px 13px; }
+  .chat-focus-mode .jarvis-full-chat-messages .ai-bubble { max-width: 88%; }
+  .chat-focus-mode .jarvis-full-chat-composer { padding: 8px 10px max(12px, env(safe-area-inset-bottom)); }
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row { gap: 2px; }
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row .primary-action { flex: 0 0 38px; }
+}
