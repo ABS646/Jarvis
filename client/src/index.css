@@ -582,3 +582,82 @@ kbd { padding: 2px 5px; border: 1px solid rgba(119, 177, 207, .24); border-botto
   .chat-focus-mode .jarvis-full-chat-composer .ai-input-row { gap: 2px; }
   .chat-focus-mode .jarvis-full-chat-composer .ai-input-row .primary-action { flex: 0 0 38px; }
 }
+
+
+/* Stable ChatGPT-style conversation viewport: no page dragging, transcript-only scrolling */
+.chat-focus-mode,
+.chat-focus-mode html,
+.chat-focus-mode body,
+html:has(.chat-focus-mode),
+body:has(.chat-focus-mode) {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+.chat-focus-mode {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: pan-x;
+}
+.chat-focus-mode .shell-body,
+.chat-focus-mode .shell-main,
+.chat-focus-mode .jarvis-full-chat,
+.chat-focus-mode .ai-conversation {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+.chat-focus-mode .shell-body { display: block; }
+.chat-focus-mode .shell-main { display: flex; flex-direction: column; padding: 0; }
+.chat-focus-mode .jarvis-full-chat { flex: 1 1 auto; }
+.chat-focus-mode .ai-conversation { flex: 1 1 auto; }
+.chat-focus-mode .jarvis-chat-topline { flex: 0 0 64px; min-height: 64px; max-height: 64px; align-items: center; }
+.chat-focus-mode .jarvis-full-chat-messages {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-gutter: stable;
+}
+.chat-focus-mode .jarvis-full-chat-composer {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  width: min(100%, 920px);
+  max-height: 35dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+.chat-focus-mode .jarvis-full-chat-composer .ai-input-row {
+  flex: 0 0 auto;
+}
+.chat-focus-mode .jarvis-full-chat-messages .ai-message { width: 100%; flex: 0 0 auto; }
+.chat-focus-mode .jarvis-full-chat-messages .ai-message.user { align-self: flex-end; }
+.chat-focus-mode .sidebar-overlay { touch-action: pan-y; }
+.chat-focus-mode .app-sidebar { overscroll-behavior: contain; }
+@media (max-width: 600px) {
+  .chat-focus-mode .jarvis-chat-topline { flex-basis: 58px; min-height: 58px; max-height: 58px; }
+  .chat-focus-mode .jarvis-full-chat-messages { padding: 18px 12px; }
+  .chat-focus-mode .jarvis-full-chat-composer { width: 100%; max-height: 40dvh; }
+}
+@supports (height: 100dvh) {
+  .chat-focus-mode,
+  .chat-focus-mode .shell-body,
+  .chat-focus-mode .shell-main { height: 100dvh; }
+}

@@ -789,7 +789,7 @@ export default function Home() {
           <div className="jarvis-chat-actions">
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
-            <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
+            
           </div>
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
