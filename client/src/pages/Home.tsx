@@ -674,15 +674,6 @@ export default function Home() {
     const trimmed = text.trim();
     if (!trimmed || processingRef.current) return;
     setCommand("");
-    if (!attachments.length && /^(hi|hii|hey|hello|good morning|good afternoon|good evening)[!.?\s]*$/i.test(trimmed)) {
-      const nextMessages: ChatMessage[] = [...chatHistoryRef.current, { role: "user" as const, content: trimmed }, { role: "assistant" as const, content: "Hey Abubakar! I’m here and ready. How are you doing, and what do we have today?" }].slice(-24);
-      chatHistoryRef.current = nextMessages;
-      setChatHistory(nextMessages);
-      setHistory(previous => [trimmed, ...previous].slice(0, 5));
-      addLog("user", trimmed);
-      speakAssistant("Hey Abubakar! I’m here and ready. How are you doing, and what do we have today?");
-      return;
-    }
     setHistory(prev => [trimmed, ...prev].slice(0, 5));
     addLog("user", trimmed);
     const attachmentSummary = attachments.length ? `\n\n[Evidence attached: ${attachments.map(item => `${item.name} (${item.type})`).join(", ")}]` : "";
