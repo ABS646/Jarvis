@@ -77,6 +77,17 @@ export function useAuth(_options?: UseAuthOptions) {
     setSessionVersion(v => v + 1);
     const sessionCheck = await meQuery.refetch();
     if (sessionCheck.error || !sessionCheck.data) {
+      let supabaseIdentityVerified = false;
+      try {
+        const identityResponse = await fetch(url + "/auth/v1/user", {
+          headers: { apikey: key, Authorization: "Bearer " + data.access_token },
+        });
+        if (identityResponse.ok) {
+          const identity = await identityResponse.json();
+          supabaseIdentityVerified = typeof identity.id === "string" && identity.id.length > 0;
+        }
+      } catch { /* Use the application profile error below when Supabase cannot verify the token. */ }
+      if (supabaseIdentityVerified) return "Signed in successfully. Dashboard database features may need separate configuration.";
       try {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem("jarvis-supabase-refresh-token");

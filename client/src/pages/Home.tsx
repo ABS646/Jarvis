@@ -109,13 +109,13 @@ type Connection = {
 
 type ChatContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
-  | { type: "file_url"; file_url: { url: string; mime_type?: string } };
+  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high"; filename?: string } }
+  | { type: "file_url"; file_url: { url: string; mime_type?: string; filename?: string } };
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[] };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
-type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
+type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean; conversationToken?: string; pending?: boolean };
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const readBlobAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
@@ -174,7 +174,7 @@ const initialConnections: Connection[] = [
   { id: "linkedin", label: "LinkedIn", description: "Lead discovery & prospect lists", meta: "No supported adapter configured", status: "Setup required", icon: Linkedin, tone: "blue" },
   { id: "apify", label: "Apify", description: "Actor runs & lead discovery", meta: "API token required", status: "Setup required", icon: Code2, tone: "amber" },
   { id: "n8n", label: "n8n", description: "Workflow orchestration & webhooks", meta: "Webhook URL required · execution adapter pending", status: "Setup required", icon: Network, tone: "violet" },
-  { id: "openai", label: "Managed reasoning", description: "Reasoning, copy & structured output", meta: "Provided by the application runtime", status: "Connected", icon: Sparkles, tone: "mint" },
+  { id: "openai", label: "Manus AI", description: "Private agent tasks & conversational reasoning", meta: "Server-side API key required; live health is not probed", status: "Setup required", icon: Sparkles, tone: "mint" },
   { id: "video", label: "Video stack", description: "Generate, review & publish content", meta: "No video provider configured", status: "Setup required", icon: Video, tone: "amber" },
 ];
 
@@ -191,7 +191,7 @@ const connectionRequirements: Record<string, string> = {
   linkedin: "LinkedIn developer app + approved OAuth scopes required",
   apify: "Save APIFY_API_TOKEN in the API Vault",
   n8n: "Save N8N_API_KEY and N8N_WEBHOOK_URL in Settings → API Vault",
-  openai: "Managed by J.A.R.V.I.S · no separate connection needed",
+  openai: "Set MANUS_API_KEY in the Vercel server environment; do not put it in the browser API Vault",
   video: "Video provider adapters are not configured yet",
 };
 
@@ -226,8 +226,10 @@ function StatusPill({ children, tone = "online" }: { children: React.ReactNode; 
 export default function Home() {
   const auth = useAuth();
   const isPublicPreview = !auth.user;
-  const operator = auth.user ?? { name: "Client preview", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
+  const [hasSupabaseSession, setHasSupabaseSession] = useState(() => { try { return Boolean(window.localStorage.getItem("jarvis-supabase-access-token")); } catch { return false; } });
+  const operator = auth.user ?? { name: hasSupabaseSession ? "Abubakar" : "Client preview", email: "", role: "guest", loginMethod: hasSupabaseSession ? "Supabase session" : "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
+  const assistantStatus = trpc.assistant.status.useMutation();
   const connectorCatalog = trpc.connections.catalog.useQuery();
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
@@ -282,12 +284,19 @@ export default function Home() {
   const [lastAction, setLastAction] = useState("SYSTEM READY");
   const [notification, setNotification] = useState<{ title: string; detail: string } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
   const [profileName, setProfileName] = useState("");
   const [environmentValues, setEnvironmentValues] = useState({ OPENAI_API_KEY: "", APIFY_API_TOKEN: "", N8N_API_KEY: "", N8N_WEBHOOK_URL: "" });
   const [environmentSaveMessage, setEnvironmentSaveMessage] = useState("");
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
   const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const [conversationToken, setConversationToken] = useState<string | undefined>(() => loadChatSessions()[0]?.conversationToken);
+  const [awaitingManusResult, setAwaitingManusResult] = useState(() => Boolean(loadChatSessions()[0]?.pending));
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [voiceCallMode, setVoiceCallMode] = useState(false);
@@ -317,16 +326,16 @@ export default function Home() {
       const firstUserMessage = chatMessageText(chatHistory.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "") || "New command session";
       const persistedMessages = chatHistory.map(message => ({ ...message, content: chatMessageText(message.content) }));
       const updated = previous.some(session => session.id === currentChatId)
-        ? previous.map(session => session.id === currentChatId ? { ...session, title: session.title === "New command session" ? firstUserMessage.slice(0, 46) : session.title, updatedAt: Date.now(), messages: persistedMessages } : session)
-        : [{ id: currentChatId, title: firstUserMessage.slice(0, 46), updatedAt: Date.now(), messages: persistedMessages }, ...previous];
+        ? previous.map(session => session.id === currentChatId ? { ...session, title: session.title === "New command session" ? firstUserMessage.slice(0, 46) : session.title, updatedAt: Date.now(), messages: persistedMessages, conversationToken, pending: awaitingManusResult } : session)
+        : [{ id: currentChatId, title: firstUserMessage.slice(0, 46), updatedAt: Date.now(), messages: persistedMessages, conversationToken, pending: awaitingManusResult }, ...previous];
       window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(updated.slice(0, 12)));
       return updated.slice(0, 12);
     });
-  }, [chatHistory, currentChatId]);
+  }, [chatHistory, currentChatId, conversationToken, awaitingManusResult]);
 
   useEffect(() => {
     setConnections(previous => previous.map(connection => {
-      if (connection.id === "openai") return { ...connection, status: "Setup required", meta: "Application-managed model route; live health is not probed. Vault OpenAI key is not yet used for chat." };
+      if (connection.id === "openai") return { ...connection, status: "Setup required", meta: "Manus task route; server environment required. Live API health is not probed." };
       if (connection.id === "video") return { ...connection, status: "Setup required", meta: "No video provider adapter is configured" };
       const catalogRecord = connectorCatalog.data?.find(item => item.provider === connection.id);
       const record = connectorList.data?.find(item => item.provider === connection.id);
@@ -484,15 +493,21 @@ export default function Home() {
   };
 
   const startNewChat = () => {
+    if (processingRef.current) { flash("Response in progress", "Wait for J.A.R.V.I.S to finish or check the current task before switching chats."); return; }
     const id = `chat-${Date.now()}`;
     setCurrentChatId(id);
+    setConversationToken(undefined);
+    setAwaitingManusResult(false);
     chatHistoryRef.current = [welcomeMessage];
     setChatHistory([welcomeMessage]);
     flash("New chat ready", "Past conversations remain available in memory.");
   };
 
   const openChat = (session: ChatSession) => {
+    if (processingRef.current) { flash("Response in progress", "Wait for J.A.R.V.I.S to finish or check the current task before switching chats."); return; }
     setCurrentChatId(session.id);
+    setConversationToken(session.conversationToken);
+    setAwaitingManusResult(Boolean(session.pending));
     chatHistoryRef.current = session.messages;
     setChatHistory(session.messages);
     flash("Chat restored", session.title);
@@ -512,6 +527,7 @@ export default function Home() {
   };
 
   const deleteChat = (session: ChatSession) => {
+    if (session.id === currentChatId && processingRef.current) { flash("Response in progress", "Wait for J.A.R.V.I.S to finish before deleting this chat."); return; }
     const nextSessions = chatSessions.filter(item => item.id !== session.id);
     setChatSessions(nextSessions);
     window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
@@ -668,12 +684,87 @@ export default function Home() {
     });
   };
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.type.startsWith("image/")
-    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
-    : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type } };
+    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto", filename: attachment.name } }
+    : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type, filename: attachment.name } };
 
+  const pollForManusResult = async (token: string) => {
+    for (let attempt = 0; attempt < 45; attempt += 1) {
+      if (attempt > 0) await new Promise(resolve => window.setTimeout(resolve, 4_000));
+      const result = await assistantStatus.mutateAsync({ conversationToken: token });
+      if (result.status === "pending") continue;
+      if (result.status === "complete" || result.status === "waiting" || result.status === "error") {
+        const assistantMessage: ChatMessage = { role: "assistant", content: result.message };
+        const updatedMessages = [...chatHistoryRef.current, assistantMessage].slice(-24);
+        chatHistoryRef.current = updatedMessages;
+        setChatHistory(updatedMessages);
+        if (result.status === "complete") {
+          addLog("success", result.message);
+          speakAssistant(result.message);
+          addLog("success", "J.A.R.V.I.S has completed its response. No external action was approved or executed by this chat.");
+          setAwaitingManusResult(false);
+          flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
+        } else if (result.status === "waiting") {
+          addLog(result.kind === "approval" ? "wait" : "info", result.message);
+          setAwaitingManusResult(false);
+          flash(result.kind === "approval" ? "Review required in Manus" : "J.A.R.V.I.S needs your reply", result.kind === "approval" ? "No pending action was approved or executed." : "Reply in this chat to continue the conversation.");
+        } else {
+          addLog("error", `Manus task error: ${result.message}`);
+          setAwaitingManusResult(false);
+          flash("J.A.R.V.I.S needs attention", result.message);
+        }
+        return;
+      }
+    }
+    const pendingMessage: ChatMessage = { role: "assistant", content: "I’m still working on that request. Your conversation is saved; select ‘Check status’ to see when I’ve finished." };
+    const updatedMessages = [...chatHistoryRef.current, pendingMessage].slice(-24);
+    chatHistoryRef.current = updatedMessages;
+    setChatHistory(updatedMessages);
+    setAwaitingManusResult(true);
+    flash("J.A.R.V.I.S is still working", "Your task remains private and can be checked again from this chat.");
+  };
+
+  const checkManusStatus = async () => {
+    if (!conversationToken || processingRef.current) return;
+    processingRef.current = true;
+    setProcessing(true);
+    try {
+      await pollForManusResult(conversationToken);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The Manus task status could not be checked.";
+      flash("Status check failed", message);
+    } finally {
+      setProcessing(false);
+      processingRef.current = false;
+    }
+  };
+
+  const signInOperator = async () => {
+    if (!loginEmail.trim() || !loginPassword) {
+      setLoginError("Enter the email address and password for your existing Supabase account.");
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError("");
+    try {
+      const result = await auth.signIn(loginEmail.trim(), loginPassword);
+      setHasSupabaseSession(true);
+      setLoginOpen(false);
+      setLoginPassword("");
+      flash("Supabase session verified", result);
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Sign-in could not be completed.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+  const signOutOperator = async () => {
+    await auth.logout();
+    setHasSupabaseSession(false);
+    setLoginPassword("");
+  };
   const submitText = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || processingRef.current) return;
+    if (!trimmed || processingRef.current || awaitingManusResult) return;
     setCommand("");
     setHistory(prev => [trimmed, ...prev].slice(0, 5));
     addLog("user", trimmed);
@@ -693,25 +784,25 @@ export default function Home() {
     flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
-      const response = await assistantChat.mutateAsync({ messages: nextMessages });
-      const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
-      const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
-      chatHistoryRef.current = updatedMessages;
-      setChatHistory(updatedMessages);
-      addLog("success", response.message);
-      speakAssistant(response.message);
-      addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
+      const messagesForRequest = conversationToken
+        ? [nextMessages[nextMessages.length - 1]]
+        : nextMessages.map((message, index) => index === nextMessages.length - 1
+          ? message
+          : { ...message, content: chatMessageText(message.content) || "[Earlier attachment omitted; reattach it if needed.]" });
+      const response = await assistantChat.mutateAsync({ messages: messagesForRequest, ...(conversationToken ? { conversationToken } : {}) });
+      setConversationToken(response.conversationToken);
+      setAwaitingManusResult(true);
+      await pollForManusResult(response.conversationToken);
       setProcessing(false);
       processingRef.current = false;
       setLastAction("SYSTEM READY");
-      flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
-      addLog("error", `Reasoning core error: ${message}`);
+      addLog("error", `Manus assistant error: ${message}`);
       setProcessing(false);
       processingRef.current = false;
       setLastAction("SYSTEM READY");
-      flash("J.A.R.V.I.S needs attention", "The command was retained. Check the connection and try again.");
+      flash("J.A.R.V.I.S needs attention", message);
     }
   };
 
@@ -740,7 +831,7 @@ export default function Home() {
     if (!connection) return;
     if (id === "apify" || id === "n8n") { navigateTo("Settings"); flash("API Vault", "Add or update the provider credentials in Settings."); return; }
     if (id === "openai" || id === "video") {
-      flash(connection.label, id === "openai" ? "This capability is provided by the application-managed runtime; the saved OpenAI key is not active for chat yet." : "No video provider adapter is configured, so there is nothing to connect.");
+      flash(connection.label, id === "openai" ? "J.A.R.V.I.S chat uses the server-side Manus API key. Add MANUS_API_KEY in Vercel Environment Variables; no other AI provider is used as a fallback." : "No video provider adapter is configured, so there is nothing to connect.");
       return;
     }
     if (connection.status === "Connected") {
@@ -788,6 +879,7 @@ export default function Home() {
           </div>
           <div className="jarvis-chat-actions">
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
+            {!auth.user && <button className="secondary-action" onClick={() => { setLoginError(""); setLoginOpen(true); }}><LockKeyhole size={14} /><span>{hasSupabaseSession ? "Session ready" : "Sign in"}</span></button>}
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
             <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
           </div>
@@ -796,6 +888,7 @@ export default function Home() {
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
+        {awaitingManusResult && !processing && <div className="ai-composer-footer"><span>J.A.R.V.I.S is still working on this private task.</span><button className="secondary-action" onClick={() => void checkManusStatus()} disabled={assistantStatus.isPending}><RefreshCw size={13} /> Check status</button></div>}
         <div className="ai-composer jarvis-full-chat-composer">
           <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach evidence, files, or a voice note</span>}</div>
           <div className="ai-input-row">
@@ -803,7 +896,7 @@ export default function Home() {
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
             <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.csv,.json,.xml,.html,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
-            <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
+            <button className="primary-action" onClick={submitCommand} disabled={processing || awaitingManusResult || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
           <div className="ai-composer-footer"><span>{voiceSupported ? "Voice input ready" : "Voice input available in supported browsers"}</span><button onClick={toggleVoiceNote}><Radio size={12} /> {recordingVoiceNote ? "Stop note" : "Voice note"}</button><button onClick={toggleVoiceCall}>{voiceCallMode ? <PhoneOff size={12} /> : <Phone size={12} />} {voiceCallMode ? "End call" : "Voice call"}</button></div>
         </div>
@@ -826,10 +919,11 @@ export default function Home() {
         ))}
         {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
       </div>
+      {awaitingManusResult && !processing && <button className="secondary-action" onClick={() => void checkManusStatus()} disabled={assistantStatus.isPending}><RefreshCw size={13} /> Check J.A.R.V.I.S status</button>}
       <div className="ai-composer overview-chat-composer">
         <div className="ai-input-row">
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
-          <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
+          <button className="primary-action" onClick={submitCommand} disabled={processing || awaitingManusResult || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
         </div>
         <p className="overview-chat-hint">Enter to send · External actions remain approval-gated</p>
       </div>
@@ -889,7 +983,7 @@ export default function Home() {
   };
 
   const renderSettings = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">SETTINGS</span><h1>Keep the system <em>yours.</em></h1><p>Manage your operator profile, workspace preferences, and safety posture.</p></div><StatusPill>Protected session</StatusPill></div><div className="settings-grid"><div className="surface-panel settings-card"><div className="settings-card-head"><div className="settings-avatar">{(operator.name ?? "CEO").split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><span className="section-eyebrow">OPERATOR PROFILE</span><h2>{operator.name || "CEO"}</h2><p>{auth.user?.email || "Authenticated operator"}</p></div><button className="secondary-action" onClick={() => setProfileOpen(true)}><Settings2 size={14} /> Edit profile</button></div><div className="settings-detail-grid"><div><span>Role</span><strong>{auth.user?.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Login method</span><strong>{auth.user?.loginMethod || "Manus account"}</strong></div><div><span>Account ID</span><strong>{auth.user?.openId.slice(0, 12)}…</strong></div></div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SAFETY POSTURE</span><h2>Guardrails</h2></div><ShieldCheck size={18} /></div><div className="settings-toggle-list"><div><span><LockKeyhole size={15} /><span><strong>Approval required</strong><small>External actions wait for your decision.</small></span></span><span className="toggle-state on">ON</span></div><div><span><Volume2 size={15} /><span><strong>Voice replies</strong><small>Text chat is the default. Enable this only when you want J.A.R.V.I.S to speak.</small></span></span><button className={`toggle-state ${voiceRepliesEnabled ? "on" : "off"}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? "ON" : "OFF"}</button></div><div><span><Bell size={15} /><span><strong>Live notifications</strong><small>Keep approval and system signals visible.</small></span></span><span className="toggle-state on">ON</span></div></div></div><div className="surface-panel settings-card vault-card"><div className="panel-heading"><div><span className="section-eyebrow">API VAULT / SYSTEM ENVIRONMENT</span><h2>Secure configuration</h2></div><KeyRound size={18} /></div><p>Values are encrypted on the server and never returned to the browser in plaintext. OpenAI keys can be stored here; the assistant currently uses the application-managed model runtime until direct OpenAI routing is enabled.</p><label className="profile-field"><span>OPENAI_API_KEY</span><input type="password" value={environmentValues.OPENAI_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, OPENAI_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "OPENAI_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>APIFY_API_TOKEN</span><input type="password" value={environmentValues.APIFY_API_TOKEN} onChange={event => setEnvironmentValues(previous => ({ ...previous, APIFY_API_TOKEN: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "APIFY_API_TOKEN")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_API_KEY</span><input type="password" value={environmentValues.N8N_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_WEBHOOK_URL</span><input type="url" value={environmentValues.N8N_WEBHOOK_URL} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_WEBHOOK_URL: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_WEBHOOK_URL")?.masked ?? "Not configured"} autoComplete="url" /></label><div className="vault-actions"><button className="primary-action" onClick={saveEnvironment} disabled={environmentUpdate.isPending}><KeyRound size={14} /> {environmentUpdate.isPending ? "Encrypting..." : "Save Configuration"}</button><span>Server-side encryption required</span></div>{environmentSaveMessage && <div className="info-callout"><CheckCircle2 size={16} /><div><strong>{environmentSaveMessage}</strong><span>Credentials are saved and masked. Provider execution remains unavailable until its adapter is implemented and tested.</span></div></div>}<div className="vault-status-list">{environmentQuery.data?.map(item => <div key={item.name}><span>{item.name}</span><strong>{item.configured ? item.masked : "Not configured"}</strong>{item.configured && <button className="text-action" onClick={() => { if (window.confirm(`Remove ${item.name} from the API Vault?`)) environmentRemove.mutate({ name: item.name as "OPENAI_API_KEY" | "APIFY_API_TOKEN" | "N8N_API_KEY" | "N8N_WEBHOOK_URL" }); }} disabled={environmentRemove.isPending}>Remove</button>}</div>)}</div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SHORTCUTS</span><h2>Command palette</h2></div><Command size={18} /></div><div className="shortcut-list"><span><kbd>/</kbd><small>Focus AI Assistant</small></span><span><kbd>Ctrl K</kbd><small>Focus AI Assistant</small></span><span><kbd>C</kbd><small>Open Integrations</small></span></div></div><div className="surface-panel settings-card danger-card"><div className="panel-heading"><div><span className="section-eyebrow">SESSION</span><h2>Sign out</h2></div><Unplug size={18} /></div><p>End the current authenticated operator session on this device.</p><button className="danger-action" onClick={() => auth.logout()}><Unplug size={14} /> Sign out of J.A.R.V.I.S</button></div></div></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">SETTINGS</span><h1>Keep the system <em>yours.</em></h1><p>Manage your operator profile, workspace preferences, and safety posture.</p></div><StatusPill>Protected session</StatusPill></div><div className="settings-grid"><div className="surface-panel settings-card"><div className="settings-card-head"><div className="settings-avatar">{(operator.name ?? "CEO").split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><span className="section-eyebrow">OPERATOR PROFILE</span><h2>{operator.name || "CEO"}</h2><p>{auth.user?.email || "Authenticated operator"}</p></div><button className="secondary-action" onClick={() => setProfileOpen(true)}><Settings2 size={14} /> Edit profile</button></div><div className="settings-detail-grid"><div><span>Role</span><strong>{auth.user?.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Login method</span><strong>{auth.user?.loginMethod || "Manus account"}</strong></div><div><span>Account ID</span><strong>{auth.user?.openId.slice(0, 12)}…</strong></div></div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SAFETY POSTURE</span><h2>Guardrails</h2></div><ShieldCheck size={18} /></div><div className="settings-toggle-list"><div><span><LockKeyhole size={15} /><span><strong>Approval required</strong><small>External actions wait for your decision.</small></span></span><span className="toggle-state on">ON</span></div><div><span><Volume2 size={15} /><span><strong>Voice replies</strong><small>Text chat is the default. Enable this only when you want J.A.R.V.I.S to speak.</small></span></span><button className={`toggle-state ${voiceRepliesEnabled ? "on" : "off"}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? "ON" : "OFF"}</button></div><div><span><Bell size={15} /><span><strong>Live notifications</strong><small>Keep approval and system signals visible.</small></span></span><span className="toggle-state on">ON</span></div></div></div><div className="surface-panel settings-card vault-card"><div className="panel-heading"><div><span className="section-eyebrow">API VAULT / SYSTEM ENVIRONMENT</span><h2>Secure configuration</h2></div><KeyRound size={18} /></div><p>Values are encrypted on the server and never returned to the browser in plaintext. The Manus assistant key is configured in Vercel server Environment Variables as MANUS_API_KEY; it is intentionally not stored in this browser-facing API Vault. Other saved provider keys are not used as a chat fallback.</p><label className="profile-field"><span>OPENAI_API_KEY</span><input type="password" value={environmentValues.OPENAI_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, OPENAI_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "OPENAI_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>APIFY_API_TOKEN</span><input type="password" value={environmentValues.APIFY_API_TOKEN} onChange={event => setEnvironmentValues(previous => ({ ...previous, APIFY_API_TOKEN: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "APIFY_API_TOKEN")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_API_KEY</span><input type="password" value={environmentValues.N8N_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_WEBHOOK_URL</span><input type="url" value={environmentValues.N8N_WEBHOOK_URL} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_WEBHOOK_URL: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_WEBHOOK_URL")?.masked ?? "Not configured"} autoComplete="url" /></label><div className="vault-actions"><button className="primary-action" onClick={saveEnvironment} disabled={environmentUpdate.isPending}><KeyRound size={14} /> {environmentUpdate.isPending ? "Encrypting..." : "Save Configuration"}</button><span>Server-side encryption required</span></div>{environmentSaveMessage && <div className="info-callout"><CheckCircle2 size={16} /><div><strong>{environmentSaveMessage}</strong><span>Credentials are saved and masked. Provider execution remains unavailable until its adapter is implemented and tested.</span></div></div>}<div className="vault-status-list">{environmentQuery.data?.map(item => <div key={item.name}><span>{item.name}</span><strong>{item.configured ? item.masked : "Not configured"}</strong>{item.configured && <button className="text-action" onClick={() => { if (window.confirm(`Remove ${item.name} from the API Vault?`)) environmentRemove.mutate({ name: item.name as "OPENAI_API_KEY" | "APIFY_API_TOKEN" | "N8N_API_KEY" | "N8N_WEBHOOK_URL" }); }} disabled={environmentRemove.isPending}>Remove</button>}</div>)}</div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SHORTCUTS</span><h2>Command palette</h2></div><Command size={18} /></div><div className="shortcut-list"><span><kbd>/</kbd><small>Focus AI Assistant</small></span><span><kbd>Ctrl K</kbd><small>Focus AI Assistant</small></span><span><kbd>C</kbd><small>Open Integrations</small></span></div></div><div className="surface-panel settings-card danger-card"><div className="panel-heading"><div><span className="section-eyebrow">SESSION</span><h2>Sign out</h2></div><Unplug size={18} /></div><p>End the current authenticated operator session on this device.</p><button className="danger-action" onClick={() => void signOutOperator()}><Unplug size={14} /> Sign out of J.A.R.V.I.S</button></div></div></section>
   );
 
   const renderWorkspace = () => {
@@ -911,9 +1005,10 @@ export default function Home() {
       <div className="shell-ambient shell-ambient-one" /><div className="shell-ambient shell-ambient-two" />
       <header className="app-topbar"><div className="topbar-left"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button><AppMark /><span className="topbar-rule" /><div className="topbar-breadcrumb"><span>OPERATIONS CONSOLE</span><strong>/</strong><span>{view.toUpperCase()}</span></div></div><div className="topbar-right"><div className="topbar-clock"><strong>{formatTime()}</strong><span>{formatDate()}</span></div><StatusPill tone="online">{isPublicPreview ? "Public workspace" : "Session active"}</StatusPill><button className="topbar-icon-button" aria-label="Open approvals" onClick={() => navigateTo("Approval Center")}><Bell size={17} /><span>{approvals.length}</span></button><button className="topbar-avatar" aria-label="Open operator profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button></div></header>
       <div className="shell-body"><aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}><div className="sidebar-head"><div><span className="sidebar-label">J.A.R.V.I.S</span><span className="sidebar-caption">Command platform</span></div><button className="sidebar-collapse" aria-label="Collapse sidebar" onClick={() => setSidebarCollapsed(previous => !previous)}><ChevronRight size={16} /></button></div><nav className="app-nav" aria-label="Primary navigation">{(["Workspace", "Operations", "System"] as const).map(group => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>{workspaceNav.filter(item => item.group === group).map(item => { const Icon = item.icon; const active = item.label === view; return <button className={`app-nav-item ${active ? "active" : ""}`} key={item.label} onClick={() => navigateTo(item.label)}><Icon size={17} /><span>{item.label}</span>{item.label === "Approval Center" && approvals.length > 0 && <b>{approvals.length}</b>}</button>; })}</div>)}</nav><div className="drawer-chat-history"><div className="drawer-history-heading"><span>CHAT HISTORY</span><button onClick={startNewChat} aria-label="Start new chat"><Sparkles size={14} /></button></div><div className="drawer-history-list">{chatSessions.filter(session => showArchivedChats ? Boolean(session.archived) : !session.archived).slice().sort((x, y) => y.updatedAt - x.updatedAt).map(session => <div className={`drawer-history-item ${session.id === currentChatId ? "active" : ""}`} key={session.id}><button className="drawer-history-open" onClick={() => { openChat(session); setLocation("/assistant"); setSidebarOpen(false); }}><strong>{session.title || "Untitled conversation"}</strong><small>{session.messages.filter(message => message.role === "user").length} messages</small></button><button className="drawer-history-delete" aria-label={`Delete ${session.title}`} onClick={() => deleteChat(session)}><Trash2 size={13} /></button></div>)}</div><button className="drawer-archive-toggle" onClick={() => setShowArchivedChats(value => !value)}>{showArchivedChats ? "Show active chats" : "Show archived chats"}</button></div><div className="sidebar-footer"><div className="sidebar-health"><span className="status-dot" /><div><strong>TELEMETRY UNVERIFIED</strong><small>Last checked {formatTime()}</small></div></div><button className="sidebar-profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}><span className="sidebar-profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{operator.name || "CEO"}</strong><small>{operator.email || "Operator"}</small></span><ChevronRight size={14} /></button></div></aside>{sidebarOpen && <button className="sidebar-overlay" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-        <main className="shell-main"><div className="mobile-page-bar"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button><span>{view}</span><span className="mobile-page-status"><span className="status-dot" /> {isPublicPreview ? "Public preview" : "Session active"}</span></div>{renderWorkspace()}<footer className="shell-footer"><span><span className="footer-core" /> J.A.R.V.I.S · JUST A RATHER VERY INTELLIGENT SYSTEM</span><span>BUILD 2.4.8 · APPROVAL-GATED</span></footer></main></div>
+      {loginOpen && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !loginBusy) setLoginOpen(false); }}><form className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={event => { event.preventDefault(); void signInOperator(); }}><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">SECURE OPERATOR SESSION</div><h2 id="login-title">Sign in to J.A.R.V.I.S</h2></div><button className="profile-close" type="button" aria-label="Close sign-in" onClick={() => setLoginOpen(false)}><X size={17} /></button></div><p>Use your existing Supabase account. The password is sent to Supabase Auth and is never stored by J.A.R.V.I.S.</p><label className="profile-field"><span>Email</span><input type="email" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} autoComplete="username" required /></label><label className="profile-field"><span>Password</span><input type="password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} autoComplete="current-password" required /></label>{loginError && <div className="info-callout"><AlertTriangle size={16} /><div><strong>Sign-in unavailable</strong><span>{loginError}</span></div></div>}<div className="profile-dialog-footer"><span className="section-muted">No new account is created here.</span><button className="save-profile-button" type="submit" disabled={loginBusy || !loginEmail.trim() || !loginPassword}><LockKeyhole size={14} /> {loginBusy ? "Verifying..." : "Sign in"}</button></div></form></div>}
+      <main className="shell-main"><div className="mobile-page-bar"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button><span>{view}</span><span className="mobile-page-status"><span className="status-dot" /> {isPublicPreview ? "Public preview" : "Session active"}</span></div>{renderWorkspace()}<footer className="shell-footer"><span><span className="footer-core" /> J.A.R.V.I.S · JUST A RATHER VERY INTELLIGENT SYSTEM</span><span>BUILD 2.4.8 · APPROVAL-GATED</span></footer></main></div>
       {notification && <div className="toast-notification"><div className="toast-icon"><Check size={15} /></div><div><strong>{notification.title}</strong><span>{notification.detail}</span></div><button aria-label="Dismiss notification" onClick={() => setNotification(null)}><X size={15} /></button></div>}
-      {profileOpen && !isPublicPreview && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setProfileOpen(false); }}><section className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">OPERATOR PROFILE</div><h2 id="profile-title">Your J.A.R.V.I.S identity</h2></div><button className="profile-close" aria-label="Close profile" onClick={() => setProfileOpen(false)}><X size={17} /></button></div><div className="profile-identity"><div className="profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><strong>{operator.email ?? "Authenticated operator"}</strong><span>{operator.role === "admin" ? "Administrator" : "Operator"} · {operator.loginMethod ?? "Manus account"}</span></div></div><label className="profile-field"><span>Display name</span><input value={profileName} onChange={event => setProfileName(event.target.value)} placeholder="CEO" maxLength={80} /></label><div className="profile-readonly"><div><span>Account email</span><strong>{operator.email ?? "Not provided"}</strong></div><div><span>Access role</span><strong>{operator.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Account ID</span><strong>{operator.openId.slice(0, 12)}…</strong></div></div><div className="profile-dialog-footer"><button className="logout-button" onClick={() => auth.logout()}><Unplug size={14} /> Sign out</button><button className="save-profile-button" disabled={profileUpdate.isPending || !profileName.trim()} onClick={() => profileUpdate.mutate({ name: profileName.trim() })}><Save size={14} /> {profileUpdate.isPending ? "Saving..." : "Save profile"}</button></div></section></div>}
+      {profileOpen && !isPublicPreview && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setProfileOpen(false); }}><section className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">OPERATOR PROFILE</div><h2 id="profile-title">Your J.A.R.V.I.S identity</h2></div><button className="profile-close" aria-label="Close profile" onClick={() => setProfileOpen(false)}><X size={17} /></button></div><div className="profile-identity"><div className="profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><strong>{operator.email ?? "Authenticated operator"}</strong><span>{operator.role === "admin" ? "Administrator" : "Operator"} · {operator.loginMethod ?? "Manus account"}</span></div></div><label className="profile-field"><span>Display name</span><input value={profileName} onChange={event => setProfileName(event.target.value)} placeholder="CEO" maxLength={80} /></label><div className="profile-readonly"><div><span>Account email</span><strong>{operator.email ?? "Not provided"}</strong></div><div><span>Access role</span><strong>{operator.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Account ID</span><strong>{operator.openId.slice(0, 12)}…</strong></div></div><div className="profile-dialog-footer"><button className="logout-button" onClick={() => void signOutOperator()}><Unplug size={14} /> Sign out</button><button className="save-profile-button" disabled={profileUpdate.isPending || !profileName.trim()} onClick={() => profileUpdate.mutate({ name: profileName.trim() })}><Save size={14} /> {profileUpdate.isPending ? "Saving..." : "Save profile"}</button></div></section></div>}
     </div>
   );
 }
