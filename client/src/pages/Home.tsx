@@ -293,6 +293,7 @@ export default function Home() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
   const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const [selectedBrain, setSelectedBrain] = useState<"auto" | "economy" | "coding" | "orchestrator">("auto");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [voiceCallMode, setVoiceCallMode] = useState(false);
@@ -717,11 +718,12 @@ export default function Home() {
     flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
-      const response = await assistantChat.mutateAsync({ messages: nextMessages });
+      const response = await assistantChat.mutateAsync({ brain: selectedBrain, messages: nextMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
+      addLog("info", "Brain selected: " + response.brain + " — " + response.brainReason);
       addLog("success", response.message);
       speakAssistant(response.message);
       addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
@@ -820,7 +822,7 @@ export default function Home() {
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
-        <div className="ai-composer jarvis-full-chat-composer">
+        <div className="ai-composer jarvis-full-chat-composer">\n          <div className="ai-brain-picker"><label htmlFor="jarvis-brain-picker">BRAIN</label><select id="jarvis-brain-picker" value={selectedBrain} onChange={event => setSelectedBrain(event.target.value as "auto" | "economy" | "coding" | "orchestrator")} aria-label="Choose J.A.R.V.I.S brain"><option value="auto">AUTO · Smart routing</option><option value="economy">DeepSeek · Economy</option><option value="coding">Claude · Coding</option><option value="orchestrator">GPT · Orchestrator</option></select></div>
           <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach evidence, files, or a voice note</span>}</div>
           <div className="ai-input-row">
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
@@ -850,7 +852,7 @@ export default function Home() {
         ))}
         {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
       </div>
-      <div className="ai-composer overview-chat-composer">
+      <div className="ai-composer overview-chat-composer">\n        <div className="ai-brain-picker"><label htmlFor="jarvis-brain-picker">BRAIN</label><select id="jarvis-brain-picker" value={selectedBrain} onChange={event => setSelectedBrain(event.target.value as "auto" | "economy" | "coding" | "orchestrator")} aria-label="Choose J.A.R.V.I.S brain"><option value="auto">AUTO · Smart routing</option><option value="economy">DeepSeek · Economy</option><option value="coding">Claude · Coding</option><option value="orchestrator">GPT · Orchestrator</option></select></div>
         <div className="ai-input-row">
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
           <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
