@@ -36,6 +36,13 @@
       "when": 1795866821000,
       "tag": "0004_n8n_result_payload",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1796472000000,
+      "tag": "0005_jarvis_finance_centre",
+      "breakpoints": true
     }
   ]
 }
