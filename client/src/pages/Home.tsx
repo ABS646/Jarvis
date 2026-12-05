@@ -355,13 +355,31 @@ export default function Home() {
       conversationsAccountRef.current = accountId;
       conversationsReadyRef.current = false;
       setConversationDataAccountId(null);
-      if (accountId === null) {
-        setChatSessions([{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }]);
-        setCurrentChatId("current");
-        chatHistoryRef.current = [welcomeMessage];
-        setChatHistory([welcomeMessage]);
-      } else {
-        void conversationsQuery.refetch().then(() => setConversationDataAccountId(accountId));
+
+      // Clear the previous account's history immediately on every identity change,
+      // not only on sign-out. This prevents cross-account history flashes while loading.
+      const freshSession: ChatSession = {
+        id: "current",
+        title: "New command session",
+        updatedAt: Date.now(),
+        messages: [welcomeMessage],
+      };
+      setChatSessions([freshSession]);
+      setCurrentChatId(freshSession.id);
+      chatHistoryRef.current = [welcomeMessage];
+      setChatHistory([welcomeMessage]);
+
+      if (accountId !== null) {
+        void conversationsQuery.refetch().then(() => {
+          // Ignore a late response if the user switched accounts again meanwhile.
+          if (conversationsAccountRef.current === accountId) {
+            setConversationDataAccountId(accountId);
+          }
+        }).catch(() => {
+          if (conversationsAccountRef.current === accountId) {
+            flash("Chat history unavailable", "Your saved conversations could not be loaded. Please retry.");
+          }
+        });
       }
     }
   }, [auth.user?.id]);
