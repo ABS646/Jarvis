@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { activityEvents, approvalRequests, backgroundJobs, environmentSecrets, InsertActivityEvent, InsertApprovalRequest, InsertBackgroundJob, InsertEnvironmentSecret, InsertServiceConnection, InsertUser, InsertWorkflowTask, serviceConnections, users, workflowTasks } from "../drizzle/schema";
+import { activityEvents, approvalRequests, backgroundJobs, environmentSecrets, financeBudgets, financeEntries, InsertActivityEvent, InsertApprovalRequest, InsertBackgroundJob, InsertEnvironmentSecret, InsertFinanceEntry, InsertFinanceBudget, InsertServiceConnection, InsertUser, InsertWorkflowTask, serviceConnections, users, workflowTasks } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -284,4 +284,43 @@ export async function upsertEnvironmentSecret(values: InsertEnvironmentSecret) {
   }
   await db.insert(environmentSecrets).values(values);
   return (await db.select().from(environmentSecrets).where(and(eq(environmentSecrets.userId, values.userId), eq(environmentSecrets.name, values.name))).limit(1))[0];
+}
+
+
+export async function listFinanceEntries(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(financeEntries).where(eq(financeEntries.userId, userId)).orderBy(desc(financeEntries.createdAt)).limit(200);
+}
+
+export async function createFinanceEntry(values: InsertFinanceEntry) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.insert(financeEntries).values(values);
+  const id = Number(result[0].insertId);
+  return (await db.select().from(financeEntries).where(and(eq(financeEntries.id, id), eq(financeEntries.userId, values.userId))).limit(1))[0];
+}
+
+export async function updateFinanceEntryStatus(id: number, userId: number, status: "planned" | "due" | "paid" | "cancelled") {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const existing = await db.select().from(financeEntries).where(and(eq(financeEntries.id, id), eq(financeEntries.userId, userId))).limit(1);
+  if (!existing[0]) throw new Error("Finance entry not found");
+  await db.update(financeEntries).set({ status, paidAt: status === "paid" ? new Date() : null }).where(and(eq(financeEntries.id, id), eq(financeEntries.userId, userId)));
+  return (await db.select().from(financeEntries).where(and(eq(financeEntries.id, id), eq(financeEntries.userId, userId))).limit(1))[0];
+}
+
+export async function listFinanceBudgets(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(financeBudgets).where(eq(financeBudgets.userId, userId)).orderBy(asc(financeBudgets.category));
+}
+
+export async function upsertFinanceBudget(values: InsertFinanceBudget) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(financeBudgets).values(values).onDuplicateKeyUpdate({
+    set: { monthlyLimitMinor: values.monthlyLimitMinor, currency: values.currency },
+  });
+  return (await db.select().from(financeBudgets).where(and(eq(financeBudgets.userId, values.userId), eq(financeBudgets.category, values.category))).limit(1))[0];
 }
