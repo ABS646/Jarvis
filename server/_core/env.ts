@@ -15,9 +15,9 @@ export const ENV = {
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   // Optional unified gateway; model IDs must come from the live Gateway catalog.
   get aiGatewayApiKey() { return process.env.AI_GATEWAY_API_KEY ?? ""; },
-  get jarvisEconomyModel() { return process.env.JARVIS_MODEL_ECONOMY ?? ""; },
-  get jarvisCodingModel() { return process.env.JARVIS_MODEL_CODING ?? ""; },
-  get jarvisOrchestratorModel() { return process.env.JARVIS_MODEL_ORCHESTRATOR ?? ""; },
+  get jarvisEconomyModel() { return process.env.JARVIS_MODEL_ECONOMY ?? "deepseek/deepseek-v3.2"; },
+  get jarvisCodingModel() { return process.env.JARVIS_MODEL_CODING ?? "anthropic/claude-sonnet-4.6"; },
+  get jarvisOrchestratorModel() { return process.env.JARVIS_MODEL_ORCHESTRATOR ?? "openai/gpt-6.2-sol"; },
   get jarvisFallbackModels() { return (process.env.JARVIS_MODEL_FALLBACKS ?? "").split(",").map(value => value.trim()).filter(Boolean); },
   get openAiBaseUrl() { return (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, ""); },
   get openAiModel() { return process.env.OPENAI_MODEL ?? "gpt-4o-mini"; },
