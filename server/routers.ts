@@ -146,7 +146,7 @@ export const appRouter = router({
         };
       }
     }),
-    chat: adminProcedure
+    chat: protectedProcedure
       .input(z.object({
         brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
         messages: z.array(z.object({
@@ -155,9 +155,9 @@ export const appRouter = router({
         })).min(1).max(30),
       }))
       .mutation(async ({ ctx, input }) => {
-        const ip = ctx.req.ip || ctx.req.socket.remoteAddress || "unknown";
+        const rateLimitKey = String(ctx.user.id);
         const now = Date.now();
-        const recent = (publicChatRequests.get(ip) || []).filter(timestamp => now - timestamp < 60_000);
+        const recent = (publicChatRequests.get(rateLimitKey) || []).filter(timestamp => now - timestamp < 60_000);
         if (recent.length >= 12) {
           throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many chat requests. Please wait a minute and try again." });
         }
