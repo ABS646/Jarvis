@@ -3,6 +3,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { invokeLLM } from "./_core/llm";
+import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
 import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
@@ -85,8 +86,10 @@ export const appRouter = router({
 
   assistant: router({
     // AI usage is owner-only: never expose the paid model endpoint to anonymous visitors.
+    brains: adminProcedure.query(() => getBrainAvailability()),
     chat: adminProcedure
       .input(z.object({
+        brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
         messages: z.array(z.object({
           role: z.enum(["user", "assistant"]),
           content: z.union([z.string().trim().min(1).max(6000), chatContentPart.array().min(1).max(9)]),
@@ -101,7 +104,9 @@ export const appRouter = router({
         }
         recent.push(now);
         publicChatRequests.set(ip, recent);
+        const selection = selectJarvisBrain(input.brain, input.messages);
         const result = await invokeLLM({
+          ...(selection.model ? { model: selection.model } : {}),
           messages: [
             {
               role: "system",
@@ -115,7 +120,7 @@ export const appRouter = router({
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
-        return { message: content.trim() };
+        return { message: content.trim(), brain: selection.brain, brainReason: selection.reason };
       }),
   }),
 
