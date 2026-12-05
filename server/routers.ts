@@ -112,7 +112,7 @@ export const appRouter = router({
   }),
 
   assistant: router({
-    // AI usage is owner-only: never expose the paid model endpoint to anonymous visitors.
+    // Chat is available to authenticated users; model configuration diagnostics remain owner-only.
     brains: adminProcedure.query(async () => {
       const availability = getBrainAvailability();
       if (!availability.gateway) {
