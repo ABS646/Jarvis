@@ -6,7 +6,7 @@ import { invokeLLM, listLLMModels } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
 import { ENV } from "./_core/env";
 import { classifyJarvisAction, JARVIS_ACTION_KINDS } from "./_core/actionPolicy";
-import { createActivityEvent, createApprovalRequest, createChatConversation, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteChatConversation, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listChatConversations, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, saveChatConversation, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
+import { createActivityEvent, createApprovalRequest, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteChatConversation, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listChatConversations, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, saveChatConversation, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
