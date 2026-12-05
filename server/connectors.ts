@@ -92,6 +92,11 @@ export function getAuthorizationUrl(provider: Provider, state: string, redirectU
     const params = new URLSearchParams({ client_id: ENV.githubClientId, redirect_uri: redirectUri, scope: "read:user user:email repo", state, code_challenge: codeChallenge, code_challenge_method: "S256", allow_signup: "false" });
     return `https://github.com/login/oauth/authorize?${params}`;
   }
+  if (provider === "gmail") {
+    if (!ENV.googleClientId) throw new Error("Google OAuth credentials are not configured");
+    const params = new URLSearchParams({ client_id: ENV.googleClientId, redirect_uri: redirectUri, response_type: "code", scope: "openid email profile https://www.googleapis.com/auth/gmail.readonly", state, code_challenge: codeChallenge, code_challenge_method: "S256", access_type: "offline", prompt: "consent" });
+    return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
+  }
   if (provider === "vercel") {
     if (!ENV.vercelClientId) throw new Error("Vercel OAuth credentials are not configured");
     const params = new URLSearchParams({ client_id: ENV.vercelClientId, redirect_uri: redirectUri, response_type: "code", response_mode: "query", scope: "openid email profile offline_access", state, code_challenge: codeChallenge, code_challenge_method: "S256" });
@@ -109,6 +114,13 @@ export async function exchangeCode(provider: Provider, code: string, redirectUri
     if (!response.ok || !data.access_token) throw new Error(data.error || "GitHub token exchange failed");
     return { accessToken: data.access_token, refreshToken: data.refresh_token, scopes: data.scope, expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined };
   }
+  if (provider === "gmail") {
+    const body = new URLSearchParams({ client_id: ENV.googleClientId, client_secret: ENV.googleClientSecret, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: codeVerifier });
+    const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body });
+    const data = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string };
+    if (!response.ok || !data.access_token) throw new Error(data.error || "Google token exchange failed");
+    return { accessToken: data.access_token, refreshToken: data.refresh_token, scopes: data.scope, expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined };
+  }
   if (provider === "vercel") {
     const body = new URLSearchParams({ client_id: ENV.vercelClientId, client_secret: ENV.vercelClientSecret, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: codeVerifier });
     const response = await fetch("https://api.vercel.com/login/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body });
@@ -120,7 +132,7 @@ export async function exchangeCode(provider: Provider, code: string, redirectUri
 }
 
 export async function fetchProviderIdentity(provider: Provider, accessToken: string) {
-  const url = provider === "github" ? "https://api.github.com/user" : "https://api.vercel.com/login/oauth/userinfo";
+  const url = provider === "github" ? "https://api.github.com/user" : provider === "gmail" ? "https://www.googleapis.com/oauth2/v2/userinfo" : "https://api.vercel.com/login/oauth/userinfo";
   const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json", "User-Agent": "JARVIS-Dashboard" } });
   const data = await response.json() as { id?: string | number; login?: string; username?: string; name?: string; email?: string; sub?: string };
   if (!response.ok) throw new Error(`Could not validate ${providerLabels[provider]} identity`);
