@@ -121,7 +121,38 @@ export const appRouter = router({
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
-        return { message: content.trim(), brain: selection.brain, brainReason: selection.reason };
+        // Record exact provider-reported token usage for the Finance & Billing Centre.
+        // Costs are deliberately not estimated here because provider pricing can change.
+        if (result.usage) {
+          try {
+            await createActivityEvent({
+              userId: ctx.user.id,
+              kind: "success",
+              message: "AI usage recorded",
+              metadata: JSON.stringify({
+                category: "ai_usage",
+                brain: selection.brain,
+                model: result.model,
+                promptTokens: result.usage.prompt_tokens,
+                completionTokens: result.usage.completion_tokens,
+                totalTokens: result.usage.total_tokens,
+                recordedAt: new Date().toISOString(),
+              }),
+            });
+          } catch (usageLogError) {
+            console.warn("J.A.R.V.I.S could not persist AI usage metadata", usageLogError);
+          }
+        }
+        return {
+          message: content.trim(),
+          brain: selection.brain,
+          brainReason: selection.reason,
+          usage: result.usage ? {
+            promptTokens: result.usage.prompt_tokens,
+            completionTokens: result.usage.completion_tokens,
+            totalTokens: result.usage.total_tokens,
+          } : null,
+        };
       }),
   }),
 
