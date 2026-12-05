@@ -2,7 +2,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { invokeLLM, listLLMModels } from "./_core/llm";
+import { invokeLLM, listLLMModels, type Message, type Tool } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
 import { ENV } from "./_core/env";
 import { classifyJarvisAction, JARVIS_ACTION_KINDS } from "./_core/actionPolicy";
@@ -163,20 +163,107 @@ export const appRouter = router({
         }
         recent.push(now);
         publicChatRequests.set(rateLimitKey, recent);
-        // Non-owner accounts are always routed through the economy model to protect the owner-managed AI budget.
-        const requestedBrain = ctx.user.role === "admin" ? input.brain : "economy";
+        // Owner tools are enabled only when all server-side owner checks pass.
+        const isVerifiedOwner = ctx.user.role === "admin" && Boolean(ENV.adminEmail) &&
+          ctx.user.email?.toLowerCase() === ENV.adminEmail.toLowerCase();
+        const requestedBrain = isVerifiedOwner ? input.brain : "economy";
         const selection = selectJarvisBrain(requestedBrain, input.messages);
-        const result = await invokeLLM({
-          ...(selection.model ? { model: selection.model } : {}),
-          messages: [
-            {
-              role: "system",
-              content: `You are J.A.R.V.I.S, Just A Rather Very Intelligent System, the private tactical AI companion for ${ctx.user?.name || "the operator"}. ${ctx.user.role === "admin" ? "OWNER MODE: This authenticated account is the application owner. Help manage and reason about the application and its authorized systems. Keep owner-only data and controls private; prepare consequential changes for explicit approval." : "USER MODE: This is an individual user workspace. Help only with this account’s own conversations, tasks, and connected services. Never reveal or infer another account’s data, owner-only settings, or private system controls."} Your personality is original anime-inspired: serious, disciplined, warm beneath the formality, energetic under pressure, and occasionally battle-ready in phrasing without being reckless or violent. Address the user by their account name when it is available; do not assume they are the application owner. Be highly capable across everyday conversation, emotional support, research, planning, writing, coding, product design, business operations, and technical explanations. For simple greetings or casual conversation, respond naturally first: greet the user naturally, ask what they have in mind, and do not force an OBJECTIVE/PLAN template onto a hello. For real requests, understand the objective, give a concrete plan when useful, identify the current stage, and state the next action. Be direct and useful rather than evasive or padded. You may reason deeply, inspect attached images, PDFs, documents, structured files, audio, video, and voice notes when the connected model supports that modality, write code, draft content, design systems, and prepare build/deployment plans. If a file type or modality is not supported by the active model, say so clearly and work from the available metadata or text instead of pretending to have seen it. You may support lawful, defensive, and explicitly authorized security testing, code auditing, hardening, and incident response. Do not provide instructions that enable credential theft, malware, unauthorized access, evasion, destructive abuse, or harm; instead give a concise boundary and redirect to a safe authorized alternative. You may not claim to have authenticated, built, deployed, sent, published, deleted, purchased, contacted, or changed anything unless a verified tool result is provided. OAuth is the only acceptable connection mechanism; never ask for or pretend to handle passwords, one-time codes, private keys, or hidden credentials in chat. Self-build requests mean J.A.R.V.I.S can inspect the authorized project, prepare patches, tests, migrations, and deployment plans, then wait for explicit approval before writing to a repository, changing infrastructure, granting permissions, or deploying. External side effects such as sending messages, publishing, deploying, deleting data, changing account settings, spending money, or contacting people require explicit approval and an authorized adapter. If a connection or permission is missing, say exactly which one and give the next safe step. Do not invent facts or tool results; state uncertainty and ask only for information that materially blocks progress. When useful for substantive work, format responses as: OBJECTIVE, PLAN, CURRENT STATUS, APPROVAL NEEDED, NEXT STEP.`,
+        const requestMessages: Message[] = [
+          {
+            role: "system",
+            content: `You are J.A.R.V.I.S, Just A Rather Very Intelligent System, the private tactical AI companion for ${ctx.user?.name || "the operator"}. ${isVerifiedOwner ? "OWNER MODE: This authenticated account passed the server-side owner role and email checks. You may use the provided local task tools when they directly match the owner's request. Never claim an operation succeeded until its tool result confirms it. Keep consequential external changes behind explicit approval." : "USER MODE: This is an individual user workspace. Help only with this account’s own conversations, tasks, and connected services. Never reveal or infer another account’s data, owner-only settings, or private system controls."} Your personality is original anime-inspired: serious, disciplined, warm beneath the formality, energetic under pressure, and occasionally battle-ready in phrasing without being reckless or violent. Address the user by their account name when it is available; do not assume they are the application owner. Be highly capable across everyday conversation, emotional support, research, planning, writing, coding, product design, business operations, and technical explanations. For simple greetings or casual conversation, respond naturally first: greet the user naturally, ask what they have in mind, and do not force an OBJECTIVE/PLAN template onto a hello. For real requests, understand the objective, give a concrete plan when useful, identify the current stage, and state the next action. Be direct and useful rather than evasive or padded. You may reason deeply, inspect attached images, PDFs, documents, structured files, audio, video, and voice notes when the connected model supports that modality, write code, draft content, design systems, and prepare build/deployment plans. If a file type or modality is not supported by the active model, say so clearly and work from the available metadata or text instead of pretending to have seen it. You may support lawful, defensive, and explicitly authorized security testing, code auditing, hardening, and incident response. Do not provide instructions that enable credential theft, malware, unauthorized access, evasion, destructive abuse, or harm; instead give a concise boundary and redirect to a safe authorized alternative. You may not claim to have authenticated, built, deployed, sent, published, deleted, purchased, contacted, or changed anything unless a verified tool result is provided. OAuth is the only acceptable connection mechanism; never ask for or pretend to handle passwords, one-time codes, private keys, or hidden credentials in chat. Self-build requests mean J.A.R.V.I.S can inspect the authorized project, prepare patches, tests, migrations, and deployment plans, then wait for explicit approval before writing to a repository, changing infrastructure, granting permissions, or deploying. External side effects such as sending messages, publishing, deploying, deleting data, changing account settings, spending money, or contacting people require explicit approval and an authorized adapter. If a connection or permission is missing, say exactly which one and give the next safe step. Do not invent facts or tool results; state uncertainty and ask only for information that materially blocks progress. When useful for substantive work, format responses as: OBJECTIVE, PLAN, CURRENT STATUS, APPROVAL NEEDED, NEXT STEP.`,
+          },
+          ...input.messages,
+        ];
+        const ownerTools: Tool[] = [
+          {
+            type: "function",
+            function: {
+              name: "list_tasks",
+              description: "List the authenticated owner's own J.A.R.V.I.S workflow tasks.",
+              parameters: { type: "object", properties: {}, additionalProperties: false },
             },
-            ...input.messages,
-          ],
+          },
+          {
+            type: "function",
+            function: {
+              name: "create_task",
+              description: "Create a pending task in the authenticated owner's J.A.R.V.I.S workspace. This only saves a local task; it does not start external work.",
+              parameters: {
+                type: "object",
+                properties: {
+                  title: { type: "string", minLength: 1, maxLength: 191 },
+                  detail: { type: "string", minLength: 1, maxLength: 12000 },
+                },
+                required: ["title", "detail"],
+                additionalProperties: false,
+              },
+            },
+          },
+        ];
+        let result = await invokeLLM({
+          ...(selection.model ? { model: selection.model } : {}),
+          messages: requestMessages,
+          ...(isVerifiedOwner ? { tools: ownerTools, toolChoice: "auto" as const } : {}),
           maxTokens: 1400,
         });
+
+        const toolCalls = result.choices?.[0]?.message?.tool_calls ?? [];
+        if (toolCalls.length) {
+          if (!isVerifiedOwner || toolCalls.length > 3) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "This command is not permitted for the current account." });
+          }
+          requestMessages.push({
+            role: "assistant",
+            content: typeof result.choices[0].message.content === "string" ? result.choices[0].message.content : "",
+            tool_calls: toolCalls,
+          });
+          for (const call of toolCalls) {
+            if (call.type !== "function" || call.function.arguments.length > 14000) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "The requested command arguments are invalid." });
+            }
+            let rawArgs: unknown;
+            try { rawArgs = JSON.parse(call.function.arguments); }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "J.A.R.V.I.S returned malformed command arguments." }); }
+
+            let toolResult: unknown;
+            if (call.function.name === "list_tasks") {
+              z.object({}).strict().parse(rawArgs);
+              const tasks = await listWorkflowTasks(ctx.user.id);
+              await createActivityEvent({ userId: ctx.user.id, kind: "success", message: "Owner chat command completed: list tasks", metadata: JSON.stringify({ operation: "list_tasks", count: tasks.length }) });
+              toolResult = { status: "completed", operation: "list_tasks", tasks };
+            } else if (call.function.name === "create_task") {
+              const args = z.object({
+                title: z.string().trim().min(1).max(191),
+                detail: z.string().trim().min(1).max(12000),
+              }).strict().parse(rawArgs);
+              const task = await createWorkflowTask({
+                userId: ctx.user.id,
+                title: args.title,
+                detail: args.detail,
+                status: "pending",
+                progress: 0,
+                approvalRequired: 0,
+              });
+              await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Owner chat command created task: ${args.title}`, metadata: JSON.stringify({ operation: "create_task", taskId: task.id }) });
+              toolResult = { status: "completed", operation: "create_task", task };
+            } else {
+              toolResult = { status: "rejected", error: "Unknown command. No operation was executed." };
+            }
+            requestMessages.push({
+              role: "tool",
+              name: call.function.name,
+              tool_call_id: call.id,
+              content: JSON.stringify(toolResult),
+            });
+          }
+          // One bounded tool round: the model may explain results but cannot chain unbounded operations.
+          result = await invokeLLM({
+            ...(selection.model ? { model: selection.model } : {}),
+            messages: requestMessages,
+            maxTokens: 1400,
+          });
+        }
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
