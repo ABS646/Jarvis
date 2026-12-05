@@ -90,6 +90,20 @@ export function useAuth(_options?: UseAuthOptions) {
     return "Signed in successfully.";
   }, [meQuery.refetch]);
 
+  const resetPassword = useCallback(async (email: string) => {
+    const { url, key } = config();
+    if (!url || !key) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
+    if (!email.trim()) throw new Error("Enter your email address first.");
+    const response = await fetch(url + "/auth/v1/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: key },
+      body: JSON.stringify({ email: email.trim(), redirect_to: window.location.origin + "/" }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Password reset email could not be sent. Check your email address and try again.");
+    return "If an account exists for that email, a password reset link has been sent.";
+  }, []);
+
   const signInWithGoogle = useCallback(() => {
     const { url, key } = config();
     if (!url || !key) throw new Error("Google sign-in is unavailable because Supabase is not configured.");
@@ -114,5 +128,5 @@ export function useAuth(_options?: UseAuthOptions) {
   }, [utils]);
 
   const state = useMemo(() => ({ user: meQuery.data ?? null, loading: meQuery.isLoading, error: meQuery.error ?? null, isAuthenticated: Boolean(meQuery.data) }), [meQuery.data, meQuery.error, meQuery.isLoading, sessionVersion]);
-  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle };
+  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle, resetPassword };
 }
