@@ -830,7 +830,10 @@ export default function Home() {
       setLoginPassword("");
       flash("Operator session verified", result);
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : "Sign-in could not be completed.");
+      const message = error instanceof Error ? error.message : "Sign-in could not be completed.";
+      setLoginError(/invalid_credentials|invalid login credentials/i.test(message)
+        ? "Email or password is incorrect. If you have not created an account yet, choose Create account below."
+        : message);
     } finally {
       setLoginBusy(false);
     }
