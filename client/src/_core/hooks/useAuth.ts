@@ -14,6 +14,7 @@ function config() {
 export function useAuth(_options?: UseAuthOptions) {
   const utils = trpc.useUtils();
   const [sessionVersion, setSessionVersion] = useState(0);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type") === "recovery");
   const meQuery = trpc.auth.me.useQuery(undefined, { retry: false, refetchOnWindowFocus: false });
 
   // Complete Supabase email-confirmation redirects and persist the returned session.
@@ -21,6 +22,7 @@ export function useAuth(_options?: UseAuthOptions) {
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const accessToken = params.get("access_token");
     const refreshToken = params.get("refresh_token");
+    if (params.get("type") === "recovery") setIsPasswordRecovery(true);
     if (!accessToken) return;
     try {
       localStorage.setItem(TOKEN_KEY, accessToken);
@@ -104,6 +106,22 @@ export function useAuth(_options?: UseAuthOptions) {
     return "If an account exists for that email, a password reset link has been sent.";
   }, []);
 
+  const updatePassword = useCallback(async (password: string) => {
+    const { url, key } = config();
+    let token = "";
+    try { token = localStorage.getItem(TOKEN_KEY) ?? ""; } catch {}
+    if (!url || !key || !token) throw new Error("Your password reset session is missing or expired. Request a new reset link.");
+    const response = await fetch(url + "/auth/v1/user", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", apikey: key, Authorization: "Bearer " + token },
+      body: JSON.stringify({ password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Password could not be updated. Request a new reset link.");
+    setIsPasswordRecovery(false);
+    return "Your password has been updated. You can now sign in.";
+  }, []);
+
   const signInWithGoogle = useCallback(() => {
     const { url, key } = config();
     if (!url || !key) throw new Error("Google sign-in is unavailable because Supabase is not configured.");
@@ -128,5 +146,5 @@ export function useAuth(_options?: UseAuthOptions) {
   }, [utils]);
 
   const state = useMemo(() => ({ user: meQuery.data ?? null, loading: meQuery.isLoading, error: meQuery.error ?? null, isAuthenticated: Boolean(meQuery.data) }), [meQuery.data, meQuery.error, meQuery.isLoading, sessionVersion]);
-  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle, resetPassword };
+  return { ...state, isPasswordRecovery, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle, resetPassword, updatePassword };
 }
