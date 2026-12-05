@@ -54,6 +54,7 @@ import {
   Zap,
   Upload,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -62,7 +63,7 @@ import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings";
+type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Finance & Billing" | "Approval Center" | "Settings";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated";
 
 type LogEntry = {
@@ -137,6 +138,7 @@ const workspaceRoutes: Record<View, string> = {
   "Video Studio": "/video",
   "Analytics": "/analytics",
   "Approval Center": "/approvals",
+  "Finance & Billing": "/finance",
   "Settings": "/settings",
 };
 
@@ -149,6 +151,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Video Studio", icon: Video, group: "Operations" },
   { label: "Analytics", icon: BarChart3, group: "Operations" },
   { label: "Approval Center", icon: ShieldCheck, group: "System" },
+  { label: "Finance & Billing", icon: Wallet, group: "System" },
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
@@ -251,6 +254,20 @@ export default function Home() {
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
   const workflowTaskDelete = trpc.workflows.tasks.delete.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); flash("Task deleted", "The task was removed from your workspace."); }, onError: error => flash("Task could not be deleted", error.message) });
   const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const financeEntriesQuery = trpc.finance.entries.useQuery(undefined, { enabled: !isPublicPreview });
+  const financeBudgetsQuery = trpc.finance.budgets.useQuery(undefined, { enabled: !isPublicPreview });
+  const financeEntryCreate = trpc.finance.createEntry.useMutation({
+    onSuccess: async () => { await financeEntriesQuery.refetch(); await activityQuery.refetch(); setFinanceDescription(""); setFinanceAmount(""); setFinanceDueAt(""); flash("Finance record saved", "The expense or payment reminder was stored. No money was moved."); },
+    onError: error => flash("Finance record failed", error.message),
+  });
+  const financeEntryStatus = trpc.finance.setEntryStatus.useMutation({
+    onSuccess: async () => { await financeEntriesQuery.refetch(); await activityQuery.refetch(); },
+    onError: error => flash("Finance status update failed", error.message),
+  });
+  const financeBudgetSave = trpc.finance.saveBudget.useMutation({
+    onSuccess: async () => { await financeBudgetsQuery.refetch(); setFinanceBudgetAmount(""); flash("Budget saved", "The monthly spending limit is stored; it does not move money."); },
+    onError: error => flash("Budget could not be saved", error.message),
+  });
   const approvalDecide = trpc.workflows.approvals.decide.useMutation({
     onSuccess: async () => {
       await approvalsQuery.refetch();
@@ -302,6 +319,15 @@ export default function Home() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDetail, setNewTaskDetail] = useState("");
+  const [financeProvider, setFinanceProvider] = useState("Vercel");
+  const [financeCategory, setFinanceCategory] = useState("Infrastructure");
+  const [financeDescription, setFinanceDescription] = useState("");
+  const [financeAmount, setFinanceAmount] = useState("");
+  const [financeCurrency, setFinanceCurrency] = useState<"NGN" | "USD" | "EUR" | "GBP">("NGN");
+  const [financeStatus, setFinanceStatus] = useState<"planned" | "due" | "paid">("planned");
+  const [financeDueAt, setFinanceDueAt] = useState("");
+  const [financeBudgetCategory, setFinanceBudgetCategory] = useState("AI usage");
+  const [financeBudgetAmount, setFinanceBudgetAmount] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
@@ -876,6 +902,52 @@ export default function Home() {
     </section>
   );
 
+  const renderFinance = () => {
+    const entries = financeEntriesQuery.data ?? [];
+    const budgets = financeBudgetsQuery.data ?? [];
+    const total = (status: "paid" | "due" | "planned") => entries.filter(item => item.status === status && item.currency === "NGN").reduce((sum, item) => sum + item.amountMinor, 0) / 100;
+    const naira = (value: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 2 }).format(value);
+    return (
+      <section className="workspace-page">
+        <div className="page-intro"><div><span className="page-kicker">FINANCE & BILLING / J.A.R.V.I.S ONLY</span><h1>Know where the <em>money goes.</em></h1><p>Track J.A.R.V.I.S expenses, AI usage costs, provider bills and budget limits in one place.</p></div><StatusPill tone="warning">Tracking only · no wallet</StatusPill></div>
+        {isPublicPreview ? <div className="surface-panel"><div className="empty-state"><LockKeyhole size={28} /><strong>Owner sign-in required</strong><span>Financial records are private to the J.A.R.V.I.S owner.</span></div></div> : <>
+          <div className="metric-grid analytics-metrics">
+            {renderMetric("Paid expenses · NGN", naira(total("paid")), "Recorded as paid", "neutral", CheckCircle2)}
+            {renderMetric("Due expenses · NGN", naira(total("due")), "Marked due", total("due") ? "warning" : "positive", Clock3)}
+            {renderMetric("Planned spend · NGN", naira(total("planned")), "Planned records", "neutral", Wallet)}
+            {renderMetric("Saved budgets", String(budgets.length), "Monthly limits", "neutral", ShieldCheck)}
+          </div>
+          <div className="surface-panel table-panel">
+            <div className="panel-heading"><div><span className="section-eyebrow">EXPENSE & BILL REGISTER</span><h2>Add a J.A.R.V.I.S cost</h2></div><span className="section-muted">Manual entry until billing APIs are connected</span></div>
+            <div className="task-create-row">
+              <input value={financeProvider} onChange={event => setFinanceProvider(event.target.value)} placeholder="Provider (Vercel, GitHub...)" aria-label="Provider" />
+              <input value={financeCategory} onChange={event => setFinanceCategory(event.target.value)} placeholder="Category" aria-label="Category" />
+              <input value={financeDescription} onChange={event => setFinanceDescription(event.target.value)} placeholder="What is this charge for?" aria-label="Expense description" />
+            </div>
+            <div className="task-create-row">
+              <input type="number" min="0.01" step="0.01" value={financeAmount} onChange={event => setFinanceAmount(event.target.value)} placeholder="Amount" aria-label="Amount" />
+              <select value={financeCurrency} onChange={event => setFinanceCurrency(event.target.value as typeof financeCurrency)} aria-label="Currency"><option value="NGN">NGN</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option></select>
+              <select value={financeStatus} onChange={event => setFinanceStatus(event.target.value as typeof financeStatus)} aria-label="Payment status"><option value="planned">Planned</option><option value="due">Due</option><option value="paid">Paid</option></select>
+              <input type="date" value={financeDueAt} onChange={event => setFinanceDueAt(event.target.value)} aria-label="Due date" />
+              <button className="primary-action" disabled={financeEntryCreate.isPending || !financeProvider.trim() || !financeCategory.trim() || !financeDescription.trim() || !(Number(financeAmount) > 0)} onClick={() => financeEntryCreate.mutate({ provider: financeProvider.trim(), category: financeCategory.trim(), description: financeDescription.trim(), amountMinor: Math.round(Number(financeAmount) * 100), currency: financeCurrency, status: financeStatus, ...(financeDueAt ? { dueAt: new Date(`${financeDueAt}T12:00:00`).toISOString() } : {}) })}><Save size={14} /> Save record</button>
+            </div>
+            <p className="section-muted">This register does not pay bills, create subscriptions, or transfer funds. Amounts are stored in minor currency units.</p>
+          </div>
+          <div className="surface-panel table-panel">
+            <div className="panel-heading"><div><span className="section-eyebrow">MONTHLY BUDGET ALLOCATION</span><h2>Set spending limits</h2></div><span className="section-muted">Limits only · not automatic transfers</span></div>
+            <div className="task-create-row"><input value={financeBudgetCategory} onChange={event => setFinanceBudgetCategory(event.target.value)} placeholder="Budget category (AI, hosting...)" aria-label="Budget category" /><input type="number" min="0.01" step="0.01" value={financeBudgetAmount} onChange={event => setFinanceBudgetAmount(event.target.value)} placeholder="Monthly limit in NGN" aria-label="Monthly budget limit" /><button className="secondary-action" disabled={financeBudgetSave.isPending || !financeBudgetCategory.trim() || !(Number(financeBudgetAmount) > 0)} onClick={() => financeBudgetSave.mutate({ category: financeBudgetCategory.trim(), monthlyLimitMinor: Math.round(Number(financeBudgetAmount) * 100), currency: "NGN" })}><Save size={14} /> Save limit</button></div>
+            <div className="task-table">{budgets.length ? budgets.map(item => <div className="task-table-row" key={item.id}><div className="task-table-main"><strong>{item.category}</strong><span>Monthly spending cap</span></div><strong>{new Intl.NumberFormat("en-NG", { style: "currency", currency: item.currency }).format(item.monthlyLimitMinor / 100)}</strong></div>) : <div className="empty-state compact"><Wallet size={20} /><span>No budgets set yet.</span></div>}</div>
+          </div>
+          <div className="surface-panel table-panel">
+            <div className="panel-heading"><div><span className="section-eyebrow">PAYMENT CALENDAR & COST HISTORY</span><h2>Provider expenses</h2></div><button className="text-action" onClick={() => { void financeEntriesQuery.refetch(); void financeBudgetsQuery.refetch(); }}>Refresh <RefreshCw size={13} /></button></div>
+            <div className="task-table">{entries.length ? entries.map(item => <div className="task-table-row" key={item.id}><div className="task-table-main"><strong>{item.provider} · {item.description}</strong><span>{item.category}{item.dueAt ? ` · Due ${new Date(item.dueAt).toLocaleDateString()}` : ""}</span></div><strong>{new Intl.NumberFormat("en", { style: "currency", currency: item.currency }).format(item.amountMinor / 100)}</strong><span className="task-stage">{item.status.toUpperCase()}</span><select aria-label={`Update ${item.provider} status`} value={item.status} onChange={event => financeEntryStatus.mutate({ id: item.id, status: event.target.value as "planned" | "due" | "paid" | "cancelled" })}><option value="planned">Planned</option><option value="due">Due</option><option value="paid">Paid</option><option value="cancelled">Cancelled</option></select></div>) : <div className="empty-state"><Wallet size={28} /><strong>No finance records yet</strong><span>Add your J.A.R.V.I.S hosting, AI, GitHub or other service expenses above.</span></div>}</div>
+          </div>
+          <div className="info-callout"><ShieldCheck size={17} /><div><strong>One dashboard, separate provider accounts</strong><span>J.A.R.V.I.S can track costs and allocate internal budgets. Vercel hosting, GitHub plans and third-party subscriptions still bill through their own providers. Automatic pooled payments are not available here.</span></div></div>
+        </>}
+      </section>
+    );
+  };
+
   const renderTasks = () => (
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">TASKS & WORKFLOWS</span><h1>Everything <em>in motion.</em></h1><p>Track persisted work, approval boundaries, and verified worker state.</p></div><span className="mode-badge"><ShieldCheck size={14} /> Approval-gated autonomy</span></div><div className="task-summary-grid"><div className="summary-card"><span>Active tasks</span><strong>{tasks.length}</strong><small>Persisted tasks only</small></div><div className="summary-card"><span>Awaiting approval</span><strong>{tasks.filter(task => task.approvalRequired).length}</strong><small>Operator review required</small></div><div className="summary-card"><span>Worker status</span><strong>Unverified</strong><small>No live worker monitor connected</small></div></div><div className="surface-panel table-panel"><div className="panel-heading"><div><span className="section-eyebrow">WORK QUEUE</span><h2>Active tasks</h2></div><span className="section-muted">{tasks.length} persisted items</span></div><div className="task-create-row"><input value={newTaskTitle} onChange={event => setNewTaskTitle(event.target.value)} placeholder="Task title" maxLength={191} aria-label="Task title" /><input value={newTaskDetail} onChange={event => setNewTaskDetail(event.target.value)} placeholder="What needs to be done?" maxLength={12000} aria-label="Task description" /><button className="primary-action" onClick={createTask} disabled={workflowTaskCreate.isPending}><ListTodo size={14} /> {workflowTaskCreate.isPending ? "Saving..." : "Add task"}</button></div><div className="task-table">{tasks.length ? tasks.map(task => <div className="task-table-row" key={task.id}><span className={`task-state-dot ${task.stage.toLowerCase().replaceAll(" ", "-")}`} /><div className="task-table-main"><strong>{task.title}</strong><span>{task.detail}</span><div className="progress-line"><i><b style={{ width: `${task.progress}%` }} /></i><em>{task.progress}%</em></div></div><span className="task-stage">{task.stage}</span><div className="task-row-actions"><button className="secondary-action compact-action" onClick={() => editTask(task)}>Edit</button>{task.approvalRequired ? <button className="secondary-action compact-action" onClick={() => approveTask(task)}><Check size={13} /> Approve prep</button> : <span className="cleared-label"><CheckCircle2 size={14} /> Prep cleared</span>}{!["Complete", "Cancelled", "Failed"].includes(task.stage) && <button className="secondary-action compact-action" onClick={() => updateTaskStatus(task, "completed")}>Complete</button>}<button className="secondary-action compact-action" onClick={() => updateTaskStatus(task, "cancelled")}>Cancel</button><button className="danger-action compact-action" onClick={() => { if (window.confirm(`Delete "${task.title}"?`)) workflowTaskDelete.mutate({ id: Number(task.id) }); }}><Trash2 size={13} /> Delete</button></div></div>) : <div className="empty-state"><ListTodo size={30} /><strong>No persisted tasks</strong><span>Create a task above to store it in the database. Status changes are persisted.</span></div>}</div></div><div className="surface-panel worker-panel"><div><span className="section-eyebrow">BACKGROUND WORKER</span><h2>Worker status is not verified</h2><p>The queue code exists, but this workspace does not claim a heartbeat or job result until a persisted worker event is available.</p></div><div className="worker-stats"><span><b>—</b> heartbeat</span><span><b>—</b> failed jobs</span><span><b>—</b> workload</span></div></div></section>
   );
@@ -927,6 +999,7 @@ export default function Home() {
       case "Video Studio": return renderVideoStudio();
       case "Analytics": return renderAnalytics();
       case "Approval Center": return renderApprovals();
+      case "Finance & Billing": return renderFinance();
       case "Settings": return renderSettings();
       default: return renderOverview();
     }
