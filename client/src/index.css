@@ -905,3 +905,60 @@ html, body, #root {
     height: 38px;
   }
 }
+
+
+/* Prominent model selector directly above the message field. */
+.jarvis-full-chat-composer .ai-brain-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0 0 10px;
+  color: #baf5ff;
+}
+.jarvis-full-chat-composer .ai-brain-picker select {
+  display: block;
+  width: auto;
+  max-width: min(100%, 440px);
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 34px 5px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #d8f8ff;
+  font: 700 17px/1.35 'Inter', 'IBM Plex Sans', sans-serif;
+  letter-spacing: .01em;
+  cursor: pointer;
+}
+.jarvis-full-chat-composer .ai-brain-picker select:focus-visible {
+  outline: 1px solid rgba(89,231,255,.7);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.jarvis-full-chat-composer .ai-brain-picker select option {
+  color: #d8f8ff;
+  background: #071521;
+  font-weight: 600;
+}
+.jarvis-full-chat-composer .ai-brain-picker > svg {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  color: #79e6f5;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+@media (max-width: 600px) {
+  .jarvis-full-chat-composer .ai-brain-picker {
+    width: 100%;
+    margin-bottom: 9px;
+  }
+  .jarvis-full-chat-composer .ai-brain-picker select {
+    max-width: calc(100vw - 58px);
+    padding-top: 4px;
+    padding-bottom: 4px;
+    font-size: 15px;
+  }
+}
