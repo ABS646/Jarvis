@@ -96,10 +96,10 @@ export function useAuth(_options?: UseAuthOptions) {
     const { url, key } = config();
     if (!url || !key) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
     if (!email.trim()) throw new Error("Enter your email address first.");
-    const response = await fetch(url + "/auth/v1/recover", {
+    const response = await fetch(url + "/auth/v1/recover?redirect_to=" + encodeURIComponent(window.location.origin + "/"), {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: key },
-      body: JSON.stringify({ email: email.trim(), redirect_to: window.location.origin + "/" }),
+      body: JSON.stringify({ email: email.trim() }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Password reset email could not be sent. Check your email address and try again.");
