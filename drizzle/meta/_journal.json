@@ -43,6 +43,13 @@
       "when": 1796472000000,
       "tag": "0005_jarvis_finance_centre",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1796482200000,
+      "tag": "0006_private_chat_conversations",
+      "breakpoints": true
     }
   ]
 }
