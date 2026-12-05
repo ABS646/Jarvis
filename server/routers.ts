@@ -163,7 +163,9 @@ export const appRouter = router({
         }
         recent.push(now);
         publicChatRequests.set(rateLimitKey, recent);
-        // Non-owner accounts are always routed through the economy model to protect the owner-managed AI budget.\n        const requestedBrain = ctx.user.role === "admin" ? input.brain : "economy";\n        const selection = selectJarvisBrain(requestedBrain, input.messages);
+        // Non-owner accounts are always routed through the economy model to protect the owner-managed AI budget.
+        const requestedBrain = ctx.user.role === "admin" ? input.brain : "economy";
+        const selection = selectJarvisBrain(requestedBrain, input.messages);
         const result = await invokeLLM({
           ...(selection.model ? { model: selection.model } : {}),
           messages: [
