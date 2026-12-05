@@ -124,3 +124,40 @@ export const environmentSecrets = mysqlTable("environment_secrets", {
 
 export type EnvironmentSecret = typeof environmentSecrets.$inferSelect;
 export type InsertEnvironmentSecret = typeof environmentSecrets.$inferInsert;
+
+
+/** Finance records are entered or imported from verified providers; no pooled wallet is implied. */
+export const financeEntries = mysqlTable("finance_entries", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  provider: varchar("provider", { length: 64 }).notNull(),
+  category: varchar("category", { length: 64 }).notNull(),
+  description: varchar("description", { length: 500 }).notNull(),
+  amountMinor: int("amountMinor").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("NGN"),
+  status: mysqlEnum("status", ["planned", "due", "paid", "cancelled"]).notNull().default("planned"),
+  reference: varchar("reference", { length: 191 }),
+  incurredAt: timestamp("incurredAt"),
+  dueAt: timestamp("dueAt"),
+  paidAt: timestamp("paidAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type FinanceEntry = typeof financeEntries.$inferSelect;
+export type InsertFinanceEntry = typeof financeEntries.$inferInsert;
+
+export const financeBudgets = mysqlTable("finance_budgets", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  category: varchar("category", { length: 64 }).notNull(),
+  monthlyLimitMinor: int("monthlyLimitMinor").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("NGN"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  userCategoryUnique: uniqueIndex("finance_budgets_user_category_unique").on(table.userId, table.category),
+}));
+
+export type FinanceBudget = typeof financeBudgets.$inferSelect;
+export type InsertFinanceBudget = typeof financeBudgets.$inferInsert;
