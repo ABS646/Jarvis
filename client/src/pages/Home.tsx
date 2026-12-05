@@ -161,16 +161,6 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
 const routeToView = { ...Object.fromEntries(Object.entries(workspaceRoutes).map(([view, path]) => [path, view])), "/": "AI Assistant" } as Record<string, View>;
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hey Abubakar. I’m here and ready. How are you doing, and what do we have today?" };
-const loadChatSessions = (): ChatSession[] => {
-  if (typeof window !== "undefined") {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem("jarvis-chat-sessions") || "null") as ChatSession[] | null;
-      if (saved?.length) return saved;
-    } catch { /* use a clean session */ }
-  }
-  return [{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }];
-};
-
 const initialLogs: LogEntry[] = [];
 
 const initialConnections: Connection[] = [
@@ -597,7 +587,7 @@ export default function Home() {
   const deleteChat = (session: ChatSession) => {
     const nextSessions = chatSessions.filter(item => item.id !== session.id);
     setChatSessions(nextSessions);
-    window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
+    conversationDelete.mutate({ id: session.id });
     if (session.id === currentChatId) {
       const nextActive = nextSessions.filter(item => !item.archived).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (nextActive) openChat(nextActive);
