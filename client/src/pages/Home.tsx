@@ -160,7 +160,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
 
 const routeToView = { ...Object.fromEntries(Object.entries(workspaceRoutes).map(([view, path]) => [path, view])), "/": "AI Assistant" } as Record<string, View>;
 
-const welcomeMessage: ChatMessage = { role: "assistant", content: "Hey Abubakar. I’m here and ready. How are you doing, and what do we have today?" };
+const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m here and ready. What would you like to work on today?" };
 const initialLogs: LogEntry[] = [];
 
 const initialConnections: Connection[] = [
