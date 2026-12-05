@@ -17,6 +17,7 @@ function Router() {
       <Route path="/integrations" component={Home} />
       <Route path="/video" component={Home} />
       <Route path="/analytics" component={Home} />
+      <Route path="/finance" component={Home} />
       <Route path="/approvals" component={Home} />
       <Route path="/settings" component={Home} />
       <Route path="/404" component={NotFound} />
