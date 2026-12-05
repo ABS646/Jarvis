@@ -218,12 +218,17 @@ const platformApiBase = () => {
 };
 const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
 const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
-const resolveApiUrl = () => hasManusProvider()
-  ? `${platformApiBase()}/v1/chat/completions`
-  : `${ENV.openAiBaseUrl}/chat/completions`;
+const hasGatewayProvider = () => Boolean(ENV.aiGatewayApiKey);
+const resolveAuthKey = () => hasGatewayProvider() ? ENV.aiGatewayApiKey : hasManusProvider() ? ENV.forgeApiKey : ENV.openAiApiKey;
+const resolveModelsUrl = () => hasGatewayProvider() ? "https://ai-gateway.vercel.sh/v1/models" : hasManusProvider() ? `${platformApiBase()}/v1/models` : `${ENV.openAiBaseUrl}/models`;
+const resolveApiUrl = () => hasGatewayProvider()
+  ? "https://ai-gateway.vercel.sh/v1/chat/completions"
+  : hasManusProvider()
+    ? `${platformApiBase()}/v1/chat/completions`
+    : `${ENV.openAiBaseUrl}/chat/completions`;
 
 const assertApiKey = () => {
-  if (!hasManusProvider() && !hasOpenAiProvider()) {
+  if (!hasGatewayProvider() && !hasManusProvider() && !hasOpenAiProvider()) {
     if (!ENV.forgeApiUrl.trim()) {
       throw new Error("No LLM provider is configured. Set MANUS_API_URL and MANUS_API_KEY, or set OPENAI_API_KEY.");
     }
@@ -370,7 +375,11 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  if (!hasManusProvider()) {
+  if (hasGatewayProvider()) {
+    if (!model) throw new Error("An explicit J.A.R.V.I.S model ID is required when AI Gateway is enabled.");
+    payload.model = model;
+    if (ENV.jarvisFallbackModels.length) payload.models = ENV.jarvisFallbackModels;
+  } else if (!hasManusProvider()) {
     payload.model = model ?? ENV.openAiModel;
   }
 
@@ -417,7 +426,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${hasManusProvider() ? ENV.forgeApiKey : ENV.openAiApiKey}`,
+      authorization: `Bearer ${resolveAuthKey()}`,
     },
     body: JSON.stringify(payload),
   });
@@ -447,10 +456,10 @@ export type ModelsResponse = {
 export async function listLLMModels(): Promise<ModelsResponse> {
   assertApiKey();
 
-  const url = `${platformApiBase()}/v1/models`;
+  const url = resolveModelsUrl();
 
   const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${ENV.forgeApiKey}` },
+    headers: { authorization: `Bearer ${resolveAuthKey()}` },
   });
 
   if (!response.ok) {
