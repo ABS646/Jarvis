@@ -267,10 +267,48 @@ export const appRouter = router({
   }),
 
   autonomy: router({
-    // Policy preview for the agent orchestrator. This endpoint classifies actions; it never executes them.
+    // Owner-only policy preview and allow-listed local command execution.
     classify: adminProcedure
       .input(z.object({ kind: z.enum(JARVIS_ACTION_KINDS) }))
       .query(({ input }) => classifyJarvisAction(input.kind)),
+    run: adminProcedure
+      .input(z.discriminatedUnion("operation", [
+        z.object({ operation: z.literal("list_tasks") }),
+        z.object({
+          operation: z.literal("create_task"),
+          title: z.string().trim().min(1).max(191),
+          detail: z.string().trim().min(1).max(12000),
+        }),
+      ]))
+      .mutation(async ({ ctx, input }) => {
+        // The server owns the user ID. The caller cannot select another account's workspace.
+        if (input.operation === "list_tasks") {
+          const tasks = await listWorkflowTasks(ctx.user.id);
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "success",
+            message: "Owner command completed: list tasks",
+            metadata: JSON.stringify({ operation: input.operation, count: tasks.length }),
+          });
+          return { status: "completed" as const, operation: input.operation, tasks };
+        }
+
+        const task = await createWorkflowTask({
+          userId: ctx.user.id,
+          title: input.title,
+          detail: input.detail,
+          status: "pending",
+          progress: 0,
+          approvalRequired: 0,
+        });
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "success",
+          message: `Owner command created task: ${input.title}`,
+          metadata: JSON.stringify({ operation: input.operation, taskId: task.id }),
+        });
+        return { status: "completed" as const, operation: input.operation, task };
+      }),
   }),
 
   finance: router({
