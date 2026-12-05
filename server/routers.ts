@@ -4,7 +4,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
+import { createActivityEvent, createApprovalRequest, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
@@ -172,6 +172,53 @@ export const appRouter = router({
           return { approvalId: request.id, status: request.status, idempotencyKey: request.idempotencyKey };
         }),
     }),
+  }),
+
+  finance: router({
+    // Financial records and budget controls are private to the owner. No payment processor is invoked here.
+    entries: adminProcedure.query(({ ctx }) => listFinanceEntries(ctx.user.id)),
+    createEntry: adminProcedure
+      .input(z.object({
+        provider: z.string().trim().min(1).max(64),
+        category: z.string().trim().min(1).max(64),
+        description: z.string().trim().min(1).max(500),
+        amountMinor: z.number().int().positive().max(2_000_000_000),
+        currency: z.enum(["NGN", "USD", "EUR", "GBP"]).default("NGN"),
+        status: z.enum(["planned", "due", "paid"]).default("planned"),
+        dueAt: z.string().datetime().optional(),
+        reference: z.string().trim().max(191).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const entry = await createFinanceEntry({
+          userId: ctx.user.id,
+          provider: input.provider,
+          category: input.category,
+          description: input.description,
+          amountMinor: input.amountMinor,
+          currency: input.currency,
+          status: input.status,
+          dueAt: input.dueAt ? new Date(input.dueAt) : null,
+          reference: input.reference ?? null,
+          paidAt: input.status === "paid" ? new Date() : null,
+        });
+        await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Finance record added: ${input.provider} · ${input.currency} ${(input.amountMinor / 100).toFixed(2)}` });
+        return entry;
+      }),
+    setEntryStatus: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), status: z.enum(["planned", "due", "paid", "cancelled"]) }))
+      .mutation(async ({ ctx, input }) => {
+        const entry = await updateFinanceEntryStatus(input.id, ctx.user.id, input.status);
+        await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Finance record status updated: ${entry.provider} → ${input.status}` });
+        return entry;
+      }),
+    budgets: adminProcedure.query(({ ctx }) => listFinanceBudgets(ctx.user.id)),
+    saveBudget: adminProcedure
+      .input(z.object({
+        category: z.string().trim().min(1).max(64),
+        monthlyLimitMinor: z.number().int().positive().max(2_000_000_000),
+        currency: z.enum(["NGN", "USD", "EUR", "GBP"]).default("NGN"),
+      }))
+      .mutation(({ ctx, input }) => upsertFinanceBudget({ userId: ctx.user.id, ...input })),
   }),
 
   connections: router({
