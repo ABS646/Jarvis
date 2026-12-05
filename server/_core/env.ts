@@ -28,6 +28,8 @@ export const ENV = {
   get githubClientSecret() { return process.env.GITHUB_CLIENT_SECRET ?? ""; },
   get vercelClientId() { return process.env.VERCEL_CLIENT_ID ?? ""; },
   get vercelClientSecret() { return process.env.VERCEL_CLIENT_SECRET ?? ""; },
+  get googleClientId() { return process.env.GOOGLE_CLIENT_ID ?? ""; },
+  get googleClientSecret() { return process.env.GOOGLE_CLIENT_SECRET ?? ""; },
   get instagramClientId() { return process.env.INSTAGRAM_CLIENT_ID ?? ""; },
   get instagramClientSecret() { return process.env.INSTAGRAM_CLIENT_SECRET ?? ""; },
   get tiktokClientKey() { return process.env.TIKTOK_CLIENT_KEY ?? ""; },
