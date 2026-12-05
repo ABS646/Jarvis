@@ -55,3 +55,16 @@ For the approval-gated n8n bridge, also set `N8N_WEBHOOK_SECRET` and `PUBLIC_APP
 **Adapter status:** OpenAI credentials can currently be stored and removed, but the assistant still uses the application-managed model runtime. Apify actor execution is not yet implemented. The n8n bridge is implemented as an approval-gated, asynchronous webhook adapter; saving a URL or secret alone does not mean a workflow has completed.
 
 GitHub and Vercel OAuth application credentials are separate server-side deployment secrets: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET`, and `PUBLIC_APP_URL`. Only providers with a complete implemented OAuth and identity flow are reported as configured.
+
+
+## J.A.R.V.I.S multi-brain gateway (preview)
+
+The assistant supports an owner-only brain selector and routes one request to one selected model (it does not call all three brains for every message). Configure the following server-side Vercel Preview variables to activate the unified gateway:
+
+- `AI_GATEWAY_API_KEY` — required; keep it server-side.
+- `JARVIS_MODEL_ECONOMY` — defaults to `deepseek/deepseek-v3.2`.
+- `JARVIS_MODEL_CODING` — defaults to `anthropic/claude-sonnet-4.6`.
+- `JARVIS_MODEL_ORCHESTRATOR` — defaults to `openai/gpt-6.2-sol`.
+- `JARVIS_MODEL_FALLBACKS` — optional comma-separated fallback model IDs; leave empty until cost and fallback behavior are approved.
+
+Model IDs were checked against the live AI Gateway catalog on 2026-12-05. Prices and availability can change. Do not enable paid gateway traffic until the owner has reviewed the current pricing and configured an account budget. Existing Manus/OpenAI provider behavior remains available when the Gateway key is absent. Production must not receive these settings until separately approved.
