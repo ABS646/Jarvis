@@ -312,6 +312,7 @@ export default function Home() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }]);
   const [currentChatId, setCurrentChatId] = useState("current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([welcomeMessage]);
+  const [conversationDataAccountId, setConversationDataAccountId] = useState<number | null>(null);
   const [selectedBrain, setSelectedBrain] = useState<"auto" | "economy" | "coding" | "orchestrator">("auto");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
@@ -359,13 +360,13 @@ export default function Home() {
         chatHistoryRef.current = [welcomeMessage];
         setChatHistory([welcomeMessage]);
       } else {
-        void conversationsQuery.refetch();
+        void conversationsQuery.refetch().then(() => setConversationDataAccountId(accountId));
       }
     }
   }, [auth.user?.id]);
 
   useEffect(() => {
-    if (!auth.user || !conversationsQuery.isSuccess || conversationsQuery.isFetching) return;
+    if (!auth.user || conversationDataAccountId !== auth.user.id || !conversationsQuery.isSuccess || conversationsQuery.isFetching) return;
     const sessions = conversationsQuery.data as ChatSession[];
     conversationsReadyRef.current = true;
     if (sessions.length) {
@@ -383,7 +384,7 @@ export default function Home() {
       setChatHistory([welcomeMessage]);
       conversationSave.mutate({ id: fresh.id, title: fresh.title, messages: fresh.messages, archived: false });
     }
-  }, [auth.user?.id, conversationsQuery.data, conversationsQuery.isSuccess, conversationsQuery.isFetching]);
+  }, [auth.user?.id, conversationDataAccountId, conversationsQuery.data, conversationsQuery.isSuccess, conversationsQuery.isFetching]);
 
   useEffect(() => {
     if (!auth.user || !conversationsReadyRef.current) return;
