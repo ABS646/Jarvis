@@ -319,9 +319,9 @@ export default function Home() {
   const [profileName, setProfileName] = useState("");
   const [environmentValues, setEnvironmentValues] = useState({ OPENAI_API_KEY: "", APIFY_API_TOKEN: "", N8N_API_KEY: "", N8N_WEBHOOK_URL: "" });
   const [environmentSaveMessage, setEnvironmentSaveMessage] = useState("");
-  const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
-  const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }]);
+  const [currentChatId, setCurrentChatId] = useState("current");
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([welcomeMessage]);
   const [selectedBrain, setSelectedBrain] = useState<"auto" | "economy" | "coding" | "orchestrator">("auto");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
@@ -349,7 +349,7 @@ export default function Home() {
   const voiceNoteChunksRef = useRef<Blob[]>([]);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const processingRef = useRef(false);
-  const chatHistoryRef = useRef<ChatMessage[]>(loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const chatHistoryRef = useRef<ChatMessage[]>([welcomeMessage]);
   const drawerTouchStartX = useRef<number | null>(null);
   const conversationsReadyRef = useRef(false);
   const conversationsAccountRef = useRef<number | null>(null);
@@ -603,7 +603,7 @@ export default function Home() {
       if (nextActive) openChat(nextActive);
       else startNewChat();
     }
-    flash("Chat deleted", "The conversation was permanently removed from this browser.");
+    flash("Chat deleted", "The conversation was permanently removed from your account history.");
   };
 
   const approveTask = async (task: TaskItem) => {
