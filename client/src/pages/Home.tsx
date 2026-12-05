@@ -354,6 +354,7 @@ export default function Home() {
     if (conversationsAccountRef.current !== accountId) {
       conversationsAccountRef.current = accountId;
       conversationsReadyRef.current = false;
+      setConversationDataAccountId(null);
       if (accountId === null) {
         setChatSessions([{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }]);
         setCurrentChatId("current");
