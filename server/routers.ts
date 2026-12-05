@@ -4,6 +4,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
+import { classifyJarvisAction, JARVIS_ACTION_KINDS } from "./_core/actionPolicy";
 import { createActivityEvent, createApprovalRequest, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
@@ -172,6 +173,13 @@ export const appRouter = router({
           return { approvalId: request.id, status: request.status, idempotencyKey: request.idempotencyKey };
         }),
     }),
+  }),
+
+  autonomy: router({
+    // Policy preview for the agent orchestrator. This endpoint classifies actions; it never executes them.
+    classify: adminProcedure
+      .input(z.object({ kind: z.enum(JARVIS_ACTION_KINDS) }))
+      .query(({ input }) => classifyJarvisAction(input.kind)),
   }),
 
   finance: router({
