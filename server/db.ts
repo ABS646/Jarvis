@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { activityEvents, approvalRequests, backgroundJobs, environmentSecrets, financeBudgets, financeEntries, InsertActivityEvent, InsertApprovalRequest, InsertBackgroundJob, InsertEnvironmentSecret, InsertFinanceEntry, InsertFinanceBudget, InsertServiceConnection, InsertUser, InsertWorkflowTask, serviceConnections, users, workflowTasks } from "../drizzle/schema";
+import { activityEvents, approvalRequests, backgroundJobs, environmentSecrets, financeBudgets, financeEntries, chatConversations, InsertChatConversation, InsertActivityEvent, InsertApprovalRequest, InsertBackgroundJob, InsertEnvironmentSecret, InsertFinanceEntry, InsertFinanceBudget, InsertServiceConnection, InsertUser, InsertWorkflowTask, serviceConnections, users, workflowTasks } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -178,6 +178,52 @@ export async function finishBackgroundJob(id: number, status: "succeeded" | "fai
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   await db.update(backgroundJobs).set({ status, lastError: lastError ?? null, resultPayload: resultPayload ?? null, lockedAt: null }).where(eq(backgroundJobs.id, id));
+}
+
+
+export async function listChatConversations(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(chatConversations).where(eq(chatConversations.userId, userId)).orderBy(desc(chatConversations.updatedAt)).limit(50);
+  return rows.map(row => {
+    let messages: unknown[] = [];
+    try {
+      const parsed = JSON.parse(row.messages);
+      if (Array.isArray(parsed)) messages = parsed;
+    } catch { /* Ignore malformed legacy rows rather than breaking the chat list. */ }
+    return { id: row.conversationId, title: row.title, updatedAt: row.updatedAt.getTime(), archived: Boolean(row.archived), messages };
+  });
+}
+
+export async function saveChatConversation(values: InsertChatConversation) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const where = and(eq(chatConversations.userId, values.userId), eq(chatConversations.conversationId, values.conversationId));
+  const existing = await db.select({ id: chatConversations.id }).from(chatConversations).where(where).limit(1);
+  if (existing[0]) {
+    await db.update(chatConversations).set({
+      title: values.title,
+      messages: values.messages,
+      archived: values.archived ?? 0,
+      updatedAt: new Date(),
+    }).where(where);
+  } else {
+    await db.insert(chatConversations).values(values);
+  }
+  const row = await db.select().from(chatConversations).where(where).limit(1);
+  return row[0] ? {
+    id: row[0].conversationId,
+    title: row[0].title,
+    updatedAt: row[0].updatedAt.getTime(),
+    archived: Boolean(row[0].archived),
+  } : null;
+}
+
+export async function deleteChatConversation(conversationId: string, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.delete(chatConversations).where(and(eq(chatConversations.userId, userId), eq(chatConversations.conversationId, conversationId)));
+  return { success: true };
 }
 
 export async function listActivityEvents(userId: number, limit = 50) {
