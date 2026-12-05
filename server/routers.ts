@@ -2,7 +2,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { invokeLLM } from "./_core/llm";
+import { invokeLLM, listLLMModels } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
 import { classifyJarvisAction, JARVIS_ACTION_KINDS } from "./_core/actionPolicy";
 import { createActivityEvent, createApprovalRequest, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
@@ -87,7 +87,39 @@ export const appRouter = router({
 
   assistant: router({
     // AI usage is owner-only: never expose the paid model endpoint to anonymous visitors.
-    brains: adminProcedure.query(() => getBrainAvailability()),
+    brains: adminProcedure.query(async () => {
+      const availability = getBrainAvailability();
+      if (!availability.gateway) {
+        return { ...availability, gatewayStatus: "not_configured" as const, models: null };
+      }
+      try {
+        // The models catalogue is a no-completion, no-token-cost connection check.
+        const catalogue = await listLLMModels();
+        const availableIds = new Set(catalogue.data.map(model => model.id));
+        const models = {
+          economy: ENV.jarvisEconomyModel,
+          coding: ENV.jarvisCodingModel,
+          orchestrator: ENV.jarvisOrchestratorModel,
+        };
+        return {
+          ...availability,
+          gatewayStatus: "connected" as const,
+          models: {
+            economy: { id: models.economy, available: availableIds.has(models.economy) },
+            coding: { id: models.coding, available: availableIds.has(models.coding) },
+            orchestrator: { id: models.orchestrator, available: availableIds.has(models.orchestrator) },
+          },
+          fallbackModels: ENV.jarvisFallbackModels.map(id => ({ id, available: availableIds.has(id) })),
+        };
+      } catch (error) {
+        return {
+          ...availability,
+          gatewayStatus: "error" as const,
+          gatewayError: error instanceof Error ? error.message.slice(0, 300) : "Unknown Gateway connection error",
+          models: null,
+        };
+      }
+    }),
     chat: adminProcedure
       .input(z.object({
         brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
