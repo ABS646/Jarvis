@@ -184,7 +184,7 @@ export async function finishBackgroundJob(id: number, status: "succeeded" | "fai
 export async function listChatConversations(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const rows = await db.select().from(chatConversations).where(eq(chatConversations.userId, userId)).orderBy(desc(chatConversations.updatedAt)).limit(50);
+  const rows = await db.select().from(chatConversations).where(eq(chatConversations.userId, userId)).orderBy(desc(chatConversations.updatedAt)).limit(12);
   return rows.map(row => {
     let messages: unknown[] = [];
     try {
@@ -199,17 +199,14 @@ export async function saveChatConversation(values: InsertChatConversation) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   const where = and(eq(chatConversations.userId, values.userId), eq(chatConversations.conversationId, values.conversationId));
-  const existing = await db.select({ id: chatConversations.id }).from(chatConversations).where(where).limit(1);
-  if (existing[0]) {
-    await db.update(chatConversations).set({
+  await db.insert(chatConversations).values(values).onDuplicateKeyUpdate({
+    set: {
       title: values.title,
       messages: values.messages,
       archived: values.archived ?? 0,
       updatedAt: new Date(),
-    }).where(where);
-  } else {
-    await db.insert(chatConversations).values(values);
-  }
+    },
+  });
   const row = await db.select().from(chatConversations).where(where).limit(1);
   return row[0] ? {
     id: row[0].conversationId,
