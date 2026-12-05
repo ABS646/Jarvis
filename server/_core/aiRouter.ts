@@ -19,6 +19,10 @@ function inferBrain(messages: Array<{ role: string; content: unknown }>): Select
 }
 
 export function selectJarvisBrain(requested: JarvisBrain, messages: Array<{ role: string; content: unknown }>): BrainSelection {
+  if (!ENV.aiGatewayApiKey) {
+    if (requested !== "auto") throw new Error("The three-brain gateway is not activated yet. The existing provider remains available in AUTO mode.");
+    return { brain: "legacy", reason: "The unified AI Gateway key is not configured; preserving the existing provider." };
+  }
   const selected = requested === "auto" ? inferBrain(messages) : requested;
   const model = brainModels[selected]();
   if (model) return { brain: selected, model, reason: requested === "auto" ? "Selected automatically from the task type." : "Selected manually by the operator." };
@@ -29,5 +33,5 @@ export function selectJarvisBrain(requested: JarvisBrain, messages: Array<{ role
 }
 
 export function getBrainAvailability() {
-  return { economy: Boolean(ENV.jarvisEconomyModel), coding: Boolean(ENV.jarvisCodingModel), orchestrator: Boolean(ENV.jarvisOrchestratorModel), gateway: Boolean(ENV.aiGatewayApiKey) };
+  return { economy: Boolean(ENV.aiGatewayApiKey && ENV.jarvisEconomyModel), coding: Boolean(ENV.aiGatewayApiKey && ENV.jarvisCodingModel), orchestrator: Boolean(ENV.aiGatewayApiKey && ENV.jarvisOrchestratorModel), gateway: Boolean(ENV.aiGatewayApiKey) };
 }
