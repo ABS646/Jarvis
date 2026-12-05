@@ -62,9 +62,9 @@ GitHub and Vercel OAuth application credentials are separate server-side deploym
 The assistant supports an owner-only brain selector and routes one request to one selected model (it does not call all three brains for every message). Configure the following server-side Vercel Preview variables to activate the unified gateway:
 
 - `AI_GATEWAY_API_KEY` — required; keep it server-side.
-- `JARVIS_MODEL_ECONOMY` — defaults to `deepseek/deepseek-v3.2`.
-- `JARVIS_MODEL_CODING` — defaults to `anthropic/claude-sonnet-4.6`.
+- `JARVIS_MODEL_ECONOMY` — defaults to `deepseek/deepseek-v4.1-flash-1017`.
+- `JARVIS_MODEL_CODING` — defaults to `anthropic/claude-sonnet-5.5`.
 - `JARVIS_MODEL_ORCHESTRATOR` — defaults to `openai/gpt-6.2-sol`.
 - `JARVIS_MODEL_FALLBACKS` — optional comma-separated fallback model IDs; leave empty until cost and fallback behavior are approved.
 
-Model IDs were checked against the live AI Gateway catalog on 2026-12-05. Prices and availability can change. Do not enable paid gateway traffic until the owner has reviewed the current pricing and configured an account budget. Existing Manus/OpenAI provider behavior remains available when the Gateway key is absent. Production must not receive these settings until separately approved.
+Default model IDs were aligned with Vercel's current AI Gateway catalogue on 2026-12-05: DeepSeek V4.1 Flash 1017, Claude Sonnet 5.5, and GPT-6.2 Sol. Catalogue prices and availability can change. Do not enable paid gateway traffic until the owner has reviewed the current pricing and configured an account budget. Existing Manus/OpenAI provider behavior remains available when the Gateway key is absent. Production must not receive these settings until separately approved.
