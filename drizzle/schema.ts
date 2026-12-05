@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { int, longtext, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -158,6 +158,24 @@ export const financeBudgets = mysqlTable("finance_budgets", {
 }, table => ({
   userCategoryUnique: uniqueIndex("finance_budgets_user_category_unique").on(table.userId, table.category),
 }));
+
+
+/** Private chat history. Every query is scoped by the authenticated user's numeric ID. */
+export const chatConversations = mysqlTable("chat_conversations", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  conversationId: varchar("conversationId", { length: 80 }).notNull(),
+  title: varchar("title", { length: 191 }).notNull().default("New command session"),
+  messages: longtext("messages").notNull(),
+  archived: int("archived").notNull().default(0),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  userConversationUnique: uniqueIndex("chat_conversations_user_conversation_unique").on(table.userId, table.conversationId),
+}));
+
+export type ChatConversation = typeof chatConversations.$inferSelect;
+export type InsertChatConversation = typeof chatConversations.$inferInsert;
 
 export type FinanceBudget = typeof financeBudgets.$inferSelect;
 export type InsertFinanceBudget = typeof financeBudgets.$inferInsert;
