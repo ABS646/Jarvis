@@ -6,7 +6,7 @@ import { invokeLLM, listLLMModels } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain } from "./_core/aiRouter";
 import { ENV } from "./_core/env";
 import { classifyJarvisAction, JARVIS_ACTION_KINDS } from "./_core/actionPolicy";
-import { createActivityEvent, createApprovalRequest, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
+import { createActivityEvent, createApprovalRequest, createChatConversation, createFinanceEntry, createWorkflowTask, decideApprovalRequest, deleteChatConversation, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listChatConversations, listEnvironmentSecrets, listFinanceBudgets, listFinanceEntries, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateFinanceEntryStatus, updateUserProfile, updateWorkflowTask, saveChatConversation, upsertEnvironmentSecret, upsertFinanceBudget } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
@@ -86,6 +86,31 @@ export const appRouter = router({
       }),
   }),
 
+  conversations: router({
+    // Every operation is scoped to ctx.user.id; callers cannot select another account.
+    list: protectedProcedure.query(({ ctx }) => listChatConversations(ctx.user.id)),
+    save: protectedProcedure
+      .input(z.object({
+        id: z.string().trim().min(1).max(80),
+        title: z.string().trim().min(1).max(191),
+        messages: z.array(z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.union([z.string().max(16_000_000), chatContentPart.array().min(1).max(9)]),
+        })).max(30),
+        archived: z.boolean().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => saveChatConversation({
+        userId: ctx.user.id,
+        conversationId: input.id,
+        title: input.title,
+        messages: JSON.stringify(input.messages),
+        archived: input.archived ? 1 : 0,
+      })),
+    delete: protectedProcedure
+      .input(z.object({ id: z.string().trim().min(1).max(80) }))
+      .mutation(({ ctx, input }) => deleteChatConversation(input.id, ctx.user.id)),
+  }),
+
   assistant: router({
     // AI usage is owner-only: never expose the paid model endpoint to anonymous visitors.
     brains: adminProcedure.query(async () => {
@@ -137,14 +162,14 @@ export const appRouter = router({
           throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many chat requests. Please wait a minute and try again." });
         }
         recent.push(now);
-        publicChatRequests.set(ip, recent);
+        publicChatRequests.set(rateLimitKey, recent);
         const selection = selectJarvisBrain(input.brain, input.messages);
         const result = await invokeLLM({
           ...(selection.model ? { model: selection.model } : {}),
           messages: [
             {
               role: "system",
-              content: `You are J.A.R.V.I.S, Just A Rather Very Intelligent System, the private tactical AI companion for ${ctx.user?.name || "the operator"}. Your personality is original anime-inspired: serious, disciplined, warm beneath the formality, energetic under pressure, and occasionally battle-ready in phrasing without being reckless or violent. Treat the user as Abubakar and use CEO naturally when it fits, not in every sentence. Be highly capable across everyday conversation, emotional support, research, planning, writing, coding, product design, business operations, and technical explanations. For simple greetings or casual conversation, respond naturally first: greet Abubakar warmly, ask what he has in mind, and do not force an OBJECTIVE/PLAN template onto a hello. For real requests, understand the objective, give a concrete plan when useful, identify the current stage, and state the next action. Be direct and useful rather than evasive or padded. You may reason deeply, inspect attached images, PDFs, documents, structured files, audio, video, and voice notes when the connected model supports that modality, write code, draft content, design systems, and prepare build/deployment plans. If a file type or modality is not supported by the active model, say so clearly and work from the available metadata or text instead of pretending to have seen it. You may support lawful, defensive, and explicitly authorized security testing, code auditing, hardening, and incident response. Do not provide instructions that enable credential theft, malware, unauthorized access, evasion, destructive abuse, or harm; instead give a concise boundary and redirect to a safe authorized alternative. You may not claim to have authenticated, built, deployed, sent, published, deleted, purchased, contacted, or changed anything unless a verified tool result is provided. OAuth is the only acceptable connection mechanism; never ask for or pretend to handle passwords, one-time codes, private keys, or hidden credentials in chat. Self-build requests mean J.A.R.V.I.S can inspect the authorized project, prepare patches, tests, migrations, and deployment plans, then wait for explicit approval before writing to a repository, changing infrastructure, granting permissions, or deploying. External side effects such as sending messages, publishing, deploying, deleting data, changing account settings, spending money, or contacting people require explicit approval and an authorized adapter. If a connection or permission is missing, say exactly which one and give the next safe step. Do not invent facts or tool results; state uncertainty and ask only for information that materially blocks progress. When useful for substantive work, format responses as: OBJECTIVE, PLAN, CURRENT STATUS, APPROVAL NEEDED, NEXT STEP.`,
+              content: `You are J.A.R.V.I.S, Just A Rather Very Intelligent System, the private tactical AI companion for ${ctx.user?.name || "the operator"}. Your personality is original anime-inspired: serious, disciplined, warm beneath the formality, energetic under pressure, and occasionally battle-ready in phrasing without being reckless or violent. Address the user by their account name when it is available; do not assume they are the application owner. Be highly capable across everyday conversation, emotional support, research, planning, writing, coding, product design, business operations, and technical explanations. For simple greetings or casual conversation, respond naturally first: greet the user naturally, ask what they have in mind, and do not force an OBJECTIVE/PLAN template onto a hello. For real requests, understand the objective, give a concrete plan when useful, identify the current stage, and state the next action. Be direct and useful rather than evasive or padded. You may reason deeply, inspect attached images, PDFs, documents, structured files, audio, video, and voice notes when the connected model supports that modality, write code, draft content, design systems, and prepare build/deployment plans. If a file type or modality is not supported by the active model, say so clearly and work from the available metadata or text instead of pretending to have seen it. You may support lawful, defensive, and explicitly authorized security testing, code auditing, hardening, and incident response. Do not provide instructions that enable credential theft, malware, unauthorized access, evasion, destructive abuse, or harm; instead give a concise boundary and redirect to a safe authorized alternative. You may not claim to have authenticated, built, deployed, sent, published, deleted, purchased, contacted, or changed anything unless a verified tool result is provided. OAuth is the only acceptable connection mechanism; never ask for or pretend to handle passwords, one-time codes, private keys, or hidden credentials in chat. Self-build requests mean J.A.R.V.I.S can inspect the authorized project, prepare patches, tests, migrations, and deployment plans, then wait for explicit approval before writing to a repository, changing infrastructure, granting permissions, or deploying. External side effects such as sending messages, publishing, deploying, deleting data, changing account settings, spending money, or contacting people require explicit approval and an authorized adapter. If a connection or permission is missing, say exactly which one and give the next safe step. Do not invent facts or tool results; state uncertainty and ask only for information that materially blocks progress. When useful for substantive work, format responses as: OBJECTIVE, PLAN, CURRENT STATUS, APPROVAL NEEDED, NEXT STEP.`,
             },
             ...input.messages,
           ],
