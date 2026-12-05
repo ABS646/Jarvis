@@ -875,3 +875,33 @@ html, body, #root {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* Mobile J.A.R.V.I.S composer: keep the message field, mic and send action on one line. */
+@media (max-width: 600px) {
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row input {
+    flex: 1 1 0;
+    width: 1%;
+    min-width: 0;
+    padding: 6px 2px;
+  }
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row .secondary-action {
+    flex: 0 0 34px;
+    width: 34px;
+    min-width: 34px;
+    height: 38px;
+  }
+  .chat-focus-mode .jarvis-full-chat-composer .ai-input-row .primary-action {
+    flex: 0 0 38px;
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+  }
+}
