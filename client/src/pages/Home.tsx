@@ -235,6 +235,9 @@ export default function Home() {
   const isAdmin = auth.user?.role === "admin";
   const operator = auth.user ?? { name: "Client preview", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
+  const conversationsQuery = trpc.conversations.list.useQuery(undefined, { enabled: Boolean(auth.user), staleTime: 0 });
+  const conversationSave = trpc.conversations.save.useMutation();
+  const conversationDelete = trpc.conversations.delete.useMutation();
   const connectorCatalog = trpc.connections.catalog.useQuery();
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
@@ -348,22 +351,61 @@ export default function Home() {
   const processingRef = useRef(false);
   const chatHistoryRef = useRef<ChatMessage[]>(loadChatSessions()[0]?.messages ?? [welcomeMessage]);
   const drawerTouchStartX = useRef<number | null>(null);
+  const conversationsReadyRef = useRef(false);
+  const conversationsAccountRef = useRef<number | null>(null);
 
   useEffect(() => {
     setProfileName(operator.name ?? "");
   }, [operator.name]);
 
   useEffect(() => {
-    setChatSessions(previous => {
-      const firstUserMessage = chatMessageText(chatHistory.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "") || "New command session";
-      const persistedMessages = chatHistory.map(message => ({ ...message, content: chatMessageText(message.content) }));
-      const updated = previous.some(session => session.id === currentChatId)
-        ? previous.map(session => session.id === currentChatId ? { ...session, title: session.title === "New command session" ? firstUserMessage.slice(0, 46) : session.title, updatedAt: Date.now(), messages: persistedMessages } : session)
-        : [{ id: currentChatId, title: firstUserMessage.slice(0, 46), updatedAt: Date.now(), messages: persistedMessages }, ...previous];
-      window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(updated.slice(0, 12)));
-      return updated.slice(0, 12);
-    });
-  }, [chatHistory, currentChatId]);
+    const accountId = auth.user?.id ?? null;
+    if (conversationsAccountRef.current !== accountId) {
+      conversationsAccountRef.current = accountId;
+      conversationsReadyRef.current = false;
+      if (accountId === null) {
+        setChatSessions([{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }]);
+        setCurrentChatId("current");
+        chatHistoryRef.current = [welcomeMessage];
+        setChatHistory([welcomeMessage]);
+      } else {
+        void conversationsQuery.refetch();
+      }
+    }
+  }, [auth.user?.id]);
+
+  useEffect(() => {
+    if (!auth.user || !conversationsQuery.isSuccess || conversationsQuery.isFetching) return;
+    const sessions = conversationsQuery.data as ChatSession[];
+    conversationsReadyRef.current = true;
+    if (sessions.length) {
+      const ordered = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+      setChatSessions(ordered);
+      const selected = ordered.find(session => !session.archived) ?? ordered[0];
+      setCurrentChatId(selected.id);
+      chatHistoryRef.current = selected.messages ?? [welcomeMessage];
+      setChatHistory(selected.messages ?? [welcomeMessage]);
+    } else {
+      const fresh: ChatSession = { id: `chat-${Date.now()}`, title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] };
+      setChatSessions([fresh]);
+      setCurrentChatId(fresh.id);
+      chatHistoryRef.current = [welcomeMessage];
+      setChatHistory([welcomeMessage]);
+      conversationSave.mutate({ id: fresh.id, title: fresh.title, messages: fresh.messages, archived: false });
+    }
+  }, [auth.user?.id, conversationsQuery.data, conversationsQuery.isSuccess, conversationsQuery.isFetching]);
+
+  useEffect(() => {
+    if (!auth.user || !conversationsReadyRef.current) return;
+    const firstUserMessage = chatMessageText(chatHistory.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "");
+    const existing = chatSessions.find(session => session.id === currentChatId);
+    const title = existing?.title && existing.title !== "New command session"
+      ? existing.title
+      : (firstUserMessage.slice(0, 46) || "New command session");
+    const updated: ChatSession = { id: currentChatId, title, updatedAt: Date.now(), messages: chatHistory, archived: existing?.archived ?? false };
+    setChatSessions(previous => [updated, ...previous.filter(session => session.id !== currentChatId)].slice(0, 12));
+    conversationSave.mutate({ id: updated.id, title: updated.title, messages: updated.messages, archived: Boolean(updated.archived) });
+  }, [chatHistory, currentChatId, auth.user?.id]);
 
   useEffect(() => {
     setConnections(previous => previous.map(connection => {
@@ -543,7 +585,7 @@ export default function Home() {
     const archived = !session.archived;
     const nextSessions = chatSessions.map(item => item.id === session.id ? { ...item, archived, updatedAt: Date.now() } : item);
     setChatSessions(nextSessions);
-    window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
+    conversationSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived });
     if (session.id === currentChatId) {
       const nextActive = nextSessions.filter(item => !item.archived).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (nextActive) openChat(nextActive);
