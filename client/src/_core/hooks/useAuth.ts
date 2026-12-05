@@ -90,6 +90,15 @@ export function useAuth(_options?: UseAuthOptions) {
     return "Signed in successfully.";
   }, [meQuery.refetch]);
 
+  const signInWithGoogle = useCallback(() => {
+    const { url, key } = config();
+    if (!url || !key) throw new Error("Google sign-in is unavailable because Supabase is not configured.");
+    const redirectTo = window.location.origin + "/";
+    const authorizeUrl = new URL(url + "/auth/v1/authorize");
+    authorizeUrl.searchParams.set("provider", "google");
+    authorizeUrl.searchParams.set("redirect_to", redirectTo);
+    window.location.assign(authorizeUrl.toString());
+  }, []);
   const signIn = useCallback((email: string, password: string) => authenticate("login", email, password), [authenticate]);
   const signUp = useCallback((email: string, password: string) => authenticate("signup", email, password), [authenticate]);
 
@@ -105,5 +114,5 @@ export function useAuth(_options?: UseAuthOptions) {
   }, [utils]);
 
   const state = useMemo(() => ({ user: meQuery.data ?? null, loading: meQuery.isLoading, error: meQuery.error ?? null, isAuthenticated: Boolean(meQuery.data) }), [meQuery.data, meQuery.error, meQuery.isLoading, sessionVersion]);
-  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp };
+  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle };
 }
