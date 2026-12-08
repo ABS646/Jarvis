@@ -443,13 +443,33 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
-    );
+    // Never forward raw provider responses: they can contain internal details.
+    const status = response.status;
+    const friendlyMessage =
+      status === 401 || status === 403
+        ? "The AI provider rejected the configured key. Check the Preview AI Gateway credential and provider permissions."
+        : status === 404
+          ? "The selected AI model was not found. Check the model ID in the Preview environment."
+          : status === 429
+            ? "The AI provider is rate-limiting requests or the available AI credits are exhausted. Wait or check the provider's usage and billing."
+            : status === 400
+              ? "The AI provider rejected this request. The selected model may not support one of the requested features."
+              : status >= 500
+                ? "The AI provider is temporarily unavailable. Please try again shortly."
+                : `The AI provider returned an unexpected error (HTTP ${status}).`;
+    throw new Error(friendlyMessage);
   }
 
-  return (await response.json()) as InvokeResult;
+  try {
+    const result = (await response.json()) as InvokeResult;
+    if (!result || !Array.isArray(result.choices)) {
+      throw new Error("The AI provider returned an invalid response format.");
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("invalid response format")) throw error;
+    throw new Error("The AI provider returned an unreadable response. Please try again.");
+  }
 }
 
 export type ModelInfo = {
@@ -474,11 +494,23 @@ export async function listLLMModels(): Promise<ModelsResponse> {
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
+    const status = response.status;
     throw new Error(
-      `List LLM models failed: ${response.status} ${response.statusText} – ${errorText}`
+      status === 401 || status === 403
+        ? "AI Gateway authentication failed. Check the Preview AI Gateway key."
+        : status === 429
+          ? "AI Gateway rate limit reached. Please wait before retrying."
+          : status >= 500
+            ? "AI Gateway is temporarily unavailable."
+            : `AI Gateway model catalogue request failed (HTTP ${status}).`
     );
   }
 
-  return (await response.json()) as ModelsResponse;
+  try {
+    const result = (await response.json()) as ModelsResponse;
+    if (!result || !Array.isArray(result.data)) throw new Error("Invalid model catalogue");
+    return result;
+  } catch {
+    throw new Error("AI Gateway returned an unreadable model catalogue.");
+  }
 }
