@@ -279,6 +279,7 @@ export default function Home() {
     },
     onError: (error: { message: string }) => flash("Profile update failed", error.message),
   });
+  const [telemetry, setTelemetry] = useState<{ database: "connected" | "unavailable" | "checking"; api: "available" | "unavailable" | "checking"; aiConfigured: boolean | null; aiProvider: string | null; gatewayConfigured: boolean | null; checkedAt: string | null }>({ database: "checking", api: "checking", aiConfigured: null, aiProvider: null, gatewayConfigured: null, checkedAt: null });
   const [now, setNow] = useState(new Date());
   const [location, setLocation] = useLocation();
   const view = routeToView[location] ?? "Overview";
@@ -345,6 +346,31 @@ export default function Home() {
   const drawerTouchStartX = useRef<number | null>(null);
   const conversationsReadyRef = useRef(false);
   const conversationsAccountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const checkTelemetry = async () => {
+      try {
+        const response = await fetch("/api/health", { cache: "no-store" });
+        const result = await response.json();
+        if (!active) return;
+        setTelemetry({
+          database: result.database === "connected" ? "connected" : "unavailable",
+          api: result.api === "available" ? "available" : "unavailable",
+          aiConfigured: Boolean(result.ai?.configured),
+          aiProvider: typeof result.ai?.provider === "string" ? result.ai.provider : null,
+          gatewayConfigured: Boolean(result.gateway?.configured),
+          checkedAt: typeof result.checkedAt === "string" ? result.checkedAt : new Date().toISOString(),
+        });
+      } catch {
+        if (!active) return;
+        setTelemetry(previous => ({ ...previous, api: "unavailable", database: "unavailable", checkedAt: new Date().toISOString() }));
+      }
+    };
+    void checkTelemetry();
+    const interval = window.setInterval(() => void checkTelemetry(), 30000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, []);
 
   useEffect(() => {
     setProfileName(operator.name ?? "");
@@ -1023,7 +1049,7 @@ export default function Home() {
       <div className="metric-grid overview-key-metrics">{renderMetric("Pending approvals", String(approvals.length), approvals.length ? "Operator review needed" : "Nothing waiting", approvals.length ? "warning" : "positive", ShieldCheck)}{renderMetric("Open tasks", String(tasks.filter(task => !["Complete", "Cancelled", "Failed"].includes(task.stage)).length), "Persisted workspace tasks", "neutral", ListTodo)}{renderMetric("Connected integrations", String(connectedCount), `Of ${connections.length} available providers`, connectedCount ? "positive" : "warning", Network)}{renderMetric("Activity records", String(logs.length), "Persisted system events", "neutral", Activity)}</div>
       <div className="overview-grid"><div className="surface-panel workflow-panel"><div className="panel-heading"><div><span className="section-eyebrow">ACTIVE WORKFLOWS</span><h2>What J.A.R.V.I.S is doing</h2></div><button className="text-action" onClick={() => navigateTo("Tasks & Workflows")}>View all <ChevronRight size={14} /></button></div><div className="workflow-list"><div className="workflow-row"><span className="workflow-icon cyan"><Radio size={15} /></span><div><strong>{processing ? "Analyzing your latest command" : "Ready for your next instruction"}</strong><span>{processing ? "Reasoning core active · response in progress" : "No background workflow is running"}</span></div><b>{processing ? "ACTIVE" : "IDLE"}</b></div><div className="workflow-row"><span className="workflow-icon green"><RefreshCw size={15} /></span><div><strong>Background worker</strong><span>Worker health is not verified in this deployment.</span></div><b className="green">UNVERIFIED</b></div></div></div><div className="surface-panel approval-preview"><div className="panel-heading"><div><span className="section-eyebrow">APPROVAL CENTER</span><h2>Needs your review</h2></div><span className="count-badge">{approvals.length}</span></div>{approvals.slice(0, 3).map(item => <button className="approval-preview-row" key={item.id} onClick={() => navigateTo("Approval Center")}><span className="approval-preview-icon"><item.icon size={14} /></span><span><strong>{item.action}</strong><small>{item.detail}</small></span><ChevronRight size={14} /></button>)}{approvals.length === 0 && <div className="empty-state compact"><CheckCircle2 size={20} /><span>No pending approvals</span></div>}</div></div>
       <div className="section-block overview-primary-links"><div className="section-heading-v2"><div><span className="page-kicker">WORKSPACE</span><h2>Manage operations</h2></div><span className="section-muted">AI commands live in the AI Assistant</span></div><div className="overview-link-row"><button className="secondary-action" onClick={() => navigateTo("AI Assistant")}><Bot size={14} /> Open AI Assistant</button><button className="secondary-action" onClick={() => navigateTo("Tasks & Workflows")}><ListTodo size={14} /> View tasks</button><button className="secondary-action" onClick={() => navigateTo("Integrations")}><Network size={14} /> Manage integrations</button></div></div>
-      <div className="overview-bottom-grid"><div className="surface-panel activity-preview"><div className="panel-heading"><div><span className="section-eyebrow">RECENT ACTIVITY</span><h2>Latest signals</h2></div><button className="text-action" onClick={() => navigateTo("Analytics")}>Open analytics <ChevronRight size={14} /></button></div><div className="activity-feed">{logs.length ? logs.slice(-4).reverse().map(log => <div className="activity-feed-row" key={log.id}><span className={`activity-marker ${log.kind}`}><span /></span><div><strong>{log.message}</strong><small>{log.kind.toUpperCase()} · {log.time}</small></div></div>) : <div className="empty-state compact"><Activity size={20} /><span>No persisted activity events</span></div>}</div></div><div className="surface-panel health-preview"><div className="panel-heading"><div><span className="section-eyebrow">SYSTEM HEALTH</span><h2>Telemetry</h2></div><span className="live-label"><span className="status-dot" /> NOT VERIFIED</span></div><div className="health-rows"><div><span><Cpu size={14} /> AI inference</span><b>Not verified <small>no monitor</small></b></div><div><span><Server size={14} /> API gateway</span><b>Not verified <small>no monitor</small></b></div><div><span><Database size={14} /> Data sync</span><b>Not configured <small>no event store</small></b></div><div><span><ShieldCheck size={14} /> Security layer</span><b>Protected <small>session active</small></b></div></div></div></div>
+      <div className="overview-bottom-grid"><div className="surface-panel activity-preview"><div className="panel-heading"><div><span className="section-eyebrow">RECENT ACTIVITY</span><h2>Latest signals</h2></div><button className="text-action" onClick={() => navigateTo("Analytics")}>Open analytics <ChevronRight size={14} /></button></div><div className="activity-feed">{logs.length ? logs.slice(-4).reverse().map(log => <div className="activity-feed-row" key={log.id}><span className={`activity-marker ${log.kind}`}><span /></span><div><strong>{log.message}</strong><small>{log.kind.toUpperCase()} · {log.time}</small></div></div>) : <div className="empty-state compact"><Activity size={20} /><span>No persisted activity events</span></div>}</div></div><div className="surface-panel health-preview"><div className="panel-heading"><div><span className="section-eyebrow">SYSTEM HEALTH</span><h2>Telemetry</h2></div><span className="live-label"><span className="status-dot" /> {telemetry.database === "connected" && telemetry.api === "available" ? "LIVE CHECKS OK" : "CHECKING STATUS"}</span></div><div className="health-rows"><div><span><Cpu size={14} /> AI inference</span><b>{telemetry.aiConfigured ? "Configured" : "Not configured"} <small>{telemetry.aiConfigured ? "live test not run" : "provider key missing"}</small></b></div><div><span><Server size={14} /> API service</span><b>{telemetry.api === "available" ? "Available" : telemetry.api === "checking" ? "Checking" : "Unavailable"} <small>health endpoint</small></b></div><div><span><Database size={14} /> Data sync</span><b>{telemetry.database === "connected" ? "Connected" : telemetry.database === "checking" ? "Checking" : "Unavailable"} <small>TiDB connectivity</small></b></div><div><span><ShieldCheck size={14} /> Security layer</span><b>{auth.user ? "Protected" : "Preview session"} <small>{auth.user ? "authenticated session" : "sign-in required"}</small></b></div></div></div></div>
 
       </div>
     </section>
