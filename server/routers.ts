@@ -201,12 +201,18 @@ export const appRouter = router({
             },
           },
         ];
-        let result = await invokeLLM({
-          ...(selection.model ? { model: selection.model } : {}),
-          messages: requestMessages,
-          ...(isVerifiedOwner ? { tools: ownerTools, toolChoice: "auto" as const } : {}),
-          maxTokens: 1400,
-        });
+        let result;
+        try {
+          result = await invokeLLM({
+            ...(selection.model ? { model: selection.model } : {}),
+            messages: requestMessages,
+            ...(isVerifiedOwner ? { tools: ownerTools, toolChoice: "auto" as const } : {}),
+            maxTokens: 1400,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "The AI provider could not complete the request.";
+          throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message });
+        }
 
         const toolCalls = result.choices?.[0]?.message?.tool_calls ?? [];
         if (toolCalls.length) {
@@ -258,11 +264,16 @@ export const appRouter = router({
             });
           }
           // One bounded tool round: the model may explain results but cannot chain unbounded operations.
-          result = await invokeLLM({
-            ...(selection.model ? { model: selection.model } : {}),
-            messages: requestMessages,
-            maxTokens: 1400,
-          });
+          try {
+            result = await invokeLLM({
+              ...(selection.model ? { model: selection.model } : {}),
+              messages: requestMessages,
+              maxTokens: 1400,
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "The AI provider could not finish the command.";
+            throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message });
+          }
         }
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) {
