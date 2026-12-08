@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { activityEvents, approvalRequests, backgroundJobs, environmentSecrets, financeBudgets, financeEntries, chatConversations, InsertChatConversation, InsertActivityEvent, InsertApprovalRequest, InsertBackgroundJob, InsertEnvironmentSecret, InsertFinanceEntry, InsertFinanceBudget, InsertServiceConnection, InsertUser, InsertWorkflowTask, serviceConnections, users, workflowTasks } from "../drizzle/schema";
 import { ENV } from './_core/env';
@@ -23,6 +23,14 @@ export async function getDb() {
     }
   }
   return _db;
+}
+
+/** Performs a read-only connectivity check; does not inspect or change application tables. */
+export async function pingDatabase(): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  await db.execute(sql`SELECT 1`);
+  return true;
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
