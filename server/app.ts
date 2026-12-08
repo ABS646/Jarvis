@@ -7,7 +7,7 @@ import { createContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
 import { processNextBackgroundJob } from "./worker";
 import { serveStatic } from "./_core/static";
-import { finishBackgroundJob, getBackgroundJobByIdempotencyKey } from "./db";
+import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, pingDatabase } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 
 type AppOptions = {
@@ -20,7 +20,18 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(express.json({ limit: "20mb" }));
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
 
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  app.get("/api/health", async (_req, res) => {
+    try {
+      const databaseConnected = await pingDatabase();
+      res.status(databaseConnected ? 200 : 503).json({
+        status: databaseConnected ? "ok" : "degraded",
+        database: databaseConnected ? "connected" : "unavailable",
+      });
+    } catch (error) {
+      console.error("[Health] Database check failed:", error instanceof Error ? error.message : "unknown error");
+      res.status(503).json({ status: "degraded", database: "unavailable" });
+    }
+  });
 
   app.post("/api/scheduled/worker", async (req, res) => {
     try {
