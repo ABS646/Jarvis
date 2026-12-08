@@ -9,6 +9,7 @@ import { processNextBackgroundJob } from "./worker";
 import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, pingDatabase } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
+import { ENV } from "./_core/env";
 
 type AppOptions = {
   serveFrontend?: boolean;
@@ -23,13 +24,25 @@ export function createApp(options: AppOptions = {}): Express {
   app.get("/api/health", async (_req, res) => {
     try {
       const databaseConnected = await pingDatabase();
+      const aiProvider = ENV.aiGatewayApiKey ? "Vercel AI Gateway" : ENV.forgeApiKey ? "Manus" : ENV.openAiApiKey ? "OpenAI-compatible" : null;
       res.status(databaseConnected ? 200 : 503).json({
         status: databaseConnected ? "ok" : "degraded",
         database: databaseConnected ? "connected" : "unavailable",
+        api: "available",
+        ai: { configured: Boolean(aiProvider), provider: aiProvider, liveInferenceTested: false },
+        gateway: { configured: Boolean(ENV.aiGatewayApiKey) },
+        checkedAt: new Date().toISOString(),
       });
     } catch (error) {
       console.error("[Health] Database check failed:", error instanceof Error ? error.message : "unknown error");
-      res.status(503).json({ status: "degraded", database: "unavailable" });
+      res.status(503).json({
+        status: "degraded",
+        database: "unavailable",
+        api: "available",
+        ai: { configured: false, provider: null, liveInferenceTested: false },
+        gateway: { configured: Boolean(ENV.aiGatewayApiKey) },
+        checkedAt: new Date().toISOString(),
+      });
     }
   });
 
