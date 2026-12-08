@@ -901,12 +901,26 @@ export default function Home() {
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
+      const rawMessage = error instanceof Error ? error.message : "The reasoning core is unavailable.";
+      const message = rawMessage.includes("UNAUTHORIZED") || rawMessage.includes("FORBIDDEN")
+        ? "Please sign in again to use your private AI workspace."
+        : rawMessage.includes("TOO_MANY_REQUESTS")
+          ? "You've sent several requests quickly. Wait about a minute, then try again."
+          : rawMessage.includes("No LLM provider is configured") || rawMessage.includes("not configured")
+            ? rawMessage
+            : rawMessage || "J.A.R.V.I.S could not reach the AI provider. Please try again.";
+      const errorMessage: ChatMessage = {
+        role: "assistant",
+        content: `I couldn't complete that reply. ${message} Your message is still in this conversation; you can retry it when the connection is ready.`,
+      };
+      const updatedMessages = [...nextMessages, errorMessage].slice(-24);
+      chatHistoryRef.current = updatedMessages;
+      setChatHistory(updatedMessages);
       addLog("error", `Reasoning core error: ${message}`);
       setProcessing(false);
       processingRef.current = false;
       setLastAction("SYSTEM READY");
-      flash("J.A.R.V.I.S needs attention", "The command was retained. Check the connection and try again.");
+      flash("J.A.R.V.I.S couldn't reply", message);
     }
   };
 
