@@ -19,8 +19,8 @@ function inferBrain(messages: Array<{ role: string; content: unknown }>): Select
 }
 
 export function selectJarvisBrain(requested: JarvisBrain, messages: Array<{ role: string; content: unknown }>): BrainSelection {
-  if (!ENV.aiGatewayApiKey) {
-    if (requested !== "auto") throw new Error("The three-brain gateway is not activated yet. The existing provider remains available in AUTO mode.");
+  if (!ENV.aiGatewayApiKey && !ENV.geminiApiKey) {
+    if (requested !== "auto") throw new Error("No three-brain AI provider is configured yet. Add GEMINI_API_KEY for the free-tier Preview provider or configure the existing AI Gateway.");
     return { brain: "legacy", reason: "The unified AI Gateway key is not configured; preserving the existing provider." };
   }
   const selected = requested === "auto" ? inferBrain(messages) : requested;
@@ -33,5 +33,6 @@ export function selectJarvisBrain(requested: JarvisBrain, messages: Array<{ role
 }
 
 export function getBrainAvailability() {
-  return { economy: Boolean(ENV.aiGatewayApiKey && ENV.jarvisEconomyModel), coding: Boolean(ENV.aiGatewayApiKey && ENV.jarvisCodingModel), orchestrator: Boolean(ENV.aiGatewayApiKey && ENV.jarvisOrchestratorModel), gateway: Boolean(ENV.aiGatewayApiKey) };
+  const providerConfigured = Boolean(ENV.geminiApiKey || ENV.aiGatewayApiKey);
+  return { economy: Boolean(providerConfigured && ENV.jarvisEconomyModel), coding: Boolean(providerConfigured && ENV.jarvisCodingModel), orchestrator: Boolean(providerConfigured && ENV.jarvisOrchestratorModel), gateway: providerConfigured };
 }
