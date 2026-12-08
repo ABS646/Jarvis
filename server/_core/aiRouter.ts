@@ -21,7 +21,7 @@ function inferBrain(messages: Array<{ role: string; content: unknown }>): Select
 export function selectJarvisBrain(requested: JarvisBrain, messages: Array<{ role: string; content: unknown }>): BrainSelection {
   if (!ENV.aiGatewayApiKey && !ENV.geminiApiKey) {
     if (requested !== "auto") throw new Error("No three-brain AI provider is configured yet. Add GEMINI_API_KEY for the free-tier Preview provider or configure the existing AI Gateway.");
-    return { brain: "legacy", reason: "The unified AI Gateway key is not configured; preserving the existing provider." };
+    return { brain: "legacy", reason: "No dedicated three-brain provider is configured; preserving the existing provider." };
   }
   const selected = requested === "auto" ? inferBrain(messages) : requested;
   const model = brainModels[selected]();
