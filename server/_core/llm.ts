@@ -215,32 +215,25 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => {
-  if (!ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
-  return ENV.forgeApiUrl.replace(/\/$/, "");
-};
 const hasGeminiProvider = () => Boolean(ENV.geminiApiKey);
-const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
 const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
 const hasGatewayProvider = () => Boolean(ENV.aiGatewayApiKey);
-// Gemini takes precedence when configured so a Preview app can use its free tier
-// without deleting or modifying the existing AI Gateway credential.
-const resolveAuthKey = () => hasGeminiProvider() ? ENV.geminiApiKey : hasGatewayProvider() ? ENV.aiGatewayApiKey : hasManusProvider() ? ENV.forgeApiKey : ENV.openAiApiKey;
-const resolveModelsUrl = () => hasGeminiProvider() ? "https://generativelanguage.googleapis.com/v1beta/openai/models" : hasGatewayProvider() ? "https://ai-gateway.vercel.sh/v1/models" : hasManusProvider() ? `${platformApiBase()}/v1/models` : `${ENV.openAiBaseUrl}/models`;
+// Gemini is the primary free-tier provider; Gateway and OpenAI are explicit fallbacks.
+const resolveAuthKey = () => hasGeminiProvider() ? ENV.geminiApiKey : hasGatewayProvider() ? ENV.aiGatewayApiKey : ENV.openAiApiKey;
+const resolveModelsUrl = () => hasGeminiProvider()
+  ? "https://generativelanguage.googleapis.com/v1beta/openai/models"
+  : hasGatewayProvider()
+    ? "https://ai-gateway.vercel.sh/v1/models"
+    : `${ENV.openAiBaseUrl}/models`;
 const resolveApiUrl = () => hasGeminiProvider()
   ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
   : hasGatewayProvider()
     ? "https://ai-gateway.vercel.sh/v1/chat/completions"
-    : hasManusProvider()
-      ? `${platformApiBase()}/v1/chat/completions`
-      : `${ENV.openAiBaseUrl}/chat/completions`;
+    : `${ENV.openAiBaseUrl}/chat/completions`;
 
 const assertApiKey = () => {
-  if (!hasGeminiProvider() && !hasGatewayProvider() && !hasManusProvider() && !hasOpenAiProvider()) {
-    if (!ENV.forgeApiUrl.trim()) {
-      throw new Error("No LLM provider is configured. Set MANUS_API_URL and MANUS_API_KEY, or set OPENAI_API_KEY.");
-    }
-    throw new Error("MANUS_API_KEY is not configured");
+  if (!hasGeminiProvider() && !hasGatewayProvider() && !hasOpenAiProvider()) {
+    throw new Error("No AI provider is configured. Add GEMINI_API_KEY to the Preview environment or configure an approved fallback provider.");
   }
 };
 
@@ -406,7 +399,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     if (!model) throw new Error("An explicit J.A.R.V.I.S model ID is required when AI Gateway is enabled.");
     payload.model = model;
     if (ENV.jarvisFallbackModels.length) payload.models = ENV.jarvisFallbackModels;
-  } else if (!hasManusProvider()) {
+  } else {
     payload.model = model ?? ENV.openAiModel;
   }
 
