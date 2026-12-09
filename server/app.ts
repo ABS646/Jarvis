@@ -1,4 +1,4 @@
-import express, { type Express } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
 import { publicPlatformScript } from "./_core/publicConfig";
@@ -111,6 +111,34 @@ export function createApp(options: AppOptions = {}): Express {
   if (options.serveFrontend) {
     serveStatic(app);
   }
+
+  // Keep parser and unexpected Express failures JSON-shaped for API clients.
+  // tRPC handles its own procedure errors; this catches errors before tRPC runs.
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+    const statusValue = (error as { status?: unknown } | null)?.status;
+    const statusCode = typeof statusValue === "number" && statusValue >= 400 && statusValue < 600
+      ? statusValue
+      : 500;
+    const code = statusCode === 413
+      ? "PAYLOAD_TOO_LARGE"
+      : statusCode === 400
+        ? "BAD_REQUEST"
+        : "INTERNAL_SERVER_ERROR";
+    const message = statusCode === 413
+      ? "The request is too large. Reduce the attachment size and try again."
+      : statusCode === 400
+        ? "The request body could not be read. Check the submitted data and try again."
+        : "The request could not be processed. Please try again.";
+    console.error("[HTTP] Request failed", {
+      statusCode,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    res.status(statusCode).json({ error: { code, message } });
+  });
 
   return app;
 }
