@@ -22,9 +22,17 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
 
   app.get("/api/health", async (_req, res) => {
+    const aiProvider = ENV.geminiApiKey
+      ? "Gemini"
+      : ENV.aiGatewayApiKey
+        ? "Vercel AI Gateway"
+        : ENV.forgeApiUrl.trim() && ENV.forgeApiKey
+          ? "Manus"
+          : ENV.openAiApiKey
+            ? "OpenAI-compatible"
+            : null;
     try {
       const databaseConnected = await pingDatabase();
-      const aiProvider = ENV.aiGatewayApiKey ? "Vercel AI Gateway" : ENV.forgeApiKey ? "Manus" : ENV.openAiApiKey ? "OpenAI-compatible" : null;
       res.status(databaseConnected ? 200 : 503).json({
         status: databaseConnected ? "ok" : "degraded",
         database: databaseConnected ? "connected" : "unavailable",
@@ -39,7 +47,7 @@ export function createApp(options: AppOptions = {}): Express {
         status: "degraded",
         database: "unavailable",
         api: "available",
-        ai: { configured: false, provider: null, liveInferenceTested: false },
+        ai: { configured: Boolean(aiProvider), provider: aiProvider, liveInferenceTested: false },
         gateway: { configured: Boolean(ENV.aiGatewayApiKey) },
         checkedAt: new Date().toISOString(),
       });
