@@ -26,11 +26,9 @@ export function createApp(options: AppOptions = {}): Express {
       ? "Gemini"
       : ENV.aiGatewayApiKey
         ? "Vercel AI Gateway"
-        : ENV.forgeApiUrl.trim() && ENV.forgeApiKey
-          ? "Manus"
-          : ENV.openAiApiKey
-            ? "OpenAI-compatible"
-            : null;
+        : ENV.openAiApiKey
+          ? "OpenAI-compatible"
+          : null;
     try {
       const databaseConnected = await pingDatabase();
       res.status(databaseConnected ? 200 : 503).json({
