@@ -15,7 +15,7 @@ Platform configuration is readable and editable through `webdev.config`. Default
 
 ## Owner-only access
 
-Set `OWNER_OPEN_ID` to the Open ID of the single Manus account that should use this instance. All protected tRPC procedures, including assistant chat, profile, connectors, and administrative routes, fail closed unless the authenticated session matches that value. Keep it in the server environment or project secret store; never put it in client code.
+J.A.R.V.I.S uses Supabase Auth for email/password and Google sign-in; it does not use Manus sign-in. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the browser, plus `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for server-side token verification. Set `ADMIN_EMAIL` to the owner's exact account email. Protected tRPC procedures, including assistant chat, require a verified Supabase access token. Keep private values in the server environment; never put secrets in client code.
 
 The assistant accepts bounded browser attachments up to 8 MB each, including images, PDFs, text and structured documents, audio, video, and recorded voice notes. The active message sends the file content to the multimodal reasoning adapter; browser chat history persists only the readable text and never stores the large data payload. External actions still require an authorized connection and explicit approval.
 
@@ -67,4 +67,4 @@ The assistant supports an owner-only brain selector and routes one request to on
 - `JARVIS_MODEL_ORCHESTRATOR` — defaults to `openai/gpt-6.2-sol`.
 - `JARVIS_MODEL_FALLBACKS` — optional comma-separated fallback model IDs; leave empty until cost and fallback behavior are approved.
 
-Default model IDs were aligned with Vercel's current AI Gateway catalogue on 2026-12-05: DeepSeek V4.1 Flash 1017, Claude Sonnet 5.5, and GPT-6.2 Sol. Catalogue prices and availability can change. Do not enable paid gateway traffic until the owner has reviewed the current pricing and configured an account budget. Existing Manus/OpenAI provider behavior remains available when the Gateway key is absent. Production must not receive these settings until separately approved.
+Gemini is the Preview-first provider and currently supplies the Economy, Coding, and Orchestrator routes through the same configured Gemini model unless explicit model IDs are provided. The retired Manus AI provider is no longer part of model routing. Vercel AI Gateway is a secondary provider and may incur usage charges; do not enable paid traffic until the owner has reviewed pricing and configured a budget. Production must not receive Preview settings until separately approved.
