@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - jarvis-repair
+      - "jarvis/**"
   pull_request:
     branches:
       - main
       - jarvis-repair
+      - "jarvis/**"
 
 permissions:
   contents: read
