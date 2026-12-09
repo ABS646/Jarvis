@@ -289,9 +289,12 @@ const normalizeResponseFormat = ({
   };
 };
 
-const RETRY_MAX_RETRIES = 4;
-const RETRY_BASE_DELAY_MS = 500;
-const RETRY_MAX_DELAY_MS = 30_000;
+// Keep every provider attempt bounded so a slow upstream cannot consume
+// the full Vercel function window. One short retry is enough for transient 5xxs.
+const RETRY_MAX_RETRIES = 1;
+const RETRY_BASE_DELAY_MS = 250;
+const RETRY_MAX_DELAY_MS = 500;
+const FETCH_TIMEOUT_MS = 12_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -328,14 +331,15 @@ const fetchWithBackoff = async (
 
   for (let attempt = 0; attempt <= RETRY_MAX_RETRIES; attempt++) {
     try {
-      const response = await fetch(url, init);
+      const response = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       // Authentication, permission, and malformed-request errors are not transient.
       // Retrying those responses only delays useful feedback and can amplify provider load.
       const retryableStatus =
         response.status === 408 ||
-        response.status === 409 ||
         response.status === 425 ||
-        response.status === 429 ||
         response.status >= 500;
       if (response.ok || !retryableStatus || attempt === RETRY_MAX_RETRIES) {
         return response;
@@ -355,7 +359,12 @@ const fetchWithBackoff = async (
       await sleep(computeBackoffDelay(attempt, retryAfterMs));
     } catch (error) {
       lastError = error;
-      if (attempt === RETRY_MAX_RETRIES) throw error;
+      if (attempt === RETRY_MAX_RETRIES) {
+        if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+          throw new Error("The AI provider took too long to respond. Please try again with a shorter request.");
+        }
+        throw error;
+      }
       console.warn(
         `LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after network error`
       );
