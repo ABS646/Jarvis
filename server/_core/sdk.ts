@@ -258,9 +258,12 @@ class SDKServer {
 
   private async authenticateSupabaseToken(token: string): Promise<AuthenticatedUser | null> {
     if (!ENV.supabaseUrl || !ENV.supabasePublishableKey) return null;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
       const response = await fetch(ENV.supabaseUrl + "/auth/v1/user", {
         headers: { apikey: ENV.supabasePublishableKey, Authorization: "Bearer " + token },
+        signal: controller.signal,
       });
       if (!response.ok) return null;
       const identity = await response.json() as { id?: string; email?: string; user_metadata?: { full_name?: string; name?: string } };
@@ -272,6 +275,8 @@ class SDKServer {
     } catch (error) {
       console.warn("[Auth] Supabase token verification failed", error instanceof Error ? error.message : "unknown error");
       return null;
+    } finally {
+      clearTimeout(timeout);
     }
   }
   async authenticateRequest(req: Request): Promise<AuthenticatedUser> {

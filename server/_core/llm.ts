@@ -1,4 +1,5 @@
 import { ENV } from "./env";
+import { invokeGemini, verifyGeminiModel } from "./gemini";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -218,16 +219,27 @@ const platformApiBase = () => {
 };
 const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
 const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
-const resolveApiUrl = () => hasManusProvider()
+const resolveProvider = () => {
+  const configured = ENV.llmProvider;
+  if (configured) {
+    if (["gemini", "manus", "openai"].includes(configured)) return configured;
+    throw new Error("LLM_PROVIDER must be one of: gemini, manus, openai.");
+  }
+  if (ENV.geminiApiKey) return "gemini";
+  if (hasManusProvider()) return "manus";
+  if (hasOpenAiProvider()) return "openai";
+  return "unconfigured";
+};
+const resolveApiUrl = (provider: string) => provider === "manus"
   ? `${platformApiBase()}/v1/chat/completions`
   : `${ENV.openAiBaseUrl}/chat/completions`;
 
-const assertApiKey = () => {
-  if (!hasManusProvider() && !hasOpenAiProvider()) {
-    if (!ENV.forgeApiUrl.trim()) {
-      throw new Error("No LLM provider is configured. Set MANUS_API_URL and MANUS_API_KEY, or set OPENAI_API_KEY.");
-    }
-    throw new Error("MANUS_API_KEY is not configured");
+const assertApiKey = (provider = resolveProvider()) => {
+  if (provider === "gemini" && !ENV.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
+  if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
+  if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
+  if (provider === "unconfigured") {
+    throw new Error("No LLM provider is configured. Set GEMINI_API_KEY, MANUS_API_URL and MANUS_API_KEY, or OPENAI_API_KEY.");
   }
 };
 
@@ -276,9 +288,10 @@ const normalizeResponseFormat = ({
   };
 };
 
-const RETRY_MAX_RETRIES = 4;
+const RETRY_MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 500;
 const RETRY_MAX_DELAY_MS = 30_000;
+const PROVIDER_DEADLINE_MS = 50_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -305,41 +318,40 @@ const computeBackoffDelay = (
   return Math.min(Math.max(jittered, retryAfterMs ?? 0), RETRY_MAX_DELAY_MS);
 };
 
-// Retries non-2xx responses and network errors with exponential backoff, then
-// returns the final Response so callers keep their existing error handling.
+// Retry transient network/429/5xx failures only, within Vercel's function budget.
 const fetchWithBackoff = async (
   url: string,
   init: FetchInit
 ): Promise<Response> => {
   let lastError: unknown;
+  const deadline = Date.now() + PROVIDER_DEADLINE_MS;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PROVIDER_DEADLINE_MS);
 
-  for (let attempt = 0; attempt <= RETRY_MAX_RETRIES; attempt++) {
-    try {
-      const response = await fetch(url, init);
-      if (response.ok || attempt === RETRY_MAX_RETRIES) {
-        return response;
-      }
-
-      const retryAfterMs = parseRetryAfter(
-        response.headers.get("retry-after")
-      );
+  try {
+    for (let attempt = 0; attempt <= RETRY_MAX_RETRIES; attempt++) {
+      if (Date.now() >= deadline) throw new Error("LLM request timed out after 50 seconds.");
       try {
-        await response.body?.cancel();
-      } catch {
-        // Body already settled; nothing to clean up.
+        const response = await fetch(url, { ...init, signal: controller.signal });
+        const transient = response.status === 429 || response.status >= 500;
+        if (response.ok || !transient || attempt === RETRY_MAX_RETRIES) return response;
+
+        const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+        try { await response.body?.cancel(); } catch { /* Body already settled. */ }
+        console.warn(`LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after status ${response.status}`);
+        await sleep(Math.min(computeBackoffDelay(attempt, retryAfterMs), Math.max(0, deadline - Date.now())));
+      } catch (error) {
+        lastError = error;
+        if (controller.signal.aborted || attempt === RETRY_MAX_RETRIES) {
+          if (controller.signal.aborted) throw new Error("LLM request timed out after 50 seconds.");
+          throw error;
+        }
+        console.warn(`LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after network error`);
+        await sleep(Math.min(computeBackoffDelay(attempt), Math.max(0, deadline - Date.now())));
       }
-      console.warn(
-        `LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after status ${response.status}`
-      );
-      await sleep(computeBackoffDelay(attempt, retryAfterMs));
-    } catch (error) {
-      lastError = error;
-      if (attempt === RETRY_MAX_RETRIES) throw error;
-      console.warn(
-        `LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after network error`
-      );
-      await sleep(computeBackoffDelay(attempt));
     }
+  } finally {
+    clearTimeout(timeout);
   }
 
   throw lastError instanceof Error
@@ -348,7 +360,9 @@ const fetchWithBackoff = async (
 };
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  assertApiKey();
+  const provider = resolveProvider();
+  assertApiKey(provider);
+  if (provider === "gemini") return invokeGemini(params);
 
   const {
     messages,
@@ -370,7 +384,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  if (!hasManusProvider()) {
+  if (provider !== "manus") {
     payload.model = model ?? ENV.openAiModel;
   }
 
@@ -413,11 +427,11 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetchWithBackoff(resolveApiUrl(), {
+  const response = await fetchWithBackoff(resolveApiUrl(provider), {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${hasManusProvider() ? ENV.forgeApiKey : ENV.openAiApiKey}`,
+      authorization: `Bearer ${provider === "manus" ? ENV.forgeApiKey : ENV.openAiApiKey}`,
     },
     body: JSON.stringify(payload),
   });
@@ -430,6 +444,16 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   }
 
   return (await response.json()) as InvokeResult;
+}
+
+export async function getLLMProviderStatus() {
+  const provider = resolveProvider();
+  if (provider === "gemini") return verifyGeminiModel();
+  if (provider === "unconfigured") {
+    return { provider, configured: false, model: "", accessible: false, message: "No chat provider is configured on the server." };
+  }
+  const model = provider === "manus" ? "application-managed" : ENV.openAiModel;
+  return { provider, configured: true, model, accessible: null, message: `${provider} credentials are configured; this provider is not live-probed by the Gemini check.` };
 }
 
 export type ModelInfo = {
@@ -445,8 +469,27 @@ export type ModelsResponse = {
 };
 
 export async function listLLMModels(): Promise<ModelsResponse> {
-  assertApiKey();
+  const provider = resolveProvider();
+  assertApiKey(provider);
+  if (provider === "gemini") {
+    const response = await fetchWithBackoff("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": ENV.geminiApiKey },
+    });
+    if (!response.ok) throw new Error(`List Gemini models failed: ${response.status} ${response.statusText}`);
+    const result = await response.json() as { models?: Array<{ name?: string; displayName?: string; version?: string }> };
+    return {
+      object: "list",
+      data: (result.models ?? []).map(model => ({
+        id: model.name?.replace(/^models\//, "") ?? "",
+        object: "model",
+        created: 0,
+        owned_by: model.displayName ?? model.version ?? "google",
+      })),
+    };
+  }
 
+  // Keep the original platform-model listing contract for the managed/legacy
+  // provider path; OpenAI chat fallback does not implicitly change that API.
   const url = `${platformApiBase()}/v1/models`;
 
   const response = await fetchWithBackoff(url, {

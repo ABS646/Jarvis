@@ -1,109 +1,166 @@
 import { trpc } from "@/lib/trpc";
+import { getSupabaseClient } from "@/lib/supabase";
+import type { Session } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type UseAuthOptions = { redirectOnUnauthenticated?: boolean; redirectPath?: string };
 const TOKEN_KEY = "jarvis-supabase-access-token";
+const LEGACY_REFRESH_TOKEN_KEY = "jarvis-supabase-refresh-token";
 
-function config() {
-  return {
-    url: (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, ""),
-    key: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
-  };
+function saveBackendToken(session: Session | null) {
+  try {
+    if (session?.access_token) localStorage.setItem(TOKEN_KEY, session.access_token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // The Supabase SDK reports persistence failures during sign-in; do not break render.
+  }
+}
+
+function getAuthError(error: unknown) {
+  if (error instanceof Error && error.message) return error.message;
+  return "Authentication failed. Check your details and try again.";
 }
 
 export function useAuth(_options?: UseAuthOptions) {
   const utils = trpc.useUtils();
-  const [sessionVersion, setSessionVersion] = useState(0);
-  const meQuery = trpc.auth.me.useQuery(undefined, { retry: false, refetchOnWindowFocus: false });
+  const supabase = getSupabaseClient();
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const meQuery = trpc.auth.me.useQuery(undefined, {
+    enabled: sessionReady && Boolean(session),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
-  // Complete Supabase email-confirmation redirects and persist the returned session.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const accessToken = params.get("access_token");
-    const refreshToken = params.get("refresh_token");
-    if (!accessToken) return;
-    try {
-      localStorage.setItem(TOKEN_KEY, accessToken);
-      if (refreshToken) localStorage.setItem("jarvis-supabase-refresh-token", refreshToken);
-      window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-    } catch {}
-    setSessionVersion(v => v + 1);
-    void utils.auth.me.invalidate();
-    void utils.auth.me.refetch();
-  }, [utils]);
+    let active = true;
+    if (!supabase) {
+      setSessionReady(true);
+      saveBackendToken(null);
+      return;
+    }
 
-  // Refresh Supabase sessions before their short-lived access token expires.
-  useEffect(() => {
-    const refresh = async () => {
-      const { url, key } = config();
-      if (!url || !key) return;
-      let refreshToken = "";
-      try { refreshToken = localStorage.getItem("jarvis-supabase-refresh-token") ?? ""; } catch {}
-      if (!refreshToken) return;
+    const initialize = async () => {
       try {
-        const response = await fetch(url + "/auth/v1/token?grant_type=refresh_token", { method: "POST", headers: { "Content-Type": "application/json", apikey: key }, body: JSON.stringify({ refresh_token: refreshToken }) });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (data.access_token) {
-          localStorage.setItem(TOKEN_KEY, data.access_token);
-          if (data.refresh_token) localStorage.setItem("jarvis-supabase-refresh-token", data.refresh_token);
-          setSessionVersion(v => v + 1);
-          await utils.auth.me.invalidate();
+        let { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+
+        // Migrate sessions created by the previous custom token/refresh-token flow.
+        if (!data.session) {
+          let accessToken = "";
+          let refreshToken = "";
+          try {
+            accessToken = localStorage.getItem(TOKEN_KEY) ?? "";
+            refreshToken = localStorage.getItem(LEGACY_REFRESH_TOKEN_KEY) ?? "";
+          } catch { /* Storage can be unavailable in embedded/private contexts. */ }
+          if (accessToken && refreshToken) {
+            const migrated = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+            if (!migrated.error) data = { session: migrated.data.session };
+          }
         }
-      } catch { /* Keep the current session; the next API request will report expiry if needed. */ }
+
+        if (!active) return;
+        setSession(data.session);
+        saveBackendToken(data.session);
+        setSessionReady(true);
+        if (data.session) {
+          await utils.auth.me.invalidate();
+          await utils.auth.me.refetch();
+        } else {
+          try { localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY); } catch { /* Ignore unavailable storage. */ }
+        }
+      } catch {
+        if (!active) return;
+        setSession(null);
+        saveBackendToken(null);
+        setSessionReady(true);
+      }
     };
-    void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 45 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [utils]);
 
-  const authenticate = useCallback(async (mode: "login" | "signup", email: string, password: string) => {
-    const { url, key } = config();
-    if (!url || !key) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
-    const endpoint = mode === "login" ? "/auth/v1/token?grant_type=password" : "/auth/v1/signup";
-    const response = await fetch(url + endpoint, { method: "POST", headers: { "Content-Type": "application/json", apikey: key }, body: JSON.stringify({ email: email.trim(), password }) });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Authentication failed. Check your details and try again.");
-    if (!data.access_token) return "Account created. Check your email to confirm it, then sign in.";
-    try {
-      localStorage.setItem(TOKEN_KEY, data.access_token);
-      if (data.refresh_token) localStorage.setItem("jarvis-supabase-refresh-token", data.refresh_token);
-    } catch {
-      throw new Error("Your browser could not save the secure session. Please allow site storage and try again.");
-    }
+    void initialize();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession);
+      saveBackendToken(nextSession);
+      setSessionReady(true);
+      if (nextSession) {
+        window.setTimeout(() => {
+          void utils.auth.me.invalidate();
+        }, 0);
+      } else {
+        void utils.auth.me.reset();
+      }
+    });
 
-    // A Supabase token alone is not enough: the J.A.R.V.I.S API must verify it
-    // and return the application user before the UI can leave the sign-in screen.
-    setSessionVersion(v => v + 1);
-    const sessionCheck = await meQuery.refetch();
-    if (sessionCheck.error || !sessionCheck.data) {
-      try {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem("jarvis-supabase-refresh-token");
-      } catch {}
-      setSessionVersion(v => v + 1);
-      const detail = sessionCheck.error instanceof Error ? sessionCheck.error.message : "";
-      throw new Error(detail
-        ? `Supabase accepted the credentials, but J.A.R.V.I.S could not verify your session: ${detail}`
-        : "Supabase accepted the credentials, but J.A.R.V.I.S could not verify your session. Please try again; if it continues, the server-side account setup needs repair.");
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [supabase, utils]);
+
+  const verifyApplicationSession = useCallback(async (nextSession: Session) => {
+    saveBackendToken(nextSession);
+    const result = await meQuery.refetch();
+    if (result.error || !result.data) {
+      throw new Error(result.error
+        ? `Supabase signed you in, but J.A.R.V.I.S could not verify the session: ${result.error.message}`
+        : "Supabase signed you in, but J.A.R.V.I.S could not load your account. Check the Supabase server configuration and database connection.");
     }
-    return "Signed in successfully.";
   }, [meQuery.refetch]);
 
-  const signIn = useCallback((email: string, password: string) => authenticate("login", email, password), [authenticate]);
-  const signUp = useCallback((email: string, password: string) => authenticate("signup", email, password), [authenticate]);
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabase) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
+    const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw new Error(getAuthError(error));
+    if (!data.session) throw new Error("Supabase did not return an authenticated session. Check whether email confirmation is required.");
+    setSession(data.session);
+    saveBackendToken(data.session);
+    await verifyApplicationSession(data.session);
+    return "Signed in successfully.";
+  }, [supabase, verifyApplicationSession]);
+
+  const signUp = useCallback(async (email: string, password: string) => {
+    if (!supabase) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: { emailRedirectTo: window.location.origin },
+    });
+    if (error) throw new Error(getAuthError(error));
+    if (!data.session) return "Account created. Check your email to confirm it, then return here to sign in.";
+    setSession(data.session);
+    saveBackendToken(data.session);
+    await verifyApplicationSession(data.session);
+    return "Account created and signed in successfully.";
+  }, [supabase, verifyApplicationSession]);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabase) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: { access_type: "offline", prompt: "consent" },
+      },
+    });
+    if (error) throw new Error(getAuthError(error));
+  }, [supabase]);
 
   const logout = useCallback(async () => {
-    const { url, key } = config();
-    let token = "";
-    try { token = localStorage.getItem(TOKEN_KEY) ?? ""; } catch {}
-    if (url && key && token) { try { await fetch(url + "/auth/v1/logout", { method: "POST", headers: { apikey: key, Authorization: "Bearer " + token } }); } catch {} }
-    try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem("jarvis-supabase-refresh-token"); } catch {}
-    setSessionVersion(v => v + 1);
-    utils.auth.me.setData(undefined, null);
-    await utils.auth.me.invalidate();
-  }, [utils]);
+    if (supabase) await supabase.auth.signOut({ scope: "local" });
+    saveBackendToken(null);
+    try { localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY); } catch { /* Ignore unavailable storage. */ }
+    setSession(null);
+    await utils.auth.me.reset();
+  }, [supabase, utils]);
 
-  const state = useMemo(() => ({ user: meQuery.data ?? null, loading: meQuery.isLoading, error: meQuery.error ?? null, isAuthenticated: Boolean(meQuery.data) }), [meQuery.data, meQuery.error, meQuery.isLoading, sessionVersion]);
-  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp };
+  const state = useMemo(() => ({
+    user: meQuery.data ?? null,
+    loading: !sessionReady || (Boolean(session) && meQuery.isLoading),
+    error: meQuery.error ?? null,
+    isAuthenticated: Boolean(meQuery.data),
+    configured: Boolean(supabase),
+  }), [meQuery.data, meQuery.error, meQuery.isLoading, session, sessionReady, supabase]);
+
+  return { ...state, refresh: () => meQuery.refetch(), logout, signIn, signUp, signInWithGoogle };
 }

@@ -2,14 +2,14 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { invokeLLM } from "./_core/llm";
+import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-const publicChatRequests = new Map<string, number[]>();
+const chatRequestsByUser = new Map<number, number[]>();
 
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
@@ -22,6 +22,7 @@ const chatContentPart = z.discriminatedUnion("type", [
     file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
   }),
 ]);
+const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
 
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -84,22 +85,24 @@ export const appRouter = router({
   }),
 
   assistant: router({
-    chat: publicProcedure
+    providerStatus: protectedProcedure.query(() => getLLMProviderStatus()),
+    chat: protectedProcedure
       .input(z.object({
         messages: z.array(z.object({
           role: z.enum(["user", "assistant"]),
           content: z.union([z.string().trim().min(1).max(6000), chatContentPart.array().min(1).max(9)]),
         })).min(1).max(30),
-      }))
+      }).refine(({ messages }) => messages.reduce((total, message) => total + (Array.isArray(message.content)
+        ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : 0), 0)
+        : 0), 0) <= MAX_CHAT_ATTACHMENT_CHARS, "Combined attachments exceed the supported request size. Remove a file and try again."))
       .mutation(async ({ ctx, input }) => {
-        const ip = ctx.req.ip || ctx.req.socket.remoteAddress || "unknown";
         const now = Date.now();
-        const recent = (publicChatRequests.get(ip) || []).filter(timestamp => now - timestamp < 60_000);
+        const recent = (chatRequestsByUser.get(ctx.user.id) || []).filter(timestamp => now - timestamp < 60_000);
         if (recent.length >= 12) {
           throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many chat requests. Please wait a minute and try again." });
         }
         recent.push(now);
-        publicChatRequests.set(ip, recent);
+        chatRequestsByUser.set(ctx.user.id, recent);
         const result = await invokeLLM({
           messages: [
             {

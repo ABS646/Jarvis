@@ -117,7 +117,8 @@ type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; p
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 
-const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const readBlobAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result));
@@ -174,7 +175,7 @@ const initialConnections: Connection[] = [
   { id: "linkedin", label: "LinkedIn", description: "Lead discovery & prospect lists", meta: "No supported adapter configured", status: "Setup required", icon: Linkedin, tone: "blue" },
   { id: "apify", label: "Apify", description: "Actor runs & lead discovery", meta: "API token required", status: "Setup required", icon: Code2, tone: "amber" },
   { id: "n8n", label: "n8n", description: "Workflow orchestration & webhooks", meta: "Webhook URL required · execution adapter pending", status: "Setup required", icon: Network, tone: "violet" },
-  { id: "openai", label: "Managed reasoning", description: "Reasoning, copy & structured output", meta: "Provided by the application runtime", status: "Connected", icon: Sparkles, tone: "mint" },
+  { id: "gemini", label: "Google Gemini", description: "Assistant responses and multimodal analysis", meta: "Server-side GEMINI_API_KEY required", status: "Setup required", icon: Sparkles, tone: "mint" },
   { id: "video", label: "Video stack", description: "Generate, review & publish content", meta: "No video provider configured", status: "Setup required", icon: Video, tone: "amber" },
 ];
 
@@ -191,12 +192,78 @@ const connectionRequirements: Record<string, string> = {
   linkedin: "LinkedIn developer app + approved OAuth scopes required",
   apify: "Save APIFY_API_TOKEN in the API Vault",
   n8n: "Save N8N_API_KEY and N8N_WEBHOOK_URL in Settings → API Vault",
+  gemini: "Set GEMINI_API_KEY in the Vercel Preview server environment, then use Check AI",
   openai: "Managed by J.A.R.V.I.S · no separate connection needed",
   video: "Video provider adapters are not configured yet",
 };
 
 const formatTime = () => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date());
 const formatDate = () => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" }).format(new Date()).toUpperCase();
+
+type AuthController = ReturnType<typeof useAuth>;
+
+function AuthScreen({ auth }: { auth: AuthController }) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      const result = mode === "login" ? await auth.signIn(email, password) : await auth.signUp(email, password);
+      setNotice(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Authentication failed. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signInGoogle = async () => {
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      await auth.signInWithGoogle();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Google sign-in could not be started.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-screen">
+      <section className="auth-card" aria-labelledby="auth-title">
+        <div className="auth-orb"><span>J</span></div>
+        <span className="eyebrow accent-eyebrow">SECURE OPERATOR ACCESS</span>
+        <h1 id="auth-title">J.A.R.V.I.S <em>online.</em></h1>
+        <p>Sign in to your private workspace using your Supabase account.</p>
+        {!auth.configured && <div className="auth-message error" role="alert">Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.</div>}
+        <button className="auth-google-button" type="button" onClick={signInGoogle} disabled={busy || !auth.configured}>
+          <Globe2 size={16} /> Continue with Google
+        </button>
+        <div className="auth-divider"><span>OR WITH EMAIL</span></div>
+        <form className="auth-form" onSubmit={submit}>
+          <label className="profile-field"><span>Email address</span><input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required maxLength={320} disabled={busy || !auth.configured} /></label>
+          <label className="profile-field"><span>Password</span><input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} required minLength={6} maxLength={128} disabled={busy || !auth.configured} /></label>
+          {error && <div className="auth-message error" role="alert">{error}</div>}
+          {notice && <div className="auth-message notice" role="status">{notice}</div>}
+          <button className="auth-login-button auth-submit" type="submit" disabled={busy || !auth.configured}>{busy ? "Working..." : mode === "login" ? "Sign in with email" : "Create account"}</button>
+        </form>
+        <button className="auth-mode-toggle" type="button" onClick={() => { setMode(value => value === "login" ? "signup" : "login"); setError(""); setNotice(""); }} disabled={busy}>
+          {mode === "login" ? "New to J.A.R.V.I.S? Create an account" : "Already have an account? Sign in"}
+        </button>
+        <div className="auth-footnote"><ShieldCheck size={12} /> Supabase-secured session · no Manus sign-in</div>
+      </section>
+    </main>
+  );
+}
 
 function AppMark() {
   return (
@@ -228,7 +295,8 @@ export default function Home() {
   const isPublicPreview = !auth.user;
   const operator = auth.user ?? { name: "Client preview", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
-  const connectorCatalog = trpc.connections.catalog.useQuery();
+  const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
+  const connectorCatalog = trpc.connections.catalog.useQuery(undefined, { enabled: Boolean(auth.user) });
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
   const connectorDisconnect = trpc.connections.disconnect.useMutation();
@@ -288,6 +356,7 @@ export default function Home() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
   const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const [chatError, setChatError] = useState("");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [voiceCallMode, setVoiceCallMode] = useState(false);
@@ -306,6 +375,7 @@ export default function Home() {
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const processingRef = useRef(false);
   const chatHistoryRef = useRef<ChatMessage[]>(loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const failedRequestRef = useRef<{ text: string; messages: ChatMessage[] } | null>(null);
   const drawerTouchStartX = useRef<number | null>(null);
 
   useEffect(() => {
@@ -326,7 +396,10 @@ export default function Home() {
 
   useEffect(() => {
     setConnections(previous => previous.map(connection => {
-      if (connection.id === "openai") return { ...connection, status: "Setup required", meta: "Application-managed model route; live health is not probed. Vault OpenAI key is not yet used for chat." };
+      if (connection.id === "gemini") {
+        if (providerStatus.data?.provider !== "gemini") return { ...connection, status: "Setup required", meta: providerStatus.data?.message || "Use Check AI in the assistant to verify the selected server provider." };
+        return { ...connection, status: providerStatus.data.accessible ? "Connected" : providerStatus.data.configured ? "Error" : "Setup required", meta: providerStatus.data.message };
+      }
       if (connection.id === "video") return { ...connection, status: "Setup required", meta: "No video provider adapter is configured" };
       const catalogRecord = connectorCatalog.data?.find(item => item.provider === connection.id);
       const record = connectorList.data?.find(item => item.provider === connection.id);
@@ -335,7 +408,7 @@ export default function Home() {
       if (record?.status === "error") return { ...connection, status: "Error", meta: "The last connection attempt failed" };
       return { ...connection, status: catalogRecord?.configured ? "Not connected" : "Setup required", meta: catalogRecord?.configured ? "OAuth is configured; connect an account" : connectionRequirements[connection.id] || "Provider configuration required" };
     }));
-  }, [connectorCatalog.data, connectorList.data]);
+  }, [connectorCatalog.data, connectorList.data, providerStatus.data]);
 
   useEffect(() => {
     if (!activityQuery.data) return;
@@ -486,6 +559,8 @@ export default function Home() {
   const startNewChat = () => {
     const id = `chat-${Date.now()}`;
     setCurrentChatId(id);
+    failedRequestRef.current = null;
+    setChatError("");
     chatHistoryRef.current = [welcomeMessage];
     setChatHistory([welcomeMessage]);
     flash("New chat ready", "Past conversations remain available in memory.");
@@ -493,6 +568,8 @@ export default function Home() {
 
   const openChat = (session: ChatSession) => {
     setCurrentChatId(session.id);
+    failedRequestRef.current = null;
+    setChatError("");
     chatHistoryRef.current = session.messages;
     setChatHistory(session.messages);
     flash("Chat restored", session.title);
@@ -559,9 +636,19 @@ export default function Home() {
   };
 
   const handleAttachmentSelection = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []).slice(0, 5);
-    const acceptedFiles = files.filter(file => file.size <= MAX_ATTACHMENT_BYTES);
-    const rejectedCount = files.length - acceptedFiles.length;
+    const files = Array.from(event.target.files ?? []);
+    const acceptedFiles: File[] = [];
+    const availableSlots = Math.max(0, 5 - attachments.length);
+    let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
+    let rejectedCount = Math.max(0, files.length - availableSlots);
+    for (const file of files.slice(0, availableSlots)) {
+      if (file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
+        rejectedCount += 1;
+        continue;
+      }
+      acceptedFiles.push(file);
+      remainingBytes -= file.size;
+    }
     try {
       const nextAttachments = await Promise.all(acceptedFiles.map(async file => ({
         id: `${file.name}-${file.lastModified}`,
@@ -573,7 +660,7 @@ export default function Home() {
       })));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
       if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
-      if (rejectedCount) flash("Some files were skipped", `Files must be 8 MB or smaller. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
+      if (rejectedCount) flash("Some files were skipped", `Each file and the combined attachments must fit within 2.5 MiB. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
     } catch {
       flash("Attachment failed", "J.A.R.V.I.S could not read one of those files in this browser.");
     }
@@ -600,13 +687,17 @@ export default function Home() {
         const blob = new Blob(voiceNoteChunksRef.current, { type: recorder.mimeType || "audio/webm" });
         if (blob.size <= MAX_ATTACHMENT_BYTES) {
           const dataUrl = await readBlobAsDataUrl(blob);
-          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, type: blob.type, size: blob.size, dataUrl, previewUrl: URL.createObjectURL(blob) }].slice(-5));
+          if (attachments.length >= 5 || attachments.reduce((total, item) => total + item.size, 0) + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+            flash("Attachment limit reached", "Remove an attachment first; all files together must fit within 2.5 MiB.");
+            return;
+          }
+          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, type: blob.type, size: blob.size, dataUrl, previewUrl: URL.createObjectURL(blob) }]);
+          flash("Voice note staged", "Attach it to a command when you are ready.");
         } else {
-          flash("Voice note too large", "Keep voice notes under 8 MB so J.A.R.V.I.S can inspect them.");
+          flash("Voice note too large", "Keep voice notes under 2.5 MiB so J.A.R.V.I.S can inspect them.");
         }
         stream.getTracks().forEach(track => track.stop());
         setRecordingVoiceNote(false);
-        flash("Voice note staged", "Attach it to a command when you are ready.");
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
@@ -674,44 +765,65 @@ export default function Home() {
   const submitText = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || processingRef.current) return;
-    setCommand("");
-    setHistory(prev => [trimmed, ...prev].slice(0, 5));
-    addLog("user", trimmed);
-    const attachmentSummary = attachments.length ? `\n\n[Evidence attached: ${attachments.map(item => `${item.name} (${item.type})`).join(", ")}]` : "";
-    const userContent: ChatMessage["content"] = attachments.length
-      ? [{ type: "text", text: `${trimmed}${attachmentSummary}` }, ...attachments.map(buildAttachmentPart)]
-      : `${trimmed}${attachmentSummary}`;
-    const nextMessages: ChatMessage[] = [...chatHistoryRef.current, { role: "user" as const, content: userContent }].slice(-24);
-    chatHistoryRef.current = nextMessages;
-    setChatHistory(nextMessages);
-    setAttachments([]);
     processingRef.current = true;
     setProcessing(true);
+    setChatError("");
+    setHistory(prev => [trimmed, ...prev].slice(0, 5));
+    const submittedAttachments = attachments;
+    const previousFailure = failedRequestRef.current;
+    const isRetry = previousFailure?.text === trimmed;
+    let nextMessages: ChatMessage[];
+    if (isRetry) {
+      nextMessages = previousFailure.messages;
+    } else {
+      failedRequestRef.current = null;
+      addLog("user", trimmed);
+      const attachmentSummary = submittedAttachments.length ? `\n\n[Evidence attached: ${submittedAttachments.map(item => `${item.name} (${item.type})`).join(", ")}]` : "";
+      const userContent: ChatMessage["content"] = submittedAttachments.length
+        ? [{ type: "text", text: `${trimmed}${attachmentSummary}` }, ...submittedAttachments.map(buildAttachmentPart)]
+        : `${trimmed}${attachmentSummary}`;
+      nextMessages = [...chatHistoryRef.current, { role: "user" as const, content: userContent }].slice(-24);
+      chatHistoryRef.current = nextMessages;
+      setChatHistory(nextMessages);
+    }
     setLastAction("J.A.R.V.I.S IS THINKING");
     addLog("info", "Processing command through the J.A.R.V.I.S reasoning core. No external workflow was started.");
     addLog("info", "J.A.R.V.I.S reasoning core is analyzing the request...");
     flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
-      const response = await assistantChat.mutateAsync({ messages: nextMessages });
+      const outgoingMessages = nextMessages.map((message, index) => {
+        if (message.role !== "user" || index === nextMessages.length - 1 || !Array.isArray(message.content)) return message;
+        const hadAttachment = message.content.some(part => part.type !== "text");
+        return hadAttachment
+          ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
+          : message;
+      });
+      const response = await assistantChat.mutateAsync({ messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
+      failedRequestRef.current = null;
+      setCommand(current => current.trim() === trimmed ? "" : current);
+      setAttachments(current => current === submittedAttachments ? [] : current);
       addLog("success", response.message);
       speakAssistant(response.message);
       addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
-      setProcessing(false);
-      processingRef.current = false;
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
+      failedRequestRef.current = { text: trimmed, messages: nextMessages };
+      setCommand(current => current.trim() ? current : trimmed);
+      setChatError(`Message delivery failed: ${message}`);
       addLog("error", `Reasoning core error: ${message}`);
+      setLastAction("SYSTEM READY");
+      flash("J.A.R.V.I.S needs attention", message);
+    } finally {
       setProcessing(false);
       processingRef.current = false;
       setLastAction("SYSTEM READY");
-      flash("J.A.R.V.I.S needs attention", "The command was retained. Check the connection and try again.");
     }
   };
 
@@ -739,8 +851,12 @@ export default function Home() {
     const connection = connections.find(item => item.id === id);
     if (!connection) return;
     if (id === "apify" || id === "n8n") { navigateTo("Settings"); flash("API Vault", "Add or update the provider credentials in Settings."); return; }
+    if (id === "gemini") {
+      void providerStatus.refetch().then(result => flash("Gemini provider check", result.data?.message || "The provider check did not return a status."));
+      return;
+    }
     if (id === "openai" || id === "video") {
-      flash(connection.label, id === "openai" ? "This capability is provided by the application-managed runtime; the saved OpenAI key is not active for chat yet." : "No video provider adapter is configured, so there is nothing to connect.");
+      flash(connection.label, id === "openai" ? "OpenAI is an optional fallback provider; use the AI check to inspect the active provider." : "No video provider adapter is configured, so there is nothing to connect.");
       return;
     }
     if (connection.status === "Connected") {
@@ -787,6 +903,7 @@ export default function Home() {
             <div><span className="section-eyebrow">J.A.R.V.I.S</span><h2>{chatSessions.find(session => session.id === currentChatId)?.title || "New conversation"}</h2></div>
           </div>
           <div className="jarvis-chat-actions">
+            <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking AI" : providerStatus.data?.accessible === true ? "AI ready" : providerStatus.data?.accessible === false ? "AI issue" : "Check AI"}</span></button>
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
             <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
@@ -805,6 +922,9 @@ export default function Home() {
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
+          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={submitCommand} disabled={processing || !command.trim()}>Retry message</button></div>}
+          {providerStatus.data && <div className={`chat-provider-status ${providerStatus.data.accessible === true ? "ready" : providerStatus.data.accessible === false ? "error" : "unknown"}`} role="status">{providerStatus.data.message}</div>}
+          {providerStatus.error && <div className="chat-provider-status error" role="alert">AI provider check failed: {providerStatus.error.message}</div>}
           <div className="ai-composer-footer"><span>{voiceSupported ? "Voice input ready" : "Voice input available in supported browsers"}</span><button onClick={toggleVoiceNote}><Radio size={12} /> {recordingVoiceNote ? "Stop note" : "Voice note"}</button><button onClick={toggleVoiceCall}>{voiceCallMode ? <PhoneOff size={12} /> : <Phone size={12} />} {voiceCallMode ? "End call" : "Voice call"}</button></div>
         </div>
       </div>
@@ -831,6 +951,7 @@ export default function Home() {
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
           <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
         </div>
+        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={submitCommand} disabled={processing || !command.trim()}>Retry message</button></div>}
         <p className="overview-chat-hint">Enter to send · External actions remain approval-gated</p>
       </div>
     </aside>
@@ -889,7 +1010,7 @@ export default function Home() {
   };
 
   const renderSettings = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">SETTINGS</span><h1>Keep the system <em>yours.</em></h1><p>Manage your operator profile, workspace preferences, and safety posture.</p></div><StatusPill>Protected session</StatusPill></div><div className="settings-grid"><div className="surface-panel settings-card"><div className="settings-card-head"><div className="settings-avatar">{(operator.name ?? "CEO").split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><span className="section-eyebrow">OPERATOR PROFILE</span><h2>{operator.name || "CEO"}</h2><p>{auth.user?.email || "Authenticated operator"}</p></div><button className="secondary-action" onClick={() => setProfileOpen(true)}><Settings2 size={14} /> Edit profile</button></div><div className="settings-detail-grid"><div><span>Role</span><strong>{auth.user?.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Login method</span><strong>{auth.user?.loginMethod || "Manus account"}</strong></div><div><span>Account ID</span><strong>{auth.user?.openId.slice(0, 12)}…</strong></div></div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SAFETY POSTURE</span><h2>Guardrails</h2></div><ShieldCheck size={18} /></div><div className="settings-toggle-list"><div><span><LockKeyhole size={15} /><span><strong>Approval required</strong><small>External actions wait for your decision.</small></span></span><span className="toggle-state on">ON</span></div><div><span><Volume2 size={15} /><span><strong>Voice replies</strong><small>Text chat is the default. Enable this only when you want J.A.R.V.I.S to speak.</small></span></span><button className={`toggle-state ${voiceRepliesEnabled ? "on" : "off"}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? "ON" : "OFF"}</button></div><div><span><Bell size={15} /><span><strong>Live notifications</strong><small>Keep approval and system signals visible.</small></span></span><span className="toggle-state on">ON</span></div></div></div><div className="surface-panel settings-card vault-card"><div className="panel-heading"><div><span className="section-eyebrow">API VAULT / SYSTEM ENVIRONMENT</span><h2>Secure configuration</h2></div><KeyRound size={18} /></div><p>Values are encrypted on the server and never returned to the browser in plaintext. OpenAI keys can be stored here; the assistant currently uses the application-managed model runtime until direct OpenAI routing is enabled.</p><label className="profile-field"><span>OPENAI_API_KEY</span><input type="password" value={environmentValues.OPENAI_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, OPENAI_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "OPENAI_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>APIFY_API_TOKEN</span><input type="password" value={environmentValues.APIFY_API_TOKEN} onChange={event => setEnvironmentValues(previous => ({ ...previous, APIFY_API_TOKEN: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "APIFY_API_TOKEN")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_API_KEY</span><input type="password" value={environmentValues.N8N_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_WEBHOOK_URL</span><input type="url" value={environmentValues.N8N_WEBHOOK_URL} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_WEBHOOK_URL: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_WEBHOOK_URL")?.masked ?? "Not configured"} autoComplete="url" /></label><div className="vault-actions"><button className="primary-action" onClick={saveEnvironment} disabled={environmentUpdate.isPending}><KeyRound size={14} /> {environmentUpdate.isPending ? "Encrypting..." : "Save Configuration"}</button><span>Server-side encryption required</span></div>{environmentSaveMessage && <div className="info-callout"><CheckCircle2 size={16} /><div><strong>{environmentSaveMessage}</strong><span>Credentials are saved and masked. Provider execution remains unavailable until its adapter is implemented and tested.</span></div></div>}<div className="vault-status-list">{environmentQuery.data?.map(item => <div key={item.name}><span>{item.name}</span><strong>{item.configured ? item.masked : "Not configured"}</strong>{item.configured && <button className="text-action" onClick={() => { if (window.confirm(`Remove ${item.name} from the API Vault?`)) environmentRemove.mutate({ name: item.name as "OPENAI_API_KEY" | "APIFY_API_TOKEN" | "N8N_API_KEY" | "N8N_WEBHOOK_URL" }); }} disabled={environmentRemove.isPending}>Remove</button>}</div>)}</div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SHORTCUTS</span><h2>Command palette</h2></div><Command size={18} /></div><div className="shortcut-list"><span><kbd>/</kbd><small>Focus AI Assistant</small></span><span><kbd>Ctrl K</kbd><small>Focus AI Assistant</small></span><span><kbd>C</kbd><small>Open Integrations</small></span></div></div><div className="surface-panel settings-card danger-card"><div className="panel-heading"><div><span className="section-eyebrow">SESSION</span><h2>Sign out</h2></div><Unplug size={18} /></div><p>End the current authenticated operator session on this device.</p><button className="danger-action" onClick={() => auth.logout()}><Unplug size={14} /> Sign out of J.A.R.V.I.S</button></div></div></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">SETTINGS</span><h1>Keep the system <em>yours.</em></h1><p>Manage your operator profile, workspace preferences, and safety posture.</p></div><StatusPill>Protected session</StatusPill></div><div className="settings-grid"><div className="surface-panel settings-card"><div className="settings-card-head"><div className="settings-avatar">{(operator.name ?? "CEO").split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><span className="section-eyebrow">OPERATOR PROFILE</span><h2>{operator.name || "CEO"}</h2><p>{auth.user?.email || "Authenticated operator"}</p></div><button className="secondary-action" onClick={() => setProfileOpen(true)}><Settings2 size={14} /> Edit profile</button></div><div className="settings-detail-grid"><div><span>Role</span><strong>{auth.user?.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Login method</span><strong>{auth.user?.loginMethod || "Supabase account"}</strong></div><div><span>Account ID</span><strong>{auth.user?.openId.slice(0, 12)}…</strong></div></div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SAFETY POSTURE</span><h2>Guardrails</h2></div><ShieldCheck size={18} /></div><div className="settings-toggle-list"><div><span><LockKeyhole size={15} /><span><strong>Approval required</strong><small>External actions wait for your decision.</small></span></span><span className="toggle-state on">ON</span></div><div><span><Volume2 size={15} /><span><strong>Voice replies</strong><small>Text chat is the default. Enable this only when you want J.A.R.V.I.S to speak.</small></span></span><button className={`toggle-state ${voiceRepliesEnabled ? "on" : "off"}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? "ON" : "OFF"}</button></div><div><span><Bell size={15} /><span><strong>Live notifications</strong><small>Keep approval and system signals visible.</small></span></span><span className="toggle-state on">ON</span></div></div></div><div className="surface-panel settings-card vault-card"><div className="panel-heading"><div><span className="section-eyebrow">API VAULT / SYSTEM ENVIRONMENT</span><h2>Secure configuration</h2></div><KeyRound size={18} /></div><p>Values are encrypted on the server and never returned to the browser in plaintext. Chat inference uses server environment variables: set GEMINI_API_KEY in Vercel Preview to activate Google Gemini; the assistant never reads the key from browser code.</p><label className="profile-field"><span>OPENAI_API_KEY</span><input type="password" value={environmentValues.OPENAI_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, OPENAI_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "OPENAI_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>APIFY_API_TOKEN</span><input type="password" value={environmentValues.APIFY_API_TOKEN} onChange={event => setEnvironmentValues(previous => ({ ...previous, APIFY_API_TOKEN: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "APIFY_API_TOKEN")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_API_KEY</span><input type="password" value={environmentValues.N8N_API_KEY} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_API_KEY: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_API_KEY")?.masked ?? "Not configured"} autoComplete="new-password" /></label><label className="profile-field"><span>N8N_WEBHOOK_URL</span><input type="url" value={environmentValues.N8N_WEBHOOK_URL} onChange={event => setEnvironmentValues(previous => ({ ...previous, N8N_WEBHOOK_URL: event.target.value }))} placeholder={environmentQuery.data?.find(item => item.name === "N8N_WEBHOOK_URL")?.masked ?? "Not configured"} autoComplete="url" /></label><div className="vault-actions"><button className="primary-action" onClick={saveEnvironment} disabled={environmentUpdate.isPending}><KeyRound size={14} /> {environmentUpdate.isPending ? "Encrypting..." : "Save Configuration"}</button><span>Server-side encryption required</span></div>{environmentSaveMessage && <div className="info-callout"><CheckCircle2 size={16} /><div><strong>{environmentSaveMessage}</strong><span>Credentials are saved and masked. Provider execution remains unavailable until its adapter is implemented and tested.</span></div></div>}<div className="vault-status-list">{environmentQuery.data?.map(item => <div key={item.name}><span>{item.name}</span><strong>{item.configured ? item.masked : "Not configured"}</strong>{item.configured && <button className="text-action" onClick={() => { if (window.confirm(`Remove ${item.name} from the API Vault?`)) environmentRemove.mutate({ name: item.name as "OPENAI_API_KEY" | "APIFY_API_TOKEN" | "N8N_API_KEY" | "N8N_WEBHOOK_URL" }); }} disabled={environmentRemove.isPending}>Remove</button>}</div>)}</div></div><div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SHORTCUTS</span><h2>Command palette</h2></div><Command size={18} /></div><div className="shortcut-list"><span><kbd>/</kbd><small>Focus AI Assistant</small></span><span><kbd>Ctrl K</kbd><small>Focus AI Assistant</small></span><span><kbd>C</kbd><small>Open Integrations</small></span></div></div><div className="surface-panel settings-card danger-card"><div className="panel-heading"><div><span className="section-eyebrow">SESSION</span><h2>Sign out</h2></div><Unplug size={18} /></div><p>End the current authenticated operator session on this device.</p><button className="danger-action" onClick={() => auth.logout()}><Unplug size={14} /> Sign out of J.A.R.V.I.S</button></div></div></section>
   );
 
   const renderWorkspace = () => {
@@ -906,14 +1027,17 @@ export default function Home() {
     }
   };
 
+  if (auth.loading) return <main className="auth-screen"><section className="auth-card loading-card"><div className="auth-orb"><span>J</span></div><h1>Restoring <em>session.</em></h1><p>Verifying your secure J.A.R.V.I.S session…</p></section></main>;
+  if (!auth.user) return <AuthScreen auth={auth} />;
+
   return (
     <div className={`jarvis-shell ${isPublicPreview ? "public-preview" : ""} ${view === "AI Assistant" ? "chat-focus-mode" : ""}`} onTouchStart={event => { drawerTouchStartX.current = event.touches[0]?.clientX ?? null; }} onTouchEnd={event => { const start = drawerTouchStartX.current; const end = event.changedTouches[0]?.clientX; drawerTouchStartX.current = null; if (start === null || end === undefined) return; const delta = end - start; if (start < 28 && delta > 65) setSidebarOpen(true); else if (delta < -65 && sidebarOpen) setSidebarOpen(false); }}>
       <div className="shell-ambient shell-ambient-one" /><div className="shell-ambient shell-ambient-two" />
-      <header className="app-topbar"><div className="topbar-left"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button><AppMark /><span className="topbar-rule" /><div className="topbar-breadcrumb"><span>OPERATIONS CONSOLE</span><strong>/</strong><span>{view.toUpperCase()}</span></div></div><div className="topbar-right"><div className="topbar-clock"><strong>{formatTime()}</strong><span>{formatDate()}</span></div><StatusPill tone="online">{isPublicPreview ? "Public workspace" : "Session active"}</StatusPill><button className="topbar-icon-button" aria-label="Open approvals" onClick={() => navigateTo("Approval Center")}><Bell size={17} /><span>{approvals.length}</span></button><button className="topbar-avatar" aria-label="Open operator profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button></div></header>
+      <header className="app-topbar"><div className="topbar-left"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button><AppMark /><span className="topbar-rule" /><div className="topbar-breadcrumb"><span>OPERATIONS CONSOLE</span><strong>/</strong><span>{view.toUpperCase()}</span></div></div><div className="topbar-right"><div className="topbar-clock"><strong>{formatTime()}</strong><span>{formatDate()}</span></div><StatusPill tone="online">{isPublicPreview ? "Secure session" : "Session active"}</StatusPill><button className="topbar-icon-button" aria-label="Open approvals" onClick={() => navigateTo("Approval Center")}><Bell size={17} /><span>{approvals.length}</span></button><button className="topbar-avatar" aria-label="Open operator profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button></div></header>
       <div className="shell-body"><aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}><div className="sidebar-head"><div><span className="sidebar-label">J.A.R.V.I.S</span><span className="sidebar-caption">Command platform</span></div><button className="sidebar-collapse" aria-label="Collapse sidebar" onClick={() => setSidebarCollapsed(previous => !previous)}><ChevronRight size={16} /></button></div><nav className="app-nav" aria-label="Primary navigation">{(["Workspace", "Operations", "System"] as const).map(group => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>{workspaceNav.filter(item => item.group === group).map(item => { const Icon = item.icon; const active = item.label === view; return <button className={`app-nav-item ${active ? "active" : ""}`} key={item.label} onClick={() => navigateTo(item.label)}><Icon size={17} /><span>{item.label}</span>{item.label === "Approval Center" && approvals.length > 0 && <b>{approvals.length}</b>}</button>; })}</div>)}</nav><div className="drawer-chat-history"><div className="drawer-history-heading"><span>CHAT HISTORY</span><button onClick={startNewChat} aria-label="Start new chat"><Sparkles size={14} /></button></div><div className="drawer-history-list">{chatSessions.filter(session => showArchivedChats ? Boolean(session.archived) : !session.archived).slice().sort((x, y) => y.updatedAt - x.updatedAt).map(session => <div className={`drawer-history-item ${session.id === currentChatId ? "active" : ""}`} key={session.id}><button className="drawer-history-open" onClick={() => { openChat(session); setLocation("/assistant"); setSidebarOpen(false); }}><strong>{session.title || "Untitled conversation"}</strong><small>{session.messages.filter(message => message.role === "user").length} messages</small></button><button className="drawer-history-delete" aria-label={`Delete ${session.title}`} onClick={() => deleteChat(session)}><Trash2 size={13} /></button></div>)}</div><button className="drawer-archive-toggle" onClick={() => setShowArchivedChats(value => !value)}>{showArchivedChats ? "Show active chats" : "Show archived chats"}</button></div><div className="sidebar-footer"><div className="sidebar-health"><span className="status-dot" /><div><strong>TELEMETRY UNVERIFIED</strong><small>Last checked {formatTime()}</small></div></div><button className="sidebar-profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}><span className="sidebar-profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{operator.name || "CEO"}</strong><small>{operator.email || "Operator"}</small></span><ChevronRight size={14} /></button></div></aside>{sidebarOpen && <button className="sidebar-overlay" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-        <main className="shell-main"><div className="mobile-page-bar"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button><span>{view}</span><span className="mobile-page-status"><span className="status-dot" /> {isPublicPreview ? "Public preview" : "Session active"}</span></div>{renderWorkspace()}<footer className="shell-footer"><span><span className="footer-core" /> J.A.R.V.I.S · JUST A RATHER VERY INTELLIGENT SYSTEM</span><span>BUILD 2.4.8 · APPROVAL-GATED</span></footer></main></div>
+        <main className="shell-main"><div className="mobile-page-bar"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button><span>{view}</span><span className="mobile-page-status"><span className="status-dot" /> {isPublicPreview ? "Secure session" : "Session active"}</span></div>{renderWorkspace()}<footer className="shell-footer"><span><span className="footer-core" /> J.A.R.V.I.S · JUST A RATHER VERY INTELLIGENT SYSTEM</span><span>BUILD 2.4.8 · APPROVAL-GATED</span></footer></main></div>
       {notification && <div className="toast-notification"><div className="toast-icon"><Check size={15} /></div><div><strong>{notification.title}</strong><span>{notification.detail}</span></div><button aria-label="Dismiss notification" onClick={() => setNotification(null)}><X size={15} /></button></div>}
-      {profileOpen && !isPublicPreview && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setProfileOpen(false); }}><section className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">OPERATOR PROFILE</div><h2 id="profile-title">Your J.A.R.V.I.S identity</h2></div><button className="profile-close" aria-label="Close profile" onClick={() => setProfileOpen(false)}><X size={17} /></button></div><div className="profile-identity"><div className="profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><strong>{operator.email ?? "Authenticated operator"}</strong><span>{operator.role === "admin" ? "Administrator" : "Operator"} · {operator.loginMethod ?? "Manus account"}</span></div></div><label className="profile-field"><span>Display name</span><input value={profileName} onChange={event => setProfileName(event.target.value)} placeholder="CEO" maxLength={80} /></label><div className="profile-readonly"><div><span>Account email</span><strong>{operator.email ?? "Not provided"}</strong></div><div><span>Access role</span><strong>{operator.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Account ID</span><strong>{operator.openId.slice(0, 12)}…</strong></div></div><div className="profile-dialog-footer"><button className="logout-button" onClick={() => auth.logout()}><Unplug size={14} /> Sign out</button><button className="save-profile-button" disabled={profileUpdate.isPending || !profileName.trim()} onClick={() => profileUpdate.mutate({ name: profileName.trim() })}><Save size={14} /> {profileUpdate.isPending ? "Saving..." : "Save profile"}</button></div></section></div>}
+      {profileOpen && !isPublicPreview && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setProfileOpen(false); }}><section className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">OPERATOR PROFILE</div><h2 id="profile-title">Your J.A.R.V.I.S identity</h2></div><button className="profile-close" aria-label="Close profile" onClick={() => setProfileOpen(false)}><X size={17} /></button></div><div className="profile-identity"><div className="profile-avatar">{(operator.name ?? "CEO").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><strong>{operator.email ?? "Authenticated operator"}</strong><span>{operator.role === "admin" ? "Administrator" : "Operator"} · {operator.loginMethod ?? "Supabase account"}</span></div></div><label className="profile-field"><span>Display name</span><input value={profileName} onChange={event => setProfileName(event.target.value)} placeholder="CEO" maxLength={80} /></label><div className="profile-readonly"><div><span>Account email</span><strong>{operator.email ?? "Not provided"}</strong></div><div><span>Access role</span><strong>{operator.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Account ID</span><strong>{operator.openId.slice(0, 12)}…</strong></div></div><div className="profile-dialog-footer"><button className="logout-button" onClick={() => auth.logout()}><Unplug size={14} /> Sign out</button><button className="save-profile-button" disabled={profileUpdate.isPending || !profileName.trim()} onClick={() => profileUpdate.mutate({ name: profileName.trim() })}><Save size={14} /> {profileUpdate.isPending ? "Saving..." : "Save profile"}</button></div></section></div>}
     </div>
   );
 }
