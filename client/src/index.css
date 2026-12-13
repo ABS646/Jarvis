@@ -875,3 +875,34 @@ html, body, #root {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* Supabase access and chat delivery feedback */
+.auth-card > .eyebrow { justify-content: center; margin-bottom: 10px; }
+.auth-card > p { margin-bottom: 20px; }
+.auth-form { display: grid; gap: 0; margin-top: 13px; text-align: left; }
+.auth-form .profile-field { margin-bottom: 13px; }
+.auth-google-button { width: 100%; min-height: 42px; display: flex; align-items: center; justify-content: center; gap: 9px; margin: 14px 0 2px; border: 1px solid rgba(142, 190, 213, .3); color: #dff5fc; background: rgba(8, 21, 33, .78); font-size: 11px; font-weight: 600; }
+.auth-google-button:hover:not(:disabled) { border-color: rgba(89, 231, 255, .62); background: rgba(24, 57, 74, .7); }
+.auth-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0 3px; color: #587c91; font: 8px 'IBM Plex Mono', monospace; letter-spacing: .12em; }
+.auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: rgba(105, 174, 208, .15); }
+.auth-submit { width: 100%; justify-content: center; margin-top: 4px; }
+.auth-mode-toggle { margin-top: 17px; padding: 5px; border: 0; color: #79b5c9; background: transparent; font-size: 10px; }
+.auth-mode-toggle:hover:not(:disabled) { color: var(--jarvis-cyan); text-decoration: underline; }
+.auth-message { margin: 3px 0 11px; padding: 10px 11px; border: 1px solid rgba(89, 231, 255, .2); text-align: left; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.auth-message.error { border-color: rgba(255, 109, 122, .32); color: #ffb6bd; background: rgba(255, 109, 122, .06); }
+.auth-message.notice { border-color: rgba(82, 232, 162, .28); color: #a7eec8; background: rgba(82, 232, 162, .05); }
+.loading-card { display: grid; justify-items: center; }
+.loading-card h1 { margin: 0 0 12px; }
+.chat-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 9px 0 0; padding: 9px 11px; border: 1px solid rgba(255, 109, 122, .3); color: #ffb6bd; background: rgba(255, 109, 122, .055); font-size: 10px; line-height: 1.45; }
+.chat-error span { min-width: 0; overflow-wrap: anywhere; }
+.chat-error button { flex: 0 0 auto; padding: 6px 8px; border: 1px solid rgba(255, 109, 122, .4); color: #ffdce0; background: rgba(255, 109, 122, .08); font-size: 9px; }
+.chat-error button:hover:not(:disabled) { background: rgba(255, 109, 122, .18); }
+.chat-provider-status { margin: 8px 0 0; color: #7695a7; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-provider-status.ready { color: #91e3b8; }
+.chat-provider-status.error { color: #ff9ba5; }
+@media (max-width: 620px) {
+  .auth-card { padding: 29px 19px; }
+  .chat-error { align-items: flex-start; flex-direction: column; }
+  .chat-error button { width: 100%; }
+}

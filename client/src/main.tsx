@@ -50,11 +50,23 @@ const trpcClient = trpc.createClient({
         }
         return {};
       },
-      fetch(input, init) {
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-        });
+      async fetch(input, init) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 55_000);
+        const parentSignal = init?.signal;
+        const abortFromParent = () => controller.abort();
+        if (parentSignal?.aborted) controller.abort();
+        else parentSignal?.addEventListener("abort", abortFromParent, { once: true });
+        try {
+          return await globalThis.fetch(input, {
+            ...(init ?? {}),
+            signal: controller.signal,
+            credentials: "include",
+          });
+        } finally {
+          window.clearTimeout(timer);
+          parentSignal?.removeEventListener("abort", abortFromParent);
+        }
       },
     }),
   ],
