@@ -15,6 +15,7 @@ import {
   Command,
   Cpu,
   Database,
+  Download,
   Github,
   Globe2,
   Headphones,
@@ -116,6 +117,8 @@ type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting a
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
+type VideoScene = { title: string; caption: string; visual: string; accent: string };
+type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string; brain: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
@@ -176,7 +179,7 @@ const initialConnections: Connection[] = [
   { id: "apify", label: "Apify", description: "Actor runs & lead discovery", meta: "API token required", status: "Setup required", icon: Code2, tone: "amber" },
   { id: "n8n", label: "n8n", description: "Workflow orchestration & webhooks", meta: "Webhook URL required · execution adapter pending", status: "Setup required", icon: Network, tone: "violet" },
   { id: "gemini", label: "Google Gemini", description: "Assistant responses and multimodal analysis", meta: "Server-side GEMINI_API_KEY required", status: "Setup required", icon: Sparkles, tone: "mint" },
-  { id: "video", label: "Video stack", description: "Generate, review & publish content", meta: "No video provider configured", status: "Setup required", icon: Video, tone: "amber" },
+  { id: "video", label: "Video stack", description: "Generate, review & export content", meta: "Local motion renderer available; publishing remains approval-gated", status: "Simulated", icon: Video, tone: "amber" },
 ];
 
 const actionData = [
@@ -265,6 +268,56 @@ function AuthScreen({ auth }: { auth: AuthController }) {
       </section>
     </main>
   );
+}
+
+function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: string) => void }) {
+  const createPlan = trpc.video.createPlan.useMutation();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [prompt, setPrompt] = useState("Create a focused launch video for a futuristic AI command platform.");
+  const [style, setStyle] = useState<"cinematic" | "social" | "product" | "anime" | "minimal">("cinematic");
+  const [durationSeconds, setDurationSeconds] = useState(12);
+  const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [plan, setPlan] = useState<VideoPlan | null>(null);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [rendering, setRendering] = useState(false);
+  const dimensions = aspectRatio === "9:16" ? { width: 360, height: 640 } : aspectRatio === "1:1" ? { width: 540, height: 540 } : { width: 640, height: 360 };
+
+  const generateStoryboard = async () => {
+    if (prompt.trim().length < 8) { onNotice("Describe the video first", "Give J.A.R.V.I.S a little more direction for the video."); return; }
+    try {
+      const result = await createPlan.mutateAsync({ prompt, style, durationSeconds, aspectRatio });
+      setPlan(result); setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
+      onNotice("Storyboard ready", "Review the scenes, then render a local WebM draft.");
+    } catch (error) { onNotice("Storyboard failed", error instanceof Error ? error.message : "The active AI brain could not prepare the video plan."); }
+  };
+
+  const renderDraft = async () => {
+    if (!plan || !canvasRef.current || !("MediaRecorder" in window)) { onNotice("Video rendering unavailable", "Use a current Chrome, Edge, or Firefox browser and create a storyboard first."); return; }
+    setRendering(true);
+    const canvas = canvasRef.current; canvas.width = dimensions.width; canvas.height = dimensions.height;
+    const context = canvas.getContext("2d");
+    if (!context || !canvas.captureStream) { setRendering(false); onNotice("Video rendering unavailable", "This browser does not support canvas video capture."); return; }
+    const stream = canvas.captureStream(30);
+    const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(type => MediaRecorder.isTypeSupported(type)) || "video/webm";
+    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
+    const chunks: Blob[] = []; recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    const finished = new Promise<Blob>((resolve, reject) => { recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType })); recorder.onerror = () => reject(new Error("The browser stopped recording the draft.")); });
+    recorder.start(); const startedAt = performance.now();
+    const frame = (now: number) => {
+      const elapsed = Math.min(plan.durationSeconds, (now - startedAt) / 1000);
+      const sceneIndex = Math.min(plan.scenes.length - 1, Math.floor((elapsed / plan.durationSeconds) * plan.scenes.length));
+      const scene = plan.scenes[sceneIndex]; const accent = /^#[0-9a-fA-F]{6}$/.test(scene.accent) ? scene.accent : "#59e7ff";
+      const gradient = context.createRadialGradient(canvas.width * .52, canvas.height * .42, 2, canvas.width * .52, canvas.height * .42, canvas.width * .78); gradient.addColorStop(0, `${accent}44`); gradient.addColorStop(1, "#050a11"); context.fillStyle = gradient; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.strokeStyle = `${accent}18`; context.lineWidth = 1; for (let x = 0; x < canvas.width; x += Math.max(32, canvas.width / 12)) { context.beginPath(); context.moveTo(x, 0); context.lineTo(x, canvas.height); context.stroke(); } for (let y = 0; y < canvas.height; y += Math.max(32, canvas.height / 8)) { context.beginPath(); context.moveTo(0, y); context.lineTo(canvas.width, y); context.stroke(); }
+      const pulse = 0.82 + Math.sin(now / 430) * .08; context.beginPath(); context.arc(canvas.width / 2, canvas.height * .42, Math.min(canvas.width, canvas.height) * .17 * pulse, 0, Math.PI * 2); context.fillStyle = `${accent}1f`; context.fill(); context.strokeStyle = `${accent}b8`; context.lineWidth = 2; context.stroke(); context.beginPath(); context.arc(canvas.width / 2, canvas.height * .42, Math.min(canvas.width, canvas.height) * .1 * pulse, 0, Math.PI * 2); context.fillStyle = accent; context.shadowColor = accent; context.shadowBlur = 30; context.fill(); context.shadowBlur = 0;
+      context.textAlign = "center"; context.fillStyle = "#e8f5ff"; context.font = `600 ${Math.max(18, canvas.width * .045)}px Space Grotesk, sans-serif`; context.fillText(scene.title, canvas.width / 2, canvas.height * .72); context.fillStyle = "#9bb3c2"; context.font = `${Math.max(10, canvas.width * .018)}px IBM Plex Mono, monospace`; context.fillText(scene.caption.slice(0, 90), canvas.width / 2, canvas.height * .8); context.textAlign = "left"; context.fillStyle = `${accent}d9`; context.font = `${Math.max(8, canvas.width * .014)}px IBM Plex Mono, monospace`; context.fillText(`J.A.R.V.I.S // ${plan.style.toUpperCase()}`, canvas.width * .06, canvas.height * .09); context.fillStyle = `${accent}55`; context.fillRect(canvas.width * .06, canvas.height * .93, canvas.width * .88, 3); context.fillStyle = accent; context.fillRect(canvas.width * .06, canvas.height * .93, canvas.width * .88 * (elapsed / plan.durationSeconds), 3);
+      if (elapsed < plan.durationSeconds) requestAnimationFrame(frame); else recorder.stop();
+    };
+    requestAnimationFrame(frame);
+    try { const blob = await finished; setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return URL.createObjectURL(blob); }); onNotice("Draft rendered", "Your video is ready for local preview and download. Nothing was published."); } catch (error) { onNotice("Render failed", error instanceof Error ? error.message : "The browser could not render this draft."); } finally { setRendering(false); stream.getTracks().forEach(track => track.stop()); }
+  };
+
+  return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">J.A.R.V.I.S writes the storyboard with the active AI brain, then renders a motion-graphics draft locally in your browser. No external post or publish happens automatically.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Seconds</span><input type="number" min={4} max={30} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(30, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={createPlan.isPending}><Sparkles size={15} /> {createPlan.isPending ? "Directing..." : "Create storyboard"}</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
 }
 
 function AppMark() {
@@ -402,7 +455,7 @@ export default function Home() {
         if (providerStatus.data?.provider !== "gemini") return { ...connection, status: "Setup required", meta: providerStatus.data?.message || "Use Check AI in the assistant to verify the selected server provider." };
         return { ...connection, status: providerStatus.data.accessible ? "Connected" : providerStatus.data.configured ? "Error" : "Setup required", meta: providerStatus.data.message };
       }
-      if (connection.id === "video") return { ...connection, status: "Setup required", meta: "No video provider adapter is configured" };
+      if (connection.id === "video") return { ...connection, status: "Simulated", meta: "Local motion renderer available; external video providers are optional" };
       const catalogRecord = connectorCatalog.data?.find(item => item.provider === connection.id);
       const record = connectorList.data?.find(item => item.provider === connection.id);
       if (record?.status === "connected") return { ...connection, status: "Connected", meta: record.accountLabel || "Connected account" };
@@ -858,7 +911,7 @@ export default function Home() {
       return;
     }
     if (id === "openai" || id === "video") {
-      flash(connection.label, id === "openai" ? "OpenAI is an optional fallback provider; use the AI check to inspect the active provider." : "No video provider adapter is configured, so there is nothing to connect.");
+      flash(connection.label, id === "openai" ? "OpenAI is an optional fallback provider; use the AI check to inspect the active provider." : "The local renderer is ready in Video Studio. External video publishing is not enabled.");
       return;
     }
     if (connection.status === "Connected") {
@@ -986,7 +1039,7 @@ export default function Home() {
   );
 
   const renderVideoStudio = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Review generated assets only after a real video provider returns them.</p></div><button className="primary-action" onClick={() => runAction("video", "Generate Video")} disabled={processing}><Video size={15} /> Generate draft</button></div><div className="studio-hero surface-panel"><div className="studio-orb"><Video size={28} /></div><div><span className="section-eyebrow">CONTENT PIPELINE</span><h2>No video provider is configured.</h2><p>No generated videos, previews, exports, or approval items are being claimed as real.</p><div className="studio-tags"><span><AlertTriangle size={13} /> Setup required</span><span><Clock3 size={13} /> No pending assets</span><span><ShieldCheck size={13} /> Approval required</span></div></div></div><div className="surface-panel"><div className="empty-state"><Video size={30} /><strong>No generated assets</strong><span>Connect an approved video provider before generating or publishing content.</span></div></div></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard with J.A.R.V.I.S, render a draft in your browser, and download it for review.</p></div><span className="mode-badge"><Video size={14} /> Local draft renderer</span></div><VideoStudioPanel onNotice={flash} /></section>
   );
 
   const renderAnalytics = () => (

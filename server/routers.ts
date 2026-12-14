@@ -130,6 +130,72 @@ export const appRouter = router({
       }),
   }),
 
+  video: router({
+    createPlan: protectedProcedure
+      .input(z.object({
+        prompt: z.string().trim().min(8).max(2400),
+        style: z.enum(["cinematic", "social", "product", "anime", "minimal"]).default("cinematic"),
+        durationSeconds: z.number().int().min(4).max(30).default(12),
+        aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await invokeLLM({
+          messages: [
+            {
+              role: "system",
+              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 5 scenes. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
+            },
+            {
+              role: "user",
+              content: `Create a ${input.durationSeconds}-second ${input.aspectRatio} ${input.style} video plan for: ${input.prompt}`,
+            },
+          ],
+          outputSchema: {
+            name: "jarvis_video_plan",
+            strict: true,
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              required: ["title", "summary", "scenes"],
+              properties: {
+                title: { type: "string", minLength: 1, maxLength: 120 },
+                summary: { type: "string", minLength: 1, maxLength: 500 },
+                scenes: {
+                  type: "array",
+                  minItems: 2,
+                  maxItems: 5,
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["title", "caption", "visual", "accent"],
+                    properties: {
+                      title: { type: "string", minLength: 1, maxLength: 80 },
+                      caption: { type: "string", minLength: 1, maxLength: 180 },
+                      visual: { type: "string", minLength: 1, maxLength: 300 },
+                      accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          maxTokens: 1200,
+        });
+        const content = result.choices?.[0]?.message?.content;
+        if (typeof content !== "string" || !content.trim()) throw new Error("The video director returned no storyboard.");
+        let plan: { title: string; summary: string; scenes: Array<{ title: string; caption: string; visual: string; accent: string }> };
+        try {
+          plan = JSON.parse(content) as typeof plan;
+        } catch {
+          throw new Error("The video director returned an invalid storyboard. Please try again.");
+        }
+        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2) {
+          throw new Error("The video director returned an incomplete storyboard. Please try again.");
+        }
+        return { ...plan, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style, brain: result.model };
+      }),
+  }),
+
   workflows: router({
     activity: router({
       list: protectedProcedure.query(({ ctx }) => listActivityEvents(ctx.user.id)),
