@@ -119,12 +119,15 @@ export function useAuth(_options?: UseAuthOptions) {
     return "Signed in successfully.";
   }, [supabase, verifyApplicationSession]);
 
-  const signUp = useCallback(async (email: string, password: string) => {
+  const signUp = useCallback(async (email: string, password: string, displayName?: string) => {
     if (!supabase) throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the Vercel project.");
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
-      options: { emailRedirectTo: window.location.origin },
+      options: {
+        emailRedirectTo: window.location.origin,
+        data: displayName?.trim() ? { full_name: displayName.trim(), name: displayName.trim() } : undefined,
+      },
     });
     if (error) throw new Error(getAuthError(error));
     if (!data.session) return "Account created. Check your email to confirm it, then return here to sign in.";
@@ -143,7 +146,13 @@ export function useAuth(_options?: UseAuthOptions) {
         queryParams: { access_type: "offline", prompt: "consent" },
       },
     });
-    if (error) throw new Error(getAuthError(error));
+    if (error) {
+      const message = getAuthError(error);
+      if (/provider.*(not enabled|disabled)|unsupported provider/i.test(message)) {
+        throw new Error("Google sign-in is not enabled for this J.A.R.V.I.S workspace yet. Enable Google in Supabase → Authentication → Providers, then add this app URL to Supabase → Authentication → URL Configuration.");
+      }
+      throw new Error(message);
+    }
   }, [supabase]);
 
   const logout = useCallback(async () => {

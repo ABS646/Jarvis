@@ -16,6 +16,24 @@ For the Vercel-hosted copy, configure the runtime variables in the Vercel projec
 
 The managed Manus deployment remains separate and continues to use its own public origin and environment configuration.
 
+## Supabase authentication and account roles
+
+Configure these values in the **Production** environment. The two `VITE_` values are embedded into the browser bundle; the two server values are required for the API to verify Supabase access tokens. Use the same Supabase project and matching publishable/anon key for all four values.
+
+- `VITE_SUPABASE_URL` — the HTTPS Supabase project URL.
+- `VITE_SUPABASE_ANON_KEY` — the matching public anon/publishable key.
+- `SUPABASE_URL` — the same HTTPS project URL, server-only.
+- `SUPABASE_PUBLISHABLE_KEY` — the matching public anon/publishable key, server-only.
+- `ADMIN_EMAIL` — defaults to `imamudeenmuhammad646@gmail.com`; the matching Supabase account is promoted to `Administrator` on sign-in. All other accounts are created as ordinary `Operator` users.
+
+Every user has an isolated database record keyed by their Supabase user ID. New users choose a preferred display name during signup and can change it later from the profile dialog; J.A.R.V.I.S uses that name instead of a global owner name.
+
+After changing either `VITE_` value, trigger a new Production deployment because Vite embeds those values at build time. Never commit or paste keys into source code or chat.
+
+### Enable Continue with Google
+
+The Google button is implemented in the app, but Supabase must also have the provider enabled. In Supabase, open **Authentication → Providers → Google**, enable it, add the Google OAuth client ID and secret, and set the authorized callback URL shown by Supabase (typically `https://<project-ref>.supabase.co/auth/v1/callback`). In **Authentication → URL Configuration**, set the Site URL to the production J.A.R.V.I.S URL and add the production URL, plus any approved preview URL, to Redirect URLs. The deployed app reports a specific setup message if Google is still disabled.
+
 ## Server-only AI configuration
 
 Set these in the Vercel project’s server environment, never as `VITE_` variables and never in the browser:
