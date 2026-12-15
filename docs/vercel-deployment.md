@@ -10,7 +10,7 @@ Required Vercel project settings are committed in `vercel.json`:
 - API rewrite: `/api/:path*` to `/api/index.ts`
 - Frontend fallback: all non-API routes to `/index.html`
 
-For the Vercel-hosted copy, configure the runtime variables in the Vercel project settings, including `PUBLIC_APP_URL` set to the production Vercel URL. GitHub OAuth must use that deployment's callback URL:
+For the Vercel-hosted copy, configure the runtime variables in the Vercel project settings, including `PUBLIC_APP_URL` set to the production Vercel URL. The application database uses Supabase PostgreSQL through `DATABASE_URL`; Vercel runs `pnpm db:migrate` before the production build so the committed `drizzle-pg` migration creates or updates the application tables. Use the Supabase transaction pooler URI for serverless Vercel deployments. GitHub OAuth must use that deployment's callback URL:
 
 `https://YOUR-VERCEL-DOMAIN/api/connect/github/callback`
 
