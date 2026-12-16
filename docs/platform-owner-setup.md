@@ -41,3 +41,19 @@ For Google, enable the Gmail API and configure the OAuth consent screen. Gmail s
 - Chat histories are still browser-local and need server-side per-user persistence before this can be treated as a full cross-device workspace.
 - The owner page currently provides account overview and customer credit grants. Account suspension, billing controls, provider configuration UI, and broader operations controls remain to be built.
 - Agent planning and tool execution are not yet complete. Connected services must only be invoked through scoped, permission-checked adapters with approval gates for external side effects.
+
+
+## Credit and video pricing policy (initial, not yet live billing)
+
+The server-side pricing policy is in `server/billing-policy.ts`. It provides estimates for supported video models using provider USD-per-second rates, a configurable NGN/USD planning rate, a 20% cost contingency, and a 30% AI-cost allocation target. The protected `video.estimate` endpoint returns an estimate and explicitly reports `liveGenerationEnabled: false`.
+
+Current launch model proposed for review:
+- Free welcome allocation: 1,000 credits once per account.
+- Daily free allowance: 100 credits, capped at 1,000 per calendar month.
+- Monthly membership: NGN 10,000 with 10,000 monthly credits.
+- Annual membership: NGN 100,000, with the allowance released monthly.
+- Additional credit top-ups: NGN 5,000 / 10,000 / 25,000 packages.
+- Balanced video access: limited included access; premium generation uses additional credits and must show an estimate before execution.
+- Regional prices and currencies must be resolved from verified billing country and the selected payment provider, not IP address alone.
+
+Important: these are policy decisions and estimates, not an active payment system. Subscription checkout, payment webhooks, currency-aware wallets, daily reward issuance, automatic monthly renewals, usage deductions, and video rendering are not enabled by this change. Do not advertise paid plans or deduct credits until those flows are implemented, tested, and payment-provider credentials are configured. Refresh provider prices and FX rates before enabling live billing.
