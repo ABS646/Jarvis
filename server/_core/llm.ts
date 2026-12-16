@@ -222,7 +222,7 @@ const platformApiBase = () => {
 };
 const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
 const hasManusConfigHint = () => Boolean(ENV.forgeApiKey || ENV.forgeApiUrl.trim());
-const hasGatewayProvider = () => Boolean(ENV.aiGatewayApiKey);
+const hasGatewayProvider = () => Boolean(ENV.vercelOidcToken || ENV.aiGatewayApiKey);
 const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
 
 type Provider = "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
@@ -252,14 +252,14 @@ const resolveModelsUrl = (provider = resolveProvider()) => provider === "manus"
 const resolveAuthKey = (provider = resolveProvider()) => provider === "gemini"
   ? ENV.geminiApiKey
   : provider === "gateway"
-    ? ENV.aiGatewayApiKey
+    ? (ENV.vercelOidcToken || ENV.aiGatewayApiKey)
     : provider === "manus"
       ? ENV.forgeApiKey
       : ENV.openAiApiKey;
 
 const assertApiKey = (provider = resolveProvider()) => {
   if (provider === "gemini" && !ENV.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
-  if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI_GATEWAY_API_KEY is not configured on the server.");
+  if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI Gateway authentication is unavailable. Configure Vercel OIDC or AI_GATEWAY_API_KEY.");
   if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
   if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
   if (provider === "unconfigured") throw new Error("No AI provider is configured. Set AI_GATEWAY_API_KEY, GEMINI_API_KEY, MANUS_API_URL and MANUS_API_KEY, or OPENAI_API_KEY.");
@@ -420,7 +420,16 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   if (provider !== "manus") {
     payload.model = model ?? (provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel);
   }
-  if (provider === "gateway" && ENV.jarvisFallbackModels.length) payload.models = ENV.jarvisFallbackModels;
+  if (provider === "gateway") {
+    const defaultFallbacks = model?.includes("qwen3-coder")
+      ? ["deepseek/deepseek-v3.2", "google/gemini-2.5-flash"]
+      : model?.includes("deepseek-v4-pro")
+        ? ["deepseek/deepseek-r1", "google/gemini-2.5-flash"]
+        : ["deepseek/deepseek-v3.2", "alibaba/qwen-3-14b", "google/gemini-2.5-flash"];
+    const fallbacks = [...ENV.jarvisFallbackModels, ...defaultFallbacks]
+      .filter((candidate, index, all) => candidate && candidate !== (model ?? ENV.jarvisEconomyModel) && all.indexOf(candidate) === index);
+    if (fallbacks.length) payload.models = fallbacks;
+  }
   if (model) payload.model = model;
 
   if (tools && tools.length > 0) {
@@ -515,14 +524,14 @@ export async function getLLMProviderStatus() {
       });
       if (response.status === 401 || response.status === 403) {
         try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: "Vercel AI Gateway rejected the server key (HTTP " + response.status + "). Replace AI_GATEWAY_API_KEY with an active Gateway key in this Vercel environment." };
+        return { provider, configured: true, model, accessible: false, message: "Vercel AI Gateway rejected its authentication token (HTTP " + response.status + "). Check Vercel OIDC access or replace the configured AI Gateway key." };
       }
       if (!response.ok) {
         try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
         return { provider, configured: true, model, accessible: false, message: "AI Gateway health check failed (HTTP " + response.status + "). Check Gateway availability and project access." };
       }
       try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      return { provider, configured: true, model, accessible: true, message: "Vercel AI Gateway accepted the server key. Brain model access is checked separately when a brain is used." };
+      return { provider, configured: true, model, accessible: true, message: "Vercel AI Gateway accepted the deployment authentication. Brain model access is checked separately when a brain is used." };
     } catch {
       return { provider, configured: true, model, accessible: false, message: "Could not reach Vercel AI Gateway. Check deployment networking and try again." };
     }
