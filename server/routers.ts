@@ -3,7 +3,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
-import { selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
+import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
 import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
@@ -87,6 +87,7 @@ export const appRouter = router({
 
   assistant: router({
     providerStatus: protectedProcedure.query(() => getLLMProviderStatus()),
+    brainStatus: protectedProcedure.query(() => ({ availability: getBrainAvailability(), provider: process.env.LLM_PROVIDER || (process.env.AI_GATEWAY_API_KEY ? "gateway" : process.env.GEMINI_API_KEY ? "gemini" : "fallback") })),
     chat: protectedProcedure
       .input(z.object({
         brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
