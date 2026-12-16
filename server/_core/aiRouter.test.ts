@@ -78,6 +78,15 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
     expect(getBrainAvailability().gateway).toBe(false);
   });
 
+  it("does not apply Gateway model IDs when another provider is explicitly active", () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
+    vi.stubEnv("LLM_PROVIDER", "openai");
+    expect(selectJarvisBrain("auto", [
+      { role: "user", content: "Debug this Python function." },
+    ]).brain).toBe("legacy");
+    expect(getBrainAvailability().gateway).toBe(false);
+  });
+
   it("reports configured brain slots without exposing credentials", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
     expect(getBrainAvailability()).toMatchObject({
