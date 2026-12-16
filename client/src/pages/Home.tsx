@@ -64,7 +64,7 @@ import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
 type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings";
-type CommandTool = "chat" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
+type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
 type LogEntry = {
@@ -119,7 +119,7 @@ type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; p
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
-type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string; brain: string };
+type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
@@ -307,7 +307,6 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
       durationSeconds,
       aspectRatio,
       style,
-      brain: "Local J.A.R.V.I.S storyboard engine",
     };
     setPlan(nextPlan);
     setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
@@ -374,7 +373,6 @@ export default function Home() {
   const operator = auth.user ?? { name: "Guest", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
-  const brainStatus = trpc.assistant.brainStatus.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const connectorCatalog = trpc.connections.catalog.useQuery(undefined, { enabled: Boolean(auth.user) });
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
@@ -394,6 +392,9 @@ export default function Home() {
   const environmentRemove = trpc.environment.remove.useMutation({ onSuccess: async (_result, variables) => { await environmentQuery.refetch(); await activityQuery.refetch(); flash("Credential removed", `${variables.name} was removed from your API Vault.`); }, onError: error => flash("Credential could not be removed", error.message) });
   const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview });
   const activityRecord = trpc.workflows.activity.record.useMutation({ onSuccess: () => void activityQuery.refetch() });
+  const knowledgeDocumentsQuery = trpc.knowledge.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const knowledgeAdd = trpc.knowledge.addText.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); setKnowledgeTitle(""); setKnowledgeContent(""); flash("Knowledge saved", "J.A.R.V.I.S can now retrieve this information when it is relevant."); }, onError: error => flash("Knowledge could not be saved", error.message) });
+  const knowledgeDelete = trpc.knowledge.delete.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); flash("Knowledge removed", "The source was removed from your private Knowledge Base."); }, onError: error => flash("Knowledge could not be removed", error.message) });
   const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview });
   const workflowTaskCreate = trpc.workflows.tasks.create.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); setNewTaskTitle(""); setNewTaskDetail(""); flash("Task saved", "The task was persisted to your workspace."); }, onError: error => flash("Task could not be saved", error.message) });
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
@@ -438,8 +439,6 @@ export default function Home() {
   const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
   const [chatError, setChatError] = useState("");
-  const [selectedBrain, setSelectedBrain] = useState<"auto" | "economy" | "coding" | "orchestrator">("auto");
-  const [lastBrainUsed, setLastBrainUsed] = useState<{ brain: string; model?: string; reason: string } | null>(null);
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [voiceCallMode, setVoiceCallMode] = useState(false);
@@ -448,6 +447,8 @@ export default function Home() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDetail, setNewTaskDetail] = useState("");
+  const [knowledgeTitle, setKnowledgeTitle] = useState("");
+  const [knowledgeContent, setKnowledgeContent] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
@@ -888,8 +889,7 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const response = await assistantChat.mutateAsync({ brain: selectedBrain, messages: outgoingMessages });
-      setLastBrainUsed({ brain: response.brain, model: response.model, reason: response.brainReason });
+      const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
@@ -993,21 +993,13 @@ export default function Home() {
             <div><span className="section-eyebrow">J.A.R.V.I.S</span><h2>{chatSessions.find(session => session.id === currentChatId)?.title || "New conversation"}</h2></div>
           </div>
           <div className="jarvis-chat-actions">
-            <label className="section-muted" htmlFor="jarvis-brain-select">ROUTING</label>
-            <select id="jarvis-brain-select" aria-label="Choose J.A.R.V.I.S brain" value={selectedBrain} onChange={event => setSelectedBrain(event.target.value as typeof selectedBrain)} disabled={processing} style={{ background: "#0b1724", color: "#d9f5ff", border: "1px solid #24516a", borderRadius: 8, padding: "8px 10px", maxWidth: 150 }}><option value="auto">Automatic (recommended)</option><option value="economy">Economy</option><option value="coding">Coding</option><option value="orchestrator">Orchestrator</option></select>
-            <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking AI" : providerStatus.data?.accessible === true ? "AI ready" : providerStatus.data?.accessible === false ? "AI issue" : "Check AI"}</span></button>
+            <span className="adaptive-intelligence-label"><Sparkles size={15} /> Adaptive intelligence</span>
+
+            {operator.role === "admin" && <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking system" : providerStatus.data?.accessible === true ? "System ready" : providerStatus.data?.accessible === false ? "System issue" : "Check system"}</span></button>}
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
             <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
           </div>
-        </div>
-        <div className="section-muted" style={{ display: "flex", flexWrap: "wrap", gap: 10, padding: "8px 14px", borderBottom: "1px solid rgba(100,180,210,.12)" }} aria-label="Brain availability">
-          <span>Brains:</span>
-          {(["economy", "coding", "orchestrator"] as const).map(brain => <span key={brain} style={{ color: brainStatus.data?.availability?.[brain] ? "#71e2bd" : "#9aa9b8" }}>{brainStatus.data?.availability?.[brain] ? "●" : "○"} {brain[0].toUpperCase() + brain.slice(1)}</span>)}
-          <button type="button" className="text-action" onClick={() => void brainStatus.refetch()} disabled={brainStatus.isFetching}>Refresh</button>
-        </div>
-        <div className="section-muted" style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "8px 14px", borderBottom: "1px solid rgba(100,180,210,.12)" }} aria-live="polite">
-          {lastBrainUsed ? <><span>Latest task routed to</span><strong style={{ color: "#71e2bd" }}>{lastBrainUsed.brain === "legacy" ? "Configured provider" : lastBrainUsed.brain[0].toUpperCase() + lastBrainUsed.brain.slice(1)}</strong>{lastBrainUsed.model && <span>· {lastBrainUsed.model}</span>}</> : <span>Automatic routing is active. J.A.R.V.I.S selects the brain based on each task.</span>}
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
@@ -1032,9 +1024,10 @@ export default function Home() {
       <div className="command-tool-dock">
         <div className="command-tool-heading"><div><span className="section-eyebrow">ONE WORKSPACE</span><strong>Tools & operations</strong></div><span className="section-muted">Your chat stays available</span></div>
         <div className="command-tool-tabs" role="tablist" aria-label="Command Center tools">
-          {([{ id: "chat", label: "Assistant", icon: Bot }, { id: "video", label: "Video", icon: Video }, { id: "leads", label: "Lead discovery", icon: Users }, { id: "tasks", label: "Tasks", icon: ListTodo }, { id: "connections", label: "Connections", icon: Network }, { id: "approvals", label: "Approvals", icon: ShieldCheck }, { id: "analytics", label: "Analytics", icon: BarChart3 }] as const).map(tool => { const Icon = tool.icon; return <button key={tool.id} type="button" role="tab" aria-selected={commandTool === tool.id} className={`command-tool-tab ${commandTool === tool.id ? "active" : ""}`} onClick={() => setCommandTool(tool.id)}><Icon size={14} />{tool.label}{tool.id === "approvals" && approvals.length > 0 ? ` · ${approvals.length}` : ""}</button>; })}
+          {([{ id: "chat", label: "Assistant", icon: Bot }, { id: "knowledge", label: "Knowledge", icon: Database }, { id: "video", label: "Video", icon: Video }, { id: "leads", label: "Lead discovery", icon: Users }, { id: "tasks", label: "Tasks", icon: ListTodo }, { id: "connections", label: "Connections", icon: Network }, { id: "approvals", label: "Approvals", icon: ShieldCheck }, { id: "analytics", label: "Analytics", icon: BarChart3 }] as const).map(tool => { const Icon = tool.icon; return <button key={tool.id} type="button" role="tab" aria-selected={commandTool === tool.id} className={`command-tool-tab ${commandTool === tool.id ? "active" : ""}`} onClick={() => setCommandTool(tool.id)}><Icon size={14} />{tool.label}{tool.id === "approvals" && approvals.length > 0 ? ` · ${approvals.length}` : ""}</button>; })}
         </div>
         {commandTool !== "chat" && <div className="command-tool-content" role="tabpanel">
+          {commandTool === "knowledge" && renderKnowledge()}
           {commandTool === "video" && renderVideoStudio()}
           {commandTool === "leads" && renderLeads()}
           {commandTool === "tasks" && renderTasks()}
@@ -1098,6 +1091,20 @@ export default function Home() {
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">INTEGRATIONS</span><h1>Your connected <em>stack.</em></h1><p>Only verified provider configuration and persisted connection records are shown as connected.</p></div><span className="connection-summary"><span className="status-dot" /> {connectedCount} of {connections.length} connected</span></div><div className="integration-grid">{connections.map(connection => { const Icon = connection.icon; const connected = connection.status === "Connected"; const canConnect = ["github", "vercel", "instagram", "tiktok", "linkedin", "gmail"].includes(connection.id); return <div className="integration-card" key={connection.id}><div className={`integration-icon ${connection.tone}`}><Icon size={20} /></div><div className="integration-card-main"><div className="integration-card-title"><div><strong>{connection.label}</strong><span>{connection.description}</span></div><span className={`connection-state ${connected ? "connected" : "ready"}`}><span />{connection.status}</span></div><p>{connection.meta}</p><div className="integration-card-footer"><span><LockKeyhole size={13} /> {connected ? "Connection verified server-side" : "No active connection"}</span>{canConnect ? <button className={`secondary-action ${connected ? "selected" : ""}`} onClick={() => handleConnection(connection.id)}>{connected ? <><Check size={13} /> Disconnect</> : <>Connect <ArrowUpRight size={13} /></>}</button> : <button className="secondary-action" onClick={() => handleConnection(connection.id)}>{connection.id === "apify" || connection.id === "n8n" ? "Open API Vault" : "Details"}</button>}</div></div></div>; })}</div><div className="info-callout"><ShieldCheck size={17} /><div><strong>Approval boundaries stay intact</strong><span>Connection access does not grant permission to send, publish, deploy, or change external data.</span></div></div></section>
   );
 
+  const renderKnowledge = () => (
+    <section className="workspace-page">
+      <div className="page-intro"><div><span className="page-kicker">PRIVATE KNOWLEDGE</span><h1>Give J.A.R.V.I.S <em>context.</em></h1><p>Save trusted notes, policies, project details and reference material. Relevant excerpts are retrieved privately when you chat.</p></div><span className="mode-badge"><Database size={14} /> Private to your account</span></div>
+      <div className="surface-panel knowledge-editor">
+        <div className="panel-heading"><div><span className="section-eyebrow">ADD A SOURCE</span><h2>Save knowledge</h2></div><span className="section-muted">Text sources · up to 100,000 characters</span></div>
+        <input className="knowledge-title-input" value={knowledgeTitle} onChange={event => setKnowledgeTitle(event.target.value)} placeholder="Source title — e.g. Rankborn game design brief" maxLength={191} aria-label="Knowledge source title" />
+        <textarea className="knowledge-content-input" value={knowledgeContent} onChange={event => setKnowledgeContent(event.target.value)} placeholder="Paste your notes, project documentation, business policies or other reference material here..." maxLength={100000} aria-label="Knowledge source content" rows={8} />
+        <div className="knowledge-editor-footer"><span className="section-muted">{knowledgeContent.length.toLocaleString()} / 100,000 characters</span><button className="primary-action" onClick={() => knowledgeAdd.mutate({ title: knowledgeTitle.trim(), content: knowledgeContent.trim() })} disabled={knowledgeAdd.isPending || knowledgeTitle.trim().length < 1 || knowledgeContent.trim().length < 40}><Database size={14} /> {knowledgeAdd.isPending ? "Indexing..." : "Add to Knowledge Base"}</button></div>
+      </div>
+      <div className="surface-panel knowledge-sources"><div className="panel-heading"><div><span className="section-eyebrow">YOUR SOURCES</span><h2>Knowledge library</h2></div><span className="section-muted">{knowledgeDocumentsQuery.data?.length ?? 0} saved</span></div>
+        {knowledgeDocumentsQuery.isLoading ? <p className="section-muted">Loading your private sources...</p> : knowledgeDocumentsQuery.data?.length ? <div className="knowledge-source-list">{knowledgeDocumentsQuery.data.map(source => <div className="knowledge-source-row" key={source.id}><div className="knowledge-source-icon"><Database size={17} /></div><div className="knowledge-source-copy"><strong>{source.title}</strong><span>Text source · Added {new Date(source.createdAt).toLocaleDateString()}</span></div><button className="secondary-action compact-action" onClick={() => knowledgeDelete.mutate({ id: source.id })} disabled={knowledgeDelete.isPending}>Remove</button></div>)}</div> : <div className="empty-state"><Database size={28} /><strong>Your knowledge library is empty</strong><span>Add a source above. J.A.R.V.I.S will retrieve relevant passages in future conversations.</span></div>}
+      </div>
+    </section>
+  );
   const renderVideoStudio = () => (
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard with J.A.R.V.I.S, render a draft in your browser, and download it for review.</p></div><span className="mode-badge"><Video size={14} /> Local draft renderer</span></div><VideoStudioPanel onNotice={flash} /></section>
   );
