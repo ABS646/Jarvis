@@ -1,14 +1,15 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, listActivityEvents, listApprovalRequests, listEnvironmentSecrets, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
+import { createActivityEvent, createApprovalRequest, createWorkflowTask, debitCredits, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { ENV } from "./_core/env";
 
 const chatRequestsByUser = new Map<number, number[]>();
 
@@ -128,6 +129,44 @@ export const appRouter = router({
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
         return { message: content.trim(), brain: selection.brain, brainReason: selection.reason, model: result.model };
+      }),
+  }),
+
+  credits: router({
+    summary: protectedProcedure.query(async ({ ctx }) => {
+      const isOwner = ctx.user.role === "admin" && Boolean(ENV.adminEmail) && ctx.user.email?.toLowerCase() === ENV.adminEmail.toLowerCase();
+      if (isOwner) return { unlimited: true as const, balance: null, currency: "credits" as const };
+      const wallet = await getCreditWallet(ctx.user.id);
+      return { unlimited: false as const, balance: wallet.balance, currency: "credits" as const };
+    }),
+    history: protectedProcedure.query(({ ctx }) => listCreditTransactions(ctx.user.id)),
+  }),
+
+  admin: router({
+    overview: adminProcedure.query(async () => {
+      const users = await listPlatformUsers(200);
+      return {
+        totalUsers: users.length,
+        administrators: users.filter(user => user.role === "admin").length,
+        recentUsers: users.slice(0, 20),
+      };
+    }),
+    grantCredits: adminProcedure
+      .input(z.object({
+        userId: z.number().int().positive(),
+        amount: z.number().int().positive().max(10000000),
+        description: z.string().trim().min(3).max(500),
+        idempotencyKey: z.string().trim().min(8).max(191),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await grantCredits(input);
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "success",
+          message: `Owner granted ${input.amount} credits to user #${input.userId}.`,
+          metadata: JSON.stringify({ targetUserId: input.userId, transactionId: result.id }),
+        });
+        return result;
       }),
   }),
 
