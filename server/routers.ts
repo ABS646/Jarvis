@@ -129,7 +129,13 @@ export const appRouter = router({
               matches.map((match, index) => "[Source " + (index + 1) + ": " + match.title + "]\n" + match.content).join("\n\n");
           }
         } catch (error) {
-          console.warn("[Knowledge RAG] Retrieval unavailable; continuing without private knowledge.", error);
+          const cause = error && typeof error === "object" && "cause" in error
+            ? (error as { cause?: { code?: unknown; message?: unknown } }).cause
+            : undefined;
+          console.warn("[Knowledge RAG] Retrieval unavailable; continuing without private knowledge.", {
+            code: typeof cause?.code === "string" ? cause.code : undefined,
+            cause: typeof cause?.message === "string" ? cause.message : error instanceof Error ? error.message : "Unknown database error",
+          });
         }
         const result = await invokeLLM({
           ...(selection.model ? { model: selection.model } : {}),
