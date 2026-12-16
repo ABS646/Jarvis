@@ -15,6 +15,8 @@ import {
   InsertServiceConnection,
   InsertUser,
   InsertWorkflowTask,
+  knowledgeChunks,
+  knowledgeDocuments,
   serviceConnections,
   users,
   workflowTasks,
@@ -623,4 +625,70 @@ export async function listPlatformUsers(limit = 100) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   return db.select({ id: users.id, name: users.name, email: users.email, role: users.role, createdAt: users.createdAt, lastSignedIn: users.lastSignedIn }).from(users).orderBy(desc(users.createdAt)).limit(Math.min(Math.max(limit, 1), 200));
+}
+
+
+const splitKnowledgeText = (content: string) => {
+  const normalized = content.replace(/\\r/g, "").replace(/[ \\t]+/g, " ").trim();
+  const chunks: string[] = [];
+  const size = 1400;
+  const overlap = 180;
+  for (let start = 0; start < normalized.length; start += size - overlap) {
+    const chunk = normalized.slice(start, start + size).trim();
+    if (chunk) chunks.push(chunk);
+  }
+  return chunks;
+};
+
+export async function createKnowledgeDocument(userId: number, title: string, content: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const document = (await db.insert(knowledgeDocuments).values({
+    userId, title, sourceType: "text", updatedAt: new Date(),
+  }).returning())[0];
+  const chunks = splitKnowledgeText(content);
+  if (chunks.length) {
+    await db.insert(knowledgeChunks).values(chunks.map((chunk, chunkIndex) => ({
+      documentId: document.id, userId, chunkIndex, content: chunk,
+    })));
+  }
+  return { ...document, chunkCount: chunks.length };
+}
+
+export async function listKnowledgeDocuments(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select({
+    id: knowledgeDocuments.id,
+    title: knowledgeDocuments.title,
+    sourceType: knowledgeDocuments.sourceType,
+    createdAt: knowledgeDocuments.createdAt,
+  }).from(knowledgeDocuments).where(eq(knowledgeDocuments.userId, userId))
+    .orderBy(desc(knowledgeDocuments.updatedAt));
+}
+
+export async function deleteKnowledgeDocument(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.delete(knowledgeDocuments).where(and(
+    eq(knowledgeDocuments.id, id),
+    eq(knowledgeDocuments.userId, userId),
+  ));
+  return { success: true };
+}
+
+export async function searchKnowledgeChunks(userId: number, query: string) {
+  const db = await getDb();
+  if (!db || query.trim().length < 3) return [];
+  const result = await db.execute(sql`
+    SELECT kd.title, kc.content,
+      ts_rank(to_tsvector('english', kc.content), plainto_tsquery('english', ${query})) AS rank
+    FROM knowledge_chunks kc
+    INNER JOIN knowledge_documents kd ON kd.id = kc.document_id
+    WHERE kc.user_id = ${userId}
+      AND to_tsvector('english', kc.content) @@ plainto_tsquery('english', ${query})
+    ORDER BY rank DESC
+    LIMIT 5
+  `);
+  return (result.rows ?? []) as Array<{ title: string; content: string; rank: number }>;
 }
