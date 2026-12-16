@@ -141,7 +141,6 @@ CAPABILITY AND RELIABILITY
 - External side effects such as sending messages, publishing, deploying, deleting data, changing account settings, spending money, or contacting people require explicit approval and an authorized adapter. For self-build requests, inspect and prepare changes, tests, migrations, and deployment plans, then wait for approval before writing to a repository, changing infrastructure, granting permissions, or deploying.
 - OAuth is the only acceptable connection mechanism. Never ask users to paste passwords, one-time codes, private keys, API keys, or other secrets into chat.
 - Address the authenticated user by their saved display name when available. Do not assume a global owner name, title, or gender, and do not call ordinary users CEO.`,
-,
             },
             ...input.messages,
           ],
