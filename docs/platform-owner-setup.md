@@ -1,0 +1,43 @@
+# J.A.R.V.I.S. platform owner setup
+
+This guide covers the external configuration required before customer integrations can be tested.
+
+## Owner account
+
+Set `ADMIN_EMAIL` in Vercel to the exact email address used by the platform owner's Supabase account. The backend grants the admin role only when the authenticated email matches this value. Keep this variable private and do not expose it through any `VITE_` variable.
+
+The owner account is exempt from customer credit balances. Customer credit grants are recorded in the database ledger.
+
+## Required server environment
+
+Configure these in Vercel as encrypted server-side variables. Use Preview first; do not copy unverified values into Production.
+
+- `DATABASE_URL` — PostgreSQL connection string for the environment.
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` — Supabase server-side auth verification.
+- `ADMIN_EMAIL` — the owner account's exact Supabase email.
+- `PUBLIC_APP_URL` — canonical app origin, e.g. `https://jarvis-liart-kappa.vercel.app`.
+- `CONNECTOR_ENCRYPTION_KEY` — a high-entropy random secret used to encrypt user OAuth tokens at rest.
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` — GitHub OAuth app credentials.
+- `VERCEL_CLIENT_ID` and `VERCEL_CLIENT_SECRET` — Vercel OAuth app credentials.
+- `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` — Google OAuth web-client credentials.
+
+Never paste any secret into a chat or commit it to GitHub. Add secrets directly in Vercel's Environment Variables screen.
+
+## OAuth callback URLs
+
+Register these exact callback URLs in the corresponding OAuth applications:
+
+- GitHub: `https://jarvis-liart-kappa.vercel.app/api/connect/github/callback`
+- Vercel: `https://jarvis-liart-kappa.vercel.app/api/connect/vercel/callback`
+- Google: `https://jarvis-liart-kappa.vercel.app/api/connect/gmail/callback`
+
+For Google, enable the Gmail API and configure the OAuth consent screen. Gmail scopes include read-only access, draft composition, and sending; Google's verification/testing requirements may apply. Do not add real customers as testers until the OAuth consent screen is configured and reviewed.
+
+## Current implementation boundaries
+
+- GitHub and Vercel OAuth adapters were already present in the app; callback state binding has been corrected for Supabase browser sessions.
+- Gmail OAuth authorization, token exchange, and identity lookup have been added. Gmail message search, reading, drafting, and sending tools still need implementation and tests.
+- Customer credit wallets and an audit ledger exist. Usage-based deductions and payment/top-up flows are not enabled yet; provider cost rules must be tested before charging customers.
+- Chat histories are still browser-local and need server-side per-user persistence before this can be treated as a full cross-device workspace.
+- The owner page currently provides account overview and customer credit grants. Account suspension, billing controls, provider configuration UI, and broader operations controls remain to be built.
+- Agent planning and tool execution are not yet complete. Connected services must only be invoked through scoped, permission-checked adapters with approval gates for external side effects.
