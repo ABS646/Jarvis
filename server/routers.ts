@@ -89,7 +89,10 @@ export const appRouter = router({
 
   assistant: router({
     providerStatus: adminProcedure.query(() => getLLMProviderStatus()),
-    brainStatus: adminProcedure.query(() => ({ availability: getBrainAvailability(), provider: process.env.LLM_PROVIDER || (process.env.AI_GATEWAY_API_KEY ? "gateway" : process.env.GEMINI_API_KEY ? "gemini" : "fallback") })),
+    brainStatus: adminProcedure.query(() => ({
+      availability: getBrainAvailability(),
+      provider: ENV.OPENAI_API_KEY ? "openai" : ENV.openAiApiKey ? "openai" : ENV.geminiApiKey ? "gemini" : (ENV.aiGatewayApiKey || ENV.vercelOidcToken) ? "gateway" : process.env.LLM_PROVIDER || "fallback",
+    })),
     chat: protectedProcedure
       .input(z.object({
         brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
