@@ -115,9 +115,12 @@ export const appRouter = router({
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "The requested J.A.R.V.I.S brain is not configured." });
         }
         const latestUserMessage = [...input.messages].reverse().find(message => message.role === "user");
-        const retrievalQuery = typeof latestUserMessage?.content === "string"
-          ? latestUserMessage.content
-          : latestUserMessage?.content.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join(" ") ?? "";
+        const latestContent = latestUserMessage?.content;
+        const retrievalQuery = typeof latestContent === "string"
+          ? latestContent
+          : Array.isArray(latestContent)
+            ? latestContent.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join(" ")
+            : "";
         let knowledgeContext = "";
         try {
           const matches = await searchKnowledgeChunks(ctx.user.id, retrievalQuery);
