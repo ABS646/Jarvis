@@ -111,7 +111,7 @@ export async function invokeGemini(params: InvokeParams): Promise<InvokeResult> 
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 50_000);
+  const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -150,7 +150,7 @@ export async function invokeGemini(params: InvokeParams): Promise<InvokeResult> 
       } } : {}),
     };
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("Gemini request timed out after 50 seconds. Please retry; your message remains in the conversation.");
+    if (controller.signal.aborted) throw new Error("Gemini request timed out after 12 seconds. Please retry; your message remains in the conversation.");
     throw error;
   } finally {
     clearTimeout(timeout);
