@@ -168,3 +168,35 @@ export const environmentSecrets = pgTable(
 
 export type EnvironmentSecret = typeof environmentSecrets.$inferSelect;
 export type InsertEnvironmentSecret = typeof environmentSecrets.$inferInsert;
+
+
+// Customer credit wallets. Platform owners bypass this ledger entirely.
+export const creditWallets = pgTable(
+  "credit_wallets",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    balance: integer("balance").notNull().default(0),
+    createdAt: timestamp("createdAt", { withTimezone: false }).defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt", { withTimezone: false }).defaultNow().notNull(),
+  },
+  table => ({ userUnique: uniqueIndex("credit_wallets_user_unique").on(table.userId) })
+);
+
+export type CreditWallet = typeof creditWallets.$inferSelect;
+
+export const creditTransactions = pgTable(
+  "credit_transactions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    amount: integer("amount").notNull(),
+    balanceAfter: integer("balanceAfter").notNull(),
+    kind: varchar("kind", { length: 24 }).notNull(),
+    description: text("description").notNull(),
+    idempotencyKey: varchar("idempotencyKey", { length: 191 }).notNull().unique(),
+    createdAt: timestamp("createdAt", { withTimezone: false }).defaultNow().notNull(),
+  }
+);
+
+export type CreditTransaction = typeof creditTransactions.$inferSelect;

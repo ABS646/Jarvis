@@ -81,11 +81,16 @@ export function registerOAuthRoutes(app: Express) {
       res.status(400).send("Connector OAuth code and state are required");
       return;
     }
+    const stateCookieName = `jarvis_connector_state_${provider}`;
+    const expectedState = parseCookieHeader(req.headers.cookie ?? "")[stateCookieName];
+    res.clearCookie(stateCookieName, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: `/api/connect/${provider}/callback` });
+    if (!expectedState || expectedState !== state) {
+      res.status(403).send("Connector OAuth state did not match this browser session. Please try connecting again.");
+      return;
+    }
     try {
       const connectorState = await verifyConnectorState(state);
       if (connectorState.provider !== provider) throw new Error("Connector state provider mismatch");
-      const sessionUser = await sdk.authenticateRequest(req);
-      if (!sessionUser || sessionUser.openId !== connectorState.openId) throw new Error("Connector OAuth state is not bound to the active session");
       const token = await exchangeCode(provider, code, connectorState.redirectUri, connectorState.codeVerifier);
       const identity = await fetchProviderIdentity(provider, token.accessToken);
       const user = await db.getUserByOpenId(connectorState.openId);

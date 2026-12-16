@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import {
   activityEvents,
   approvalRequests,
   backgroundJobs,
+  creditTransactions,
+  creditWallets,
   environmentSecrets,
   InsertActivityEvent,
   InsertApprovalRequest,
@@ -570,4 +572,55 @@ export async function upsertEnvironmentSecret(values: InsertEnvironmentSecret) {
       )
       .limit(1)
   )[0];
+}
+
+
+
+export async function getCreditWallet(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(creditWallets).values({ userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
+  return (await db.select().from(creditWallets).where(eq(creditWallets.userId, userId)).limit(1))[0];
+}
+
+export async function listCreditTransactions(userId: number, limit = 50) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(creditTransactions).where(eq(creditTransactions.userId, userId)).orderBy(desc(creditTransactions.createdAt)).limit(Math.min(Math.max(limit, 1), 100));
+}
+
+export async function grantCredits(values: { userId: number; amount: number; description: string; idempotencyKey: string }) {
+  if (!Number.isSafeInteger(values.amount) || values.amount <= 0) throw new Error("Credit grant must be a positive whole number");
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const recipient = await db.select({ id: users.id }).from(users).where(eq(users.id, values.userId)).limit(1);
+  if (!recipient[0]) throw new Error("Customer account not found");
+  const prior = await db.select().from(creditTransactions).where(eq(creditTransactions.idempotencyKey, values.idempotencyKey)).limit(1);
+  if (prior[0]) return prior[0];
+  return db.transaction(async tx => {
+    await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
+    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} + ${values.amount}`, updatedAt: new Date() }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
+    if (!updated[0]) throw new Error("Credit wallet could not be updated");
+    return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: values.amount, balanceAfter: updated[0].balance, kind: "grant", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
+  });
+}
+
+export async function debitCredits(values: { userId: number; amount: number; description: string; idempotencyKey: string }) {
+  if (!Number.isSafeInteger(values.amount) || values.amount <= 0) throw new Error("Credit charge must be a positive whole number");
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const prior = await db.select().from(creditTransactions).where(eq(creditTransactions.idempotencyKey, values.idempotencyKey)).limit(1);
+  if (prior[0]) return prior[0];
+  return db.transaction(async tx => {
+    await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
+    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} - ${values.amount}`, updatedAt: new Date() }).where(and(eq(creditWallets.userId, values.userId), gte(creditWallets.balance, values.amount))).returning({ balance: creditWallets.balance });
+    if (!updated[0]) throw new Error("Insufficient credits. Add credits before starting this task.");
+    return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: -values.amount, balanceAfter: updated[0].balance, kind: "usage", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
+  });
+}
+
+export async function listPlatformUsers(limit = 100) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select({ id: users.id, name: users.name, email: users.email, role: users.role, createdAt: users.createdAt, lastSignedIn: users.lastSignedIn }).from(users).orderBy(desc(users.createdAt)).limit(Math.min(Math.max(limit, 1), 200));
 }

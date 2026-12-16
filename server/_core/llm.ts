@@ -474,8 +474,27 @@ export async function getLLMProviderStatus() {
   const provider = resolveProvider();
   if (provider === "gemini") return verifyGeminiModel();
   if (provider === "unconfigured") return { provider, configured: false, model: "", accessible: false, message: "No chat provider is configured on the server." };
-  const model = provider === "manus" ? "application-managed" : provider === "gateway" ? `${ENV.jarvisEconomyModel} (auto brain routing enabled)` : ENV.openAiModel;
-  return { provider, configured: true, model, accessible: null, message: `${provider} credentials are configured; live provider probing is intentionally limited to Gemini.` };
+  const model = provider === "manus" ? "application-managed" : provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel;
+  if (provider === "gateway") {
+    try {
+      const response = await fetchWithBackoff(resolveModelsUrl(provider), {
+        headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
+      });
+      if (response.status === 401 || response.status === 403) {
+        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+        return { provider, configured: true, model, accessible: false, message: "Vercel AI Gateway rejected the server key (HTTP " + response.status + "). Replace AI_GATEWAY_API_KEY with an active Gateway key in this Vercel environment." };
+      }
+      if (!response.ok) {
+        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+        return { provider, configured: true, model, accessible: false, message: "AI Gateway health check failed (HTTP " + response.status + "). Check Gateway availability and project access." };
+      }
+      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+      return { provider, configured: true, model, accessible: true, message: "Vercel AI Gateway accepted the server key. Brain model access is checked separately when a brain is used." };
+    } catch {
+      return { provider, configured: true, model, accessible: false, message: "Could not reach Vercel AI Gateway. Check deployment networking and try again." };
+    }
+  }
+  return { provider, configured: true, model, accessible: null, message: `${provider} credentials are configured; send a test message to verify access.` };
 }
 
 export type ModelInfo = {
