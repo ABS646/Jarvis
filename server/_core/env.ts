@@ -14,6 +14,8 @@ export const ENV = {
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   get aiGatewayApiKey() { return process.env.AI_GATEWAY_API_KEY ?? ""; },
+  // Vercel injects a short-lived OIDC token into deployments; prefer it for Gateway auth.
+  get vercelOidcToken() { return process.env.VERCEL_OIDC_TOKEN ?? ""; },
   get openAiBaseUrl() { return (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, ""); },
   get openAiModel() { return process.env.OPENAI_MODEL ?? "gpt-4o-mini"; },
   get geminiApiKey() { return process.env.GEMINI_API_KEY ?? ""; },
