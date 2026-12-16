@@ -37,7 +37,7 @@ For Google, enable the Gmail API and configure the OAuth consent screen. Gmail s
 
 - GitHub and Vercel OAuth adapters were already present in the app; callback state binding has been corrected for Supabase browser sessions.
 - Gmail OAuth authorization, token exchange, and identity lookup have been added. Gmail message search, reading, drafting, and sending tools still need implementation and tests.
-- Customer credit wallets and an audit ledger exist. The credit migration is safe to retry. Usage-based deductions and payment/top-up flows are not enabled yet; provider cost rules must be tested before charging customers.
+- Customer credit wallets and an audit ledger exist in the application schema. Usage-based deductions and payment/top-up flows are not enabled yet. Database migrations are intentionally not run during Vercel builds; apply reviewed PostgreSQL migrations separately in the database before enabling features that depend on new tables.
 - Chat histories are still browser-local and need server-side per-user persistence before this can be treated as a full cross-device workspace.
 - The owner page currently provides account overview and customer credit grants. Account suspension, billing controls, provider configuration UI, and broader operations controls remain to be built.
 - Agent planning and tool execution are not yet complete. Connected services must only be invoked through scoped, permission-checked adapters with approval gates for external side effects.
@@ -57,3 +57,11 @@ Current launch model proposed for review:
 - Regional prices and currencies must be resolved from verified billing country and the selected payment provider, not IP address alone.
 
 Important: these are policy decisions and estimates, not an active payment system. Subscription checkout, payment webhooks, currency-aware wallets, daily reward issuance, automatic monthly renewals, usage deductions, and video rendering are not enabled by this change. Do not advertise paid plans or deduct credits until those flows are implemented, tested, and payment-provider credentials are configured. Refresh provider prices and FX rates before enabling live billing.
+
+
+## No-cost Video Studio
+
+- The initial Video Studio storyboard is generated locally in the browser and does not call a paid LLM or video-generation API.
+- The browser renderer records motion graphics from a canvas to WebM using the browser's MediaRecorder support. No GPU rental, external video API, or server-side rendering bill is required for this draft workflow.
+- This is a motion-graphics renderer, not photorealistic AI footage generation. External AI video providers remain optional future adapters and must show cost estimates before use.
+- Vercel's build command runs `pnpm build` only. Database migrations must be reviewed and applied separately; never use an application build as an implicit database migration step.
