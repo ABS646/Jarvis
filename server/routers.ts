@@ -10,7 +10,7 @@ import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSche
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
-import { quoteVideoCredits, VIDEO_MODEL_RATES, type VideoModelKey } from "./billing-policy";
+import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 
 const chatRequestsByUser = new Map<number, number[]>();
 
