@@ -88,7 +88,7 @@ export const appRouter = router({
   }),
 
   assistant: router({
-    providerStatus: protectedProcedure.query(() => getLLMProviderStatus()),
+    providerStatus: adminProcedure.query(() => getLLMProviderStatus()),
     brainStatus: adminProcedure.query(() => ({ availability: getBrainAvailability(), provider: process.env.LLM_PROVIDER || (process.env.AI_GATEWAY_API_KEY ? "gateway" : process.env.GEMINI_API_KEY ? "gemini" : "fallback") })),
     chat: protectedProcedure
       .input(z.object({
@@ -261,7 +261,7 @@ CAPABILITY AND RELIABILITY
         if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2) {
           throw new Error("The video director returned an incomplete storyboard. Please try again.");
         }
-        return { ...plan, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style, brain: result.model };
+        return { ...plan, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
       }),
   }),
 
