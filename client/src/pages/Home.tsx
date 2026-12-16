@@ -351,6 +351,7 @@ export default function Home() {
   const operator = auth.user ?? { name: "Guest", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
+  const brainStatus = trpc.assistant.brainStatus.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const connectorCatalog = trpc.connections.catalog.useQuery(undefined, { enabled: Boolean(auth.user) });
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
@@ -412,6 +413,7 @@ export default function Home() {
   const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
   const [chatError, setChatError] = useState("");
+  const [selectedBrain, setSelectedBrain] = useState<"auto" | "economy" | "coding" | "orchestrator">("auto");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
   const [voiceCallMode, setVoiceCallMode] = useState(false);
@@ -854,7 +856,7 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const response = await assistantChat.mutateAsync({ messages: outgoingMessages });
+      const response = await assistantChat.mutateAsync({ brain: selectedBrain, messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
@@ -958,11 +960,18 @@ export default function Home() {
             <div><span className="section-eyebrow">J.A.R.V.I.S</span><h2>{chatSessions.find(session => session.id === currentChatId)?.title || "New conversation"}</h2></div>
           </div>
           <div className="jarvis-chat-actions">
+            <label className="section-muted" htmlFor="jarvis-brain-select">BRAIN</label>
+            <select id="jarvis-brain-select" aria-label="Choose J.A.R.V.I.S brain" value={selectedBrain} onChange={event => setSelectedBrain(event.target.value as typeof selectedBrain)} disabled={processing} style={{ background: "#0b1724", color: "#d9f5ff", border: "1px solid #24516a", borderRadius: 8, padding: "8px 10px", maxWidth: 150 }}><option value="auto">Auto route</option><option value="economy">Economy</option><option value="coding">Coding</option><option value="orchestrator">Orchestrator</option></select>
             <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking AI" : providerStatus.data?.accessible === true ? "AI ready" : providerStatus.data?.accessible === false ? "AI issue" : "Check AI"}</span></button>
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
             <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
           </div>
+        </div>
+        <div className="section-muted" style={{ display: "flex", flexWrap: "wrap", gap: 10, padding: "8px 14px", borderBottom: "1px solid rgba(100,180,210,.12)" }} aria-label="Brain availability">
+          <span>Brains:</span>
+          {(["economy", "coding", "orchestrator"] as const).map(brain => <span key={brain} style={{ color: brainStatus.data?.availability?.[brain] ? "#71e2bd" : "#9aa9b8" }}>{brainStatus.data?.availability?.[brain] ? "●" : "○"} {brain[0].toUpperCase() + brain.slice(1)}</span>)}
+          <button type="button" className="text-action" onClick={() => void brainStatus.refetch()} disabled={brainStatus.isFetching}>Refresh</button>
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
