@@ -64,7 +64,7 @@ import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
 type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings";
-type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated";
+type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
 type LogEntry = {
   id: number;
