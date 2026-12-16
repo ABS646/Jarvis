@@ -1,34 +1,90 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getBrainAvailability, selectJarvisBrain } from "./aiRouter";
+import {
+  classifyJarvisTask,
+  getBrainAvailability,
+  selectJarvisBrain,
+} from "./aiRouter";
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("J.A.R.V.I.S brain routing", () => {
-  it("routes coding requests to the configured coding model through the gateway", () => {
+describe("J.A.R.V.I.S task-aware brain routing", () => {
+  it("keeps ordinary assignments on the economical brain", () => {
+    const messages = [{ role: "user", content: "Help me understand this assignment and explain the answer simply." }];
+    expect(classifyJarvisTask(messages)).toMatchObject({
+      brain: "economy",
+      taskType: "general",
+    });
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_CODING", "anthropic/claude-test");
-    const selection = selectJarvisBrain("auto", [{ role: "user", content: "Debug this TypeScript API endpoint" }]);
-    expect(selection).toMatchObject({ brain: "coding", model: "anthropic/claude-test" });
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v4-flash");
+    expect(selectJarvisBrain("auto", messages)).toMatchObject({
+      brain: "economy",
+      model: "deepseek/deepseek-v4-flash",
+    });
   });
 
-  it("routes complex planning requests to the orchestrator model", () => {
+  it("routes programming and debugging requests to the coding brain", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "openai/gpt-test");
-    const selection = selectJarvisBrain("auto", [{ role: "user", content: "Compare architectures and design a system" }]);
-    expect(selection).toMatchObject({ brain: "orchestrator", model: "openai/gpt-test" });
+    vi.stubEnv("JARVIS_MODEL_CODING", "alibaba/qwen3-coder-next");
+    const selection = selectJarvisBrain("auto", [
+      { role: "user", content: "Debug this TypeScript API endpoint and fix the error." },
+    ]);
+    expect(selection).toMatchObject({
+      brain: "coding",
+      taskType: "coding",
+      model: "alibaba/qwen3-coder-next",
+    });
   });
 
-  it("keeps legacy provider fallback when no dedicated brain is configured", () => {
+  it("routes research and comparison requests to the orchestrator brain", () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
+    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "deepseek/deepseek-v4-pro");
+    const selection = selectJarvisBrain("auto", [
+      { role: "user", content: "Research and compare these business models with sources." },
+    ]);
+    expect(selection).toMatchObject({
+      brain: "orchestrator",
+      taskType: "research",
+      model: "deepseek/deepseek-v4-pro",
+    });
+  });
+
+  it("routes explicit multi-step reasoning to the orchestrator brain", () => {
+    expect(classifyJarvisTask([
+      { role: "user", content: "Prove this theorem and work through every step." },
+    })).toMatchObject({ brain: "orchestrator", taskType: "reasoning" });
+  });
+
+  it("allows an explicit manual override while keeping auto as the default path", () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
+    vi.stubEnv("JARVIS_MODEL_CODING", "alibaba/qwen3-coder-next");
+    const selection = selectJarvisBrain("coding", [
+      { role: "user", content: "Explain a simple school assignment." },
+    ]);
+    expect(selection).toMatchObject({
+      brain: "coding",
+      taskType: "general",
+      reason: "Selected manually by the operator.",
+    });
+  });
+
+  it("falls back to the configured legacy provider when no multi-brain provider exists", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "");
     vi.stubEnv("GEMINI_API_KEY", "");
-    expect(selectJarvisBrain("auto", [{ role: "user", content: "Hello" }]).brain).toBe("legacy");
+    expect(selectJarvisBrain("auto", [
+      { role: "user", content: "Hello" },
+    ]).brain).toBe("legacy");
     expect(getBrainAvailability().gateway).toBe(false);
   });
 
-  it("reports all configured gateway brain slots without exposing credentials", () => {
+  it("reports configured brain slots without exposing credentials", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    expect(getBrainAvailability()).toMatchObject({ economy: true, coding: true, orchestrator: true, gateway: true });
+    expect(getBrainAvailability()).toMatchObject({
+      economy: true,
+      coding: true,
+      orchestrator: true,
+      gateway: true,
+    });
   });
 });
