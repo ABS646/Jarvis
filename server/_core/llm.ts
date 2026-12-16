@@ -228,15 +228,16 @@ const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
 type Provider = "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
 const resolveProvider = (): Provider => {
   const configured = ENV.llmProvider;
-  if (configured) {
-    if (["gemini", "gateway", "manus", "openai"].includes(configured)) return configured as Provider;
+  if (configured && !["gemini", "gateway", "manus", "openai"].includes(configured)) {
     throw new Error("LLM_PROVIDER must be one of: gemini, gateway, manus, openai.");
   }
-  if (hasGatewayProvider()) return "gateway";
-  if (ENV.geminiApiKey) return "gemini";
-  if (hasManusConfigHint()) return "manus";
-  if (hasManusProvider()) return "manus";
+  // Gateway is an optional route, not a single point of failure. Even when the
+  // legacy setting says "gateway", prefer configured direct APIs first.
   if (hasOpenAiProvider()) return "openai";
+  if (ENV.geminiApiKey.trim()) return "gemini";
+  if (configured === "manus" && hasManusProvider()) return "manus";
+  if (hasGatewayProvider()) return "gateway";
+  if (hasManusProvider()) return "manus";
   return "unconfigured";
 };
 const resolveApiUrl = (provider = resolveProvider()) => provider === "manus"
@@ -310,10 +311,10 @@ const normalizeResponseFormat = ({
   };
 };
 
-const RETRY_MAX_RETRIES = 2;
-const RETRY_BASE_DELAY_MS = 500;
-const RETRY_MAX_DELAY_MS = 30_000;
-const PROVIDER_DEADLINE_MS = 50_000;
+const RETRY_MAX_RETRIES = 1;
+const RETRY_BASE_DELAY_MS = 250;
+const RETRY_MAX_DELAY_MS = 750;
+const PROVIDER_DEADLINE_MS = 12_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -442,7 +443,16 @@ async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): P
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
-  if (provider === "gemini") return invokeGemini(params);
+  if (provider === "gemini") {
+    try {
+      return await invokeGemini(params);
+    } catch (error) {
+      if (!hasOpenAiProvider()) throw error;
+      const detail = error instanceof Error ? error.message : "Gemini request failed.";
+      console.warn("[LLM] Direct Gemini request failed; trying the separately configured OpenAI-compatible provider.");
+      return fallbackToOpenAI(params, "Gemini primary request failed: " + detail);
+    }
+  }
 
   const {
     messages,
@@ -525,9 +535,17 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       body: JSON.stringify(payload),
     });
   } catch (error) {
+    const detail = error instanceof Error ? error.message : "Provider network request failed.";
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      const detail = error instanceof Error ? error.message : "Gateway network request failed.";
       return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
+    }
+    if (provider === "openai" && ENV.geminiApiKey.trim()) {
+      console.warn("[LLM] Direct provider request failed; trying Gemini.");
+      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
+      catch (fallbackError) {
+        const fallbackDetail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
+        throw new Error("Primary provider failed: " + detail + " Gemini fallback failed: " + fallbackDetail);
+      }
     }
     throw error;
   }
@@ -545,6 +563,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
       return fallbackToGemini(params, message);
     }
+    if (provider === "openai" && ENV.geminiApiKey.trim()) {
+      try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
+      console.warn("[LLM] Direct provider returned HTTP " + status + "; trying Gemini.");
+      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
+      catch (fallbackError) {
+        const fallbackDetail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
+        throw new Error("Primary provider returned HTTP " + status + ". Gemini fallback failed: " + fallbackDetail);
+      }
+    }
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
     throw new Error(message);
   }
@@ -554,6 +581,13 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   } catch {
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
+    }
+    if (provider === "openai" && ENV.geminiApiKey.trim()) {
+      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
+      catch (fallbackError) {
+        const detail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
+        throw new Error("Primary provider returned an invalid response. Gemini fallback failed: " + detail);
+      }
     }
     throw new Error("The AI provider returned an invalid response. Please try again.");
   }
