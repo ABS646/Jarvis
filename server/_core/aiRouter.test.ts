@@ -53,7 +53,7 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
   it("routes explicit multi-step reasoning to the orchestrator brain", () => {
     expect(classifyJarvisTask([
       { role: "user", content: "Prove this theorem and work through every step." },
-    })).toMatchObject({ brain: "orchestrator", taskType: "reasoning" });
+    ])).toMatchObject({ brain: "orchestrator", taskType: "reasoning" });
   });
 
   it("allows an explicit manual override while keeping auto as the default path", () => {
