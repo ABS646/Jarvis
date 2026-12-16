@@ -284,7 +284,7 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
   const generateStoryboard = () => {
     if (prompt.trim().length < 8) { onNotice("Describe the video first", "Give J.A.R.V.I.S a little more direction for the video."); return; }
     const brief = prompt.trim().replace(/[.!?]+$/, "");
-    const title = brief.split(/\\s+/).slice(0, 8).join(" ").replace(/^./, value => value.toUpperCase()).slice(0, 120);
+    const title = brief.split(/\s+/).slice(0, 8).join(" ").replace(/^./, value => value.toUpperCase()).slice(0, 120);
     const palette: Record<typeof style, string[]> = {
       cinematic: ["#59e7ff", "#8b7cff", "#f4c76b", "#59e7ff"],
       social: ["#ff6b9d", "#59e7ff", "#b6f36b", "#ff6b9d"],
