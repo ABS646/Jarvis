@@ -189,7 +189,7 @@ const actionData = [
 ];
 
 const connectionRequirements: Record<string, string> = {
-  gmail: "Gmail adapter pending · Google OAuth app required",
+  gmail: "Configure GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and PUBLIC_APP_URL in Vercel",
   github: "Missing GITHUB_CLIENT_ID / SECRET or PUBLIC_APP_URL",
   vercel: "Missing VERCEL_CLIENT_ID / SECRET or PUBLIC_APP_URL",
   linkedin: "LinkedIn developer app + approved OAuth scopes required",
