@@ -78,7 +78,7 @@ export function selectJarvisBrain(
   const configuredProvider = ENV.llmProvider;
   const gatewayConfigured = configuredProvider
     ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey)
-    : Boolean(ENV.aiGatewayApiKey);
+    : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken);
   const geminiConfigured = configuredProvider
     ? configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
     : !ENV.aiGatewayApiKey && Boolean(ENV.geminiApiKey);
@@ -129,7 +129,7 @@ export function getBrainAvailability() {
     ? configuredProvider === "gateway"
       ? Boolean(ENV.aiGatewayApiKey)
       : configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : Boolean(ENV.aiGatewayApiKey || ENV.geminiApiKey);
+    : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken || ENV.geminiApiKey);
   return {
     economy: Boolean(providerConfigured && ENV.jarvisEconomyModel),
     coding: Boolean(providerConfigured && ENV.jarvisCodingModel),
