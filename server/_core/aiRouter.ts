@@ -77,11 +77,11 @@ export function selectJarvisBrain(
   const classification = classifyJarvisTask(messages);
   const configuredProvider = ENV.llmProvider;
   const gatewayConfigured = configuredProvider
-    ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey)
+    ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken)
     : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken);
   const geminiConfigured = configuredProvider
     ? configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : !ENV.aiGatewayApiKey && Boolean(ENV.geminiApiKey);
+    : !(ENV.aiGatewayApiKey || ENV.vercelOidcToken) && Boolean(ENV.geminiApiKey);
   const providerConfigured = gatewayConfigured || geminiConfigured;
 
   if (!providerConfigured) {
@@ -127,7 +127,7 @@ export function getBrainAvailability() {
   const configuredProvider = ENV.llmProvider;
   const providerConfigured = configuredProvider
     ? configuredProvider === "gateway"
-      ? Boolean(ENV.aiGatewayApiKey)
+      ? Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken)
       : configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
     : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken || ENV.geminiApiKey);
   return {
