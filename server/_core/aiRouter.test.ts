@@ -87,6 +87,17 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
     expect(getBrainAvailability().gateway).toBe(false);
   });
 
+  it("uses a direct model route when direct provider credentials are configured", () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
+    vi.stubEnv("OPENAI_API_KEY", "direct-test-key");
+    vi.stubEnv("OPENAI_MODEL", "direct-model");
+    const selected = selectJarvisBrain("auto", [
+      { role: "user", content: "Explain this ordinary assignment." },
+    ]);
+    expect(selected).toMatchObject({ brain: "economy", model: "direct-model" });
+    expect(getBrainAvailability().gateway).toBe(false);
+  });
+
   it("reports configured brain slots without exposing credentials", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
     expect(getBrainAvailability()).toMatchObject({
