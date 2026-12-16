@@ -593,6 +593,8 @@ export async function grantCredits(values: { userId: number; amount: number; des
   if (!Number.isSafeInteger(values.amount) || values.amount <= 0) throw new Error("Credit grant must be a positive whole number");
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  const recipient = await db.select({ id: users.id }).from(users).where(eq(users.id, values.userId)).limit(1);
+  if (!recipient[0]) throw new Error("Customer account not found");
   const prior = await db.select().from(creditTransactions).where(eq(creditTransactions.idempotencyKey, values.idempotencyKey)).limit(1);
   if (prior[0]) return prior[0];
   return db.transaction(async tx => {
