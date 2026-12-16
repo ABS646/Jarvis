@@ -119,7 +119,7 @@ type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; p
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
-type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string; brain: string };
+type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
@@ -307,7 +307,6 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
       durationSeconds,
       aspectRatio,
       style,
-      brain: "Local J.A.R.V.I.S storyboard engine",
     };
     setPlan(nextPlan);
     setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
@@ -991,7 +990,7 @@ export default function Home() {
           <div className="jarvis-chat-actions">
             <span className="adaptive-intelligence-label"><Sparkles size={15} /> Adaptive intelligence</span>
 
-            <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking AI" : providerStatus.data?.accessible === true ? "AI ready" : providerStatus.data?.accessible === false ? "AI issue" : "Check AI"}</span></button>
+            {operator.role === "admin" && <button className="secondary-action" onClick={() => void providerStatus.refetch()} disabled={providerStatus.isFetching}><Zap size={14} /><span>{providerStatus.isFetching ? "Checking system" : providerStatus.data?.accessible === true ? "System ready" : providerStatus.data?.accessible === false ? "System issue" : "Check system"}</span></button>}
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
             <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
             <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
