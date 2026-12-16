@@ -16,10 +16,27 @@ type TaskClassification = {
   reason: string;
 };
 
-const brainModels: Record<SelectedBrain, () => string> = {
+const gatewayBrainModels: Record<SelectedBrain, () => string> = {
   economy: () => ENV.jarvisEconomyModel,
   coding: () => ENV.jarvisCodingModel,
   orchestrator: () => ENV.jarvisOrchestratorModel,
+};
+
+const activeProvider = () => {
+  if (ENV.openAiApiKey.trim()) return "openai";
+  if (ENV.llmProvider === "gateway" && (ENV.vercelOidcToken || ENV.aiGatewayApiKey)) return "gateway";
+  if (ENV.llmProvider === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
+  if (ENV.llmProvider === "openai") return ENV.geminiApiKey.trim() ? "gemini" : "unconfigured";
+  if (ENV.geminiApiKey.trim()) return "gemini";
+  if (ENV.vercelOidcToken || ENV.aiGatewayApiKey) return "gateway";
+  return ENV.llmProvider || "unconfigured";
+};
+
+const modelForBrain = (brain: SelectedBrain) => {
+  const provider = activeProvider();
+  if (provider === "openai") return ENV.openAiModel;
+  if (provider === "gemini") return ENV.geminiModel;
+  return gatewayBrainModels[brain]();
 };
 
 /**
@@ -75,14 +92,8 @@ export function selectJarvisBrain(
   messages: Array<{ role: string; content: unknown }>
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
-  const configuredProvider = ENV.llmProvider;
-  const gatewayConfigured = configuredProvider
-    ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken)
-    : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken);
-  const geminiConfigured = configuredProvider
-    ? configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : !(ENV.aiGatewayApiKey || ENV.vercelOidcToken) && Boolean(ENV.geminiApiKey);
-  const providerConfigured = gatewayConfigured || geminiConfigured;
+  const provider = activeProvider();
+  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
 
   if (!providerConfigured) {
     return requested === "auto"
@@ -99,7 +110,7 @@ export function selectJarvisBrain(
   }
 
   const selected = requested === "auto" ? classification.brain : requested;
-  const model = brainModels[selected]();
+  const model = modelForBrain(selected);
 
   if (model) {
     return {
@@ -124,16 +135,13 @@ export function selectJarvisBrain(
 }
 
 export function getBrainAvailability() {
-  const configuredProvider = ENV.llmProvider;
-  const providerConfigured = configuredProvider
-    ? configuredProvider === "gateway"
-      ? Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken)
-      : configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : Boolean(ENV.aiGatewayApiKey || ENV.vercelOidcToken || ENV.geminiApiKey);
+  const provider = activeProvider();
+  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const hasModel = (brain: SelectedBrain) => Boolean(providerConfigured && modelForBrain(brain));
   return {
-    economy: Boolean(providerConfigured && ENV.jarvisEconomyModel),
-    coding: Boolean(providerConfigured && ENV.jarvisCodingModel),
-    orchestrator: Boolean(providerConfigured && ENV.jarvisOrchestratorModel),
-    gateway: providerConfigured,
+    economy: hasModel("economy"),
+    coding: hasModel("coding"),
+    orchestrator: hasModel("orchestrator"),
+    gateway: provider === "gateway",
   };
 }
