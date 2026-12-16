@@ -629,7 +629,7 @@ export async function listPlatformUsers(limit = 100) {
 
 
 const splitKnowledgeText = (content: string) => {
-  const normalized = content.replace(/\\r/g, "").replace(/[ \\t]+/g, " ").trim();
+  const normalized = content.replace(/\r/g, "").replace(/[ \t]+/g, " ").trim();
   const chunks: string[] = [];
   const size = 1400;
   const overlap = 180;
