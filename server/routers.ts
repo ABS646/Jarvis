@@ -10,6 +10,7 @@ import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSche
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
+import { quoteVideoCredits, VIDEO_MODEL_RATES, type VideoModelKey } from "./billing-policy";
 
 const chatRequestsByUser = new Map<number, number[]>();
 
@@ -172,6 +173,12 @@ export const appRouter = router({
   }),
 
   video: router({
+    estimate: protectedProcedure
+      .input(z.object({
+        model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
+        durationSeconds: z.number().int().min(4).max(30),
+      }))
+      .query(({ input }) => quoteVideoCredits({ model: input.model as VideoModelKey, durationSeconds: input.durationSeconds })),
     createPlan: protectedProcedure
       .input(z.object({
         prompt: z.string().trim().min(8).max(2400),
