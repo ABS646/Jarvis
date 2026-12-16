@@ -37,7 +37,7 @@ For Google, enable the Gmail API and configure the OAuth consent screen. Gmail s
 
 - GitHub and Vercel OAuth adapters were already present in the app; callback state binding has been corrected for Supabase browser sessions.
 - Gmail OAuth authorization, token exchange, and identity lookup have been added. Gmail message search, reading, drafting, and sending tools still need implementation and tests.
-- Customer credit wallets and an audit ledger exist. Usage-based deductions and payment/top-up flows are not enabled yet; provider cost rules must be tested before charging customers.
+- Customer credit wallets and an audit ledger exist. The credit migration is safe to retry. Usage-based deductions and payment/top-up flows are not enabled yet; provider cost rules must be tested before charging customers.
 - Chat histories are still browser-local and need server-side per-user persistence before this can be treated as a full cross-device workspace.
 - The owner page currently provides account overview and customer credit grants. Account suspension, billing controls, provider configuration UI, and broader operations controls remain to be built.
 - Agent planning and tool execution are not yet complete. Connected services must only be invoked through scoped, permission-checked adapters with approval gates for external side effects.
