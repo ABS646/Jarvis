@@ -296,6 +296,7 @@ export const appRouter = router({
         const redirectUri = getConnectorRedirectUri(input.provider);
         const codeVerifier = createCodeVerifier();
         const state = await createConnectorState(input.provider, ctx.user.openId, redirectUri, codeVerifier);
+        ctx.res.cookie(`jarvis_connector_state_${input.provider}`, state, { httpOnly: true, secure: ENV.isProduction, sameSite: "lax", maxAge: 10 * 60 * 1000, path: `/api/connect/${input.provider}/callback` });
         return { provider: input.provider, url: getAuthorizationUrl(input.provider, state, redirectUri, createCodeChallenge(codeVerifier)) };
       }),
     disconnect: protectedProcedure
