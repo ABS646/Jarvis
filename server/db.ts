@@ -597,7 +597,7 @@ export async function grantCredits(values: { userId: number; amount: number; des
   if (prior[0]) return prior[0];
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`\${creditWallets.balance} + \${values.amount}`, updatedAt: new Date() }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
+    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} + ${values.amount}`, updatedAt: new Date() }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
     if (!updated[0]) throw new Error("Credit wallet could not be updated");
     return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: values.amount, balanceAfter: updated[0].balance, kind: "grant", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
   });
@@ -611,7 +611,7 @@ export async function debitCredits(values: { userId: number; amount: number; des
   if (prior[0]) return prior[0];
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`\${creditWallets.balance} - \${values.amount}`, updatedAt: new Date() }).where(and(eq(creditWallets.userId, values.userId), gte(creditWallets.balance, values.amount))).returning({ balance: creditWallets.balance });
+    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} - ${values.amount}`, updatedAt: new Date() }).where(and(eq(creditWallets.userId, values.userId), gte(creditWallets.balance, values.amount))).returning({ balance: creditWallets.balance });
     if (!updated[0]) throw new Error("Insufficient credits. Add credits before starting this task.");
     return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: -values.amount, balanceAfter: updated[0].balance, kind: "usage", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
   });
