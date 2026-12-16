@@ -1,5 +1,5 @@
-CREATE TYPE "public"."user_role" AS ENUM('user', 'admin');--> statement-breakpoint
-CREATE TABLE "activity_events" (
+DO $ BEGIN CREATE TYPE "public"."user_role" AS ENUM('user', 'admin'); EXCEPTION WHEN duplicate_object THEN NULL; END $;--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "activity_events" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"kind" varchar(24) NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE "activity_events" (
 	"createdAt" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "approval_requests" (
+CREATE TABLE IF NOT EXISTS "approval_requests" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"action" varchar(191) NOT NULL,
@@ -25,7 +25,7 @@ CREATE TABLE "approval_requests" (
 	CONSTRAINT "approval_requests_idempotencyKey_unique" UNIQUE("idempotencyKey")
 );
 --> statement-breakpoint
-CREATE TABLE "background_jobs" (
+CREATE TABLE IF NOT EXISTS "background_jobs" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"kind" varchar(64) NOT NULL,
@@ -42,7 +42,7 @@ CREATE TABLE "background_jobs" (
 	CONSTRAINT "background_jobs_idempotencyKey_unique" UNIQUE("idempotencyKey")
 );
 --> statement-breakpoint
-CREATE TABLE "environment_secrets" (
+CREATE TABLE IF NOT EXISTS "environment_secrets" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"name" varchar(64) NOT NULL,
@@ -51,7 +51,7 @@ CREATE TABLE "environment_secrets" (
 	"updatedAt" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "service_connections" (
+CREATE TABLE IF NOT EXISTS "service_connections" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"provider" varchar(32) NOT NULL,
@@ -68,7 +68,7 @@ CREATE TABLE "service_connections" (
 	"lastUsedAt" timestamp
 );
 --> statement-breakpoint
-CREATE TABLE "users" (
+CREATE TABLE IF NOT EXISTS "users" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"openId" varchar(64) NOT NULL,
 	"name" text,
@@ -81,7 +81,7 @@ CREATE TABLE "users" (
 	CONSTRAINT "users_openId_unique" UNIQUE("openId")
 );
 --> statement-breakpoint
-CREATE TABLE "workflow_tasks" (
+CREATE TABLE IF NOT EXISTS "workflow_tasks" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"userId" integer NOT NULL,
 	"title" varchar(191) NOT NULL,
@@ -94,4 +94,4 @@ CREATE TABLE "workflow_tasks" (
 	"updatedAt" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX "environment_secrets_user_name_unique" ON "environment_secrets" USING btree ("userId","name");
+CREATE UNIQUE INDEX IF NOT EXISTS "environment_secrets_user_name_unique" ON "environment_secrets" USING btree ("userId","name");
