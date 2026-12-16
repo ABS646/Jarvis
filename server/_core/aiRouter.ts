@@ -75,7 +75,14 @@ export function selectJarvisBrain(
   messages: Array<{ role: string; content: unknown }>
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
-  const providerConfigured = Boolean(ENV.aiGatewayApiKey || ENV.geminiApiKey);
+  const configuredProvider = ENV.llmProvider;
+  const gatewayConfigured = configuredProvider
+    ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey)
+    : Boolean(ENV.aiGatewayApiKey);
+  const geminiConfigured = configuredProvider
+    ? configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
+    : !ENV.aiGatewayApiKey && Boolean(ENV.geminiApiKey);
+  const providerConfigured = gatewayConfigured || geminiConfigured;
 
   if (!providerConfigured) {
     return requested === "auto"
@@ -117,7 +124,12 @@ export function selectJarvisBrain(
 }
 
 export function getBrainAvailability() {
-  const providerConfigured = Boolean(ENV.aiGatewayApiKey || ENV.geminiApiKey);
+  const configuredProvider = ENV.llmProvider;
+  const providerConfigured = configuredProvider
+    ? configuredProvider === "gateway"
+      ? Boolean(ENV.aiGatewayApiKey)
+      : configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
+    : Boolean(ENV.aiGatewayApiKey || ENV.geminiApiKey);
   return {
     economy: Boolean(providerConfigured && ENV.jarvisEconomyModel),
     coding: Boolean(providerConfigured && ENV.jarvisCodingModel),
