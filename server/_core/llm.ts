@@ -381,15 +381,62 @@ const fetchWithBackoff = async (
     : new Error("LLM request failed after exhausting retries");
 };
 
+async function fallbackToOpenAI(params: InvokeParams, previousFailure: string): Promise<InvokeResult> {
+  if (!ENV.openAiApiKey.trim()) throw new Error(previousFailure);
+  let gatewayHost = "";
+  try { gatewayHost = new URL(ENV.openAiBaseUrl).hostname; } catch { /* Invalid URL is rejected below by fetch. */ }
+  if (gatewayHost === "ai-gateway.vercel.sh") throw new Error(previousFailure);
+
+  console.warn("[LLM] Gemini fallback unavailable; attempting the separately configured OpenAI-compatible provider.");
+  const payload: Record<string, unknown> = {
+    model: ENV.openAiModel,
+    messages: params.messages.map(normalizeMessage),
+  };
+  if (params.tools?.length) payload.tools = params.tools;
+  const toolChoice = normalizeToolChoice(params.toolChoice || params.tool_choice, params.tools);
+  if (toolChoice) payload.tool_choice = toolChoice;
+  const maxTokens = params.max_tokens ?? params.maxTokens;
+  if (typeof maxTokens === "number") payload.max_tokens = maxTokens;
+  const responseFormat = normalizeResponseFormat({
+    responseFormat: params.responseFormat,
+    response_format: params.response_format,
+    outputSchema: params.outputSchema,
+    output_schema: params.output_schema,
+  });
+  if (responseFormat) payload.response_format = responseFormat;
+
+  const response = await fetchWithBackoff(`${ENV.openAiBaseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${ENV.openAiApiKey}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    try { await response.body?.cancel(); } catch { /* Ignore settled response body. */ }
+    throw new Error(previousFailure + " The secondary text provider also failed (HTTP " + response.status + ").");
+  }
+  return (await response.json()) as InvokeResult;
+}
+
 async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): Promise<InvokeResult> {
-  if (!ENV.geminiApiKey.trim()) throw new Error(gatewayFailure);
-  console.warn("[LLM] Vercel AI Gateway unavailable; attempting configured Gemini fallback.");
+  let geminiFailure = gatewayFailure;
+  if (ENV.geminiApiKey.trim()) {
+    console.warn("[LLM] Vercel AI Gateway unavailable; attempting configured Gemini fallback.");
+    try {
+      // Gateway brain IDs are not Gemini model IDs; use the configured Gemini model.
+      return await invokeGemini({ ...params, model: ENV.geminiModel });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Unknown Gemini error";
+      geminiFailure += " Gemini fallback also failed: " + detail;
+    }
+  }
   try {
-    // Gateway brain IDs are not Gemini model IDs; use the configured Gemini model.
-    return await invokeGemini({ ...params, model: ENV.geminiModel });
+    return await fallbackToOpenAI(params, geminiFailure);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "Unknown Gemini error";
-    throw new Error(gatewayFailure + " Gemini fallback also failed: " + detail);
+    const detail = error instanceof Error ? error.message : "Unknown secondary-provider error";
+    throw new Error(geminiFailure + " Secondary provider fallback also failed: " + detail);
   }
 }
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
