@@ -381,6 +381,17 @@ const fetchWithBackoff = async (
     : new Error("LLM request failed after exhausting retries");
 };
 
+async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): Promise<InvokeResult> {
+  if (!ENV.geminiApiKey.trim()) throw new Error(gatewayFailure);
+  console.warn("[LLM] Vercel AI Gateway unavailable; attempting configured Gemini fallback.");
+  try {
+    // Gateway brain IDs are not Gemini model IDs; use the configured Gemini model.
+    return await invokeGemini({ ...params, model: ENV.geminiModel });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Unknown Gemini error";
+    throw new Error(gatewayFailure + " Gemini fallback also failed: " + detail);
+  }
+}
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
@@ -447,27 +458,49 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetchWithBackoff(resolveApiUrl(provider), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${resolveAuthKey(provider)}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithBackoff(resolveApiUrl(provider), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${resolveAuthKey(provider)}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
+      const detail = error instanceof Error ? error.message : "Gateway network request failed.";
+      return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     const status = response.status;
     const message = status === 401 || status === 403
-      ? "The configured AI provider rejected its API key. Check the server credential and permissions."
-      : status === 404 ? "The selected AI model was not found. Check the configured model ID."
-      : status === 429 ? "The AI provider is rate-limiting requests or its credits are exhausted."
-      : status >= 500 ? "The AI provider is temporarily unavailable. Please try again shortly."
-      : `The AI provider returned an unexpected error (HTTP ${status}).`;
+      ? "Vercel AI Gateway rejected its server key."
+      : status === 402 ? "Vercel AI Gateway has no available credits for this request."
+      : status === 404 ? "The selected Gateway model was not found."
+      : status === 429 ? "Vercel AI Gateway rate-limited the request or its credits are exhausted."
+      : status >= 500 ? "Vercel AI Gateway is temporarily unavailable."
+      : `Vercel AI Gateway returned HTTP ${status}.`;
+    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
+      try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
+      return fallbackToGemini(params, message);
+    }
+    try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
     throw new Error(message);
   }
 
-  return (await response.json()) as InvokeResult;
+  try {
+    return (await response.json()) as InvokeResult;
+  } catch {
+    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
+      return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
+    }
+    throw new Error("The AI provider returned an invalid response. Please try again.");
+  }
 }
 
 export async function getLLMProviderStatus() {
