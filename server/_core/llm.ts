@@ -231,11 +231,14 @@ const resolveProvider = (): Provider => {
   if (configured && !["gemini", "gateway", "manus", "openai"].includes(configured)) {
     throw new Error("LLM_PROVIDER must be one of: gemini, gateway, manus, openai.");
   }
-  // Gateway is an optional route, not a single point of failure. Even when the
-  // legacy setting says "gateway", prefer configured direct APIs first.
+  // Direct APIs take precedence over Gateway when explicitly available.
   if (hasOpenAiProvider()) return "openai";
-  if (ENV.geminiApiKey.trim()) return "gemini";
+  // Preserve an explicit Gemini/Gateway choice when its credentials exist.
+  if (configured === "gateway" && hasGatewayProvider()) return "gateway";
+  if (configured === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
   if (configured === "manus" && hasManusProvider()) return "manus";
+  if (configured === "openai") return ENV.geminiApiKey.trim() ? "gemini" : "unconfigured";
+  if (ENV.geminiApiKey.trim()) return "gemini";
   if (hasGatewayProvider()) return "gateway";
   if (hasManusProvider()) return "manus";
   return "unconfigured";
