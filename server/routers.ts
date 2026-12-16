@@ -137,6 +137,7 @@ export const appRouter = router({
       const isOwner = ctx.user.role === "admin" && Boolean(ENV.adminEmail) && ctx.user.email?.toLowerCase() === ENV.adminEmail.toLowerCase();
       if (isOwner) return { unlimited: true as const, balance: null, currency: "credits" as const };
       const wallet = await getCreditWallet(ctx.user.id);
+      if (!wallet) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Credit wallet could not be loaded." });
       return { unlimited: false as const, balance: wallet.balance, currency: "credits" as const };
     }),
     history: protectedProcedure.query(({ ctx }) => listCreditTransactions(ctx.user.id)),
