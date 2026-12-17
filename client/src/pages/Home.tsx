@@ -291,10 +291,14 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
     }
   );
   useEffect(() => {
-    if (videoStatus.data?.status === "completed" && videoStatus.data.videoUrl) {
-      setRemoteVideoUrl(videoStatus.data.videoUrl);
+    if (videoStatus.data?.status === "completed") {
+      if (videoStatus.data.videoUrl) {
+        setRemoteVideoUrl(videoStatus.data.videoUrl);
+        onNotice("AI video ready", "Your generated clip is ready to preview. It has not been published.");
+      } else {
+        onNotice("AI video completed", "The provider finished the job but did not return a preview link.");
+      }
       setActiveVideoJobId(null);
-      onNotice("AI video ready", "Your generated clip is ready to preview. It has not been published.");
     } else if (["failed", "cancelled", "expired"].includes(videoStatus.data?.status ?? "")) {
       setActiveVideoJobId(null);
       onNotice("AI video generation failed", videoStatus.data?.error || "The provider could not complete this video.");
