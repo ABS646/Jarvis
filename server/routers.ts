@@ -261,6 +261,7 @@ CAPABILITY AND RELIABILITY
           supportedAspectRatios: Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios : [],
           generateAudio: model.generate_audio === true,
           pricingSkus: model.pricing_skus ?? {},
+          generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
         }));
     }),
     generate: protectedProcedure
@@ -273,8 +274,11 @@ CAPABILITY AND RELIABILITY
         generateAudio: z.boolean().default(false),
       }))
       .mutation(async ({ ctx, input }) => {
+        if (process.env.JARVIS_VIDEO_GENERATION_ENABLED !== "true") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid video rendering is currently locked. It can only be enabled after the budget and adult-approved billing setup are confirmed." });
+        }
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured yet. Add OPENROUTER_API_KEY to the server environment." });
+        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured yet." });
         const catalogResponse = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
         if (!catalogResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not verify current video model capabilities." });
         const catalog = await catalogResponse.json() as { data?: Array<Record<string, unknown>> };
