@@ -10,7 +10,6 @@ import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSche
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
-import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 
 const chatRequestsByUser = new Map<number, number[]>();
 
@@ -250,8 +249,7 @@ CAPABILITY AND RELIABILITY
       const response = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
       if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Video model catalogue is temporarily unavailable." });
       const body = await response.json() as { data?: Array<Record<string, unknown>> };
-      const allowed = new Set(["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5-lite", "bytedance/seedance-2.0-mini"]);
-      return (body.data ?? []).filter(model => typeof model.id === "string" && allowed.has(model.id))
+      return (body.data ?? []).filter(model => typeof model.id === "string" && !model.id.toLowerCase().startsWith("google/"))
         .map(model => ({
           id: model.id as string,
           name: typeof model.name === "string" ? model.name : model.id as string,
@@ -266,7 +264,7 @@ CAPABILITY AND RELIABILITY
     }),
     generate: protectedProcedure
       .input(z.object({
-        model: z.enum(["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5-lite", "bytedance/seedance-2.0-mini"]),
+        model: z.string().trim().min(3).max(160),
         prompt: z.string().trim().min(8).max(2400),
         duration: z.number().int().min(2).max(30),
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
@@ -283,7 +281,7 @@ CAPABILITY AND RELIABILITY
         if (!catalogResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not verify current video model capabilities." });
         const catalog = await catalogResponse.json() as { data?: Array<Record<string, unknown>> };
         const model = (catalog.data ?? []).find(item => item.id === input.model);
-        if (!model) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That video model is not currently available." });
+        if (!model || typeof model.id !== "string" || model.id.toLowerCase().startsWith("google/")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That non-Google video model is not currently available." });
         const durations = Array.isArray(model.supported_durations) ? model.supported_durations as number[] : [];
         const resolutions = Array.isArray(model.supported_resolutions) ? model.supported_resolutions as string[] : [];
         const ratios = Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios as string[] : [];
@@ -294,6 +292,7 @@ CAPABILITY AND RELIABILITY
         const response = await fetch("https://openrouter.ai/api/v1/videos", {
           method: "POST",
           headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "application/json" },
+          redirect: "error",
           body: JSON.stringify({
             model: input.model,
             prompt: input.prompt,
@@ -301,8 +300,6 @@ CAPABILITY AND RELIABILITY
             aspect_ratio: input.aspectRatio,
             resolution: input.resolution,
             generate_audio: input.generateAudio,
-            provider: { data_collection: "deny" },
-            user: String(ctx.user.id),
           }),
         });
         const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string; polling_url?: string };
@@ -347,12 +344,6 @@ CAPABILITY AND RELIABILITY
           usage: result.usage ?? null,
         };
       }),
-    estimate: protectedProcedure
-      .input(z.object({
-        model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
-        durationSeconds: z.number().int().min(4).max(30),
-      }))
-      .query(({ input }) => quoteVideoCredits({ model: input.model as VideoModelKey, durationSeconds: input.durationSeconds })),
     createPlan: protectedProcedure
       .input(z.object({
         prompt: z.string().trim().min(8).max(2400),
