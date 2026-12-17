@@ -246,6 +246,103 @@ CAPABILITY AND RELIABILITY
   }),
 
   video: router({
+    models: protectedProcedure.query(async () => {
+      const response = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
+      if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Video model catalogue is temporarily unavailable." });
+      const body = await response.json() as { data?: Array<Record<string, unknown>> };
+      const allowed = new Set(["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5-lite", "bytedance/seedance-2.0-mini"]);
+      return (body.data ?? []).filter(model => typeof model.id === "string" && allowed.has(model.id))
+        .map(model => ({
+          id: model.id as string,
+          name: typeof model.name === "string" ? model.name : model.id as string,
+          description: typeof model.description === "string" ? model.description : "",
+          supportedDurations: Array.isArray(model.supported_durations) ? model.supported_durations : [],
+          supportedResolutions: Array.isArray(model.supported_resolutions) ? model.supported_resolutions : [],
+          supportedAspectRatios: Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios : [],
+          generateAudio: model.generate_audio === true,
+          pricingSkus: model.pricing_skus ?? {},
+        }));
+    }),
+    generate: protectedProcedure
+      .input(z.object({
+        model: z.enum(["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5-lite", "bytedance/seedance-2.0-mini"]),
+        prompt: z.string().trim().min(8).max(2400),
+        duration: z.number().int().min(2).max(30),
+        aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+        resolution: z.enum(["480p", "720p", "1080p"]).default("720p"),
+        generateAudio: z.boolean().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured yet. Add OPENROUTER_API_KEY to the server environment." });
+        const catalogResponse = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
+        if (!catalogResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not verify current video model capabilities." });
+        const catalog = await catalogResponse.json() as { data?: Array<Record<string, unknown>> };
+        const model = (catalog.data ?? []).find(item => item.id === input.model);
+        if (!model) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That video model is not currently available." });
+        const durations = Array.isArray(model.supported_durations) ? model.supported_durations as number[] : [];
+        const resolutions = Array.isArray(model.supported_resolutions) ? model.supported_resolutions as string[] : [];
+        const ratios = Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios as string[] : [];
+        if (durations.length && !durations.includes(input.duration)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected duration." });
+        if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
+        if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
+        if (input.generateAudio && model.generate_audio !== true) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support generated audio." });
+        const response = await fetch("https://openrouter.ai/api/v1/videos", {
+          method: "POST",
+          headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            model: input.model,
+            prompt: input.prompt,
+            duration: input.duration,
+            aspect_ratio: input.aspectRatio,
+            resolution: input.resolution,
+            generate_audio: input.generateAudio,
+            provider: { data_collection: "deny" },
+            user: String(ctx.user.id),
+          }),
+        });
+        const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string; polling_url?: string };
+        if (!response.ok || !result.id) {
+          const message = response.status === 402
+            ? "OpenRouter has insufficient credits for this video request."
+            : response.status === 401 || response.status === 403
+              ? "OpenRouter rejected the server API key."
+              : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
+          throw new TRPCError({ code: response.status === 402 ? "PRECONDITION_FAILED" : "BAD_GATEWAY", message });
+        }
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "video_job",
+          message: "AI video generation submitted",
+          metadata: JSON.stringify({ jobId: result.id, model: input.model, createdAt: new Date().toISOString() }),
+        });
+        return { jobId: result.id, status: result.status ?? "pending", model: input.model };
+      }),
+    status: protectedProcedure
+      .input(z.object({ jobId: z.string().trim().min(6).max(191) }))
+      .query(async ({ ctx, input }) => {
+        const events = await listActivityEvents(ctx.user.id, 200);
+        const owned = events.some(event => {
+          if (event.kind !== "video_job" || !event.metadata) return false;
+          try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; }
+          catch { return false; }
+        });
+        if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
+        const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
+        const response = await fetch(`https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`, {
+          headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
+          redirect: "error",
+        });
+        const result = await response.json().catch(() => ({})) as { status?: string; error?: string; unsigned_urls?: string[]; usage?: unknown };
+        if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video generation status." });
+        return {
+          status: result.status ?? "pending",
+          videoUrl: result.status === "completed" && Array.isArray(result.unsigned_urls) ? result.unsigned_urls[0] ?? null : null,
+          error: result.status === "failed" ? result.error ?? "Video generation failed." : null,
+          usage: result.usage ?? null,
+        };
+      }),
     estimate: protectedProcedure
       .input(z.object({
         model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
