@@ -542,9 +542,6 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
   if (provider === "openrouter") {
-    const hasNonTextContent = messages.some(message =>
-      ensureArray(message.content).some(part => typeof part !== "string" && part.type !== "text")
-    );
     const hasUnsupportedMedia = messages.some(message =>
       ensureArray(message.content).some(part =>
         typeof part !== "string" && part.type === "file_url" &&
