@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../provider-usage", () => ({
-  reserveProviderSpend: vi.fn().mockResolvedValue({ id: 1, reservedUsd: 0.05 }),
-  settleProviderSpend: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("../provider-usage", async importOriginal => {
+  const actual = await importOriginal<typeof import("../provider-usage")>();
+  return {
+    ...actual,
+    reserveProviderSpend: vi.fn().mockResolvedValue({ id: 1, reservedUsd: 0.05 }),
+    settleProviderSpend: vi.fn().mockResolvedValue(undefined),
+  };
+});
 
 import { invokeLLM } from "./llm";
 
