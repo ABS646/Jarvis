@@ -1106,13 +1106,20 @@ export default function Home() {
           videoReply = "I recognised your video request. Seedance 2.0 Mini is listed, but paid generation is currently disabled or its provider connection is unavailable. No job was submitted.";
         } else {
           const durations = selectedModel.supportedDurations?.length ? selectedModel.supportedDurations : [5];
-          const duration = durations.includes(5) ? 5 : Number(durations[0]);
+          const minuteMatch = trimmed.match(/\\b(\\d{1,3})\\s*(?:minutes?|mins?)\\b/i);
+          const secondMatch = trimmed.match(/\\b(\\d{1,3})\\s*(?:seconds?|secs?)\\b/i);
+          const requestedDuration = minuteMatch ? Number(minuteMatch[1]) * 60 : secondMatch ? Number(secondMatch[1]) : null;
+          const duration = requestedDuration && durations.includes(requestedDuration) ? requestedDuration : durations.includes(5) ? 5 : Number(durations[0]);
           const resolutions = selectedModel.supportedResolutions?.length ? selectedModel.supportedResolutions : ["720p"];
           const resolution = (resolutions.includes("720p") ? "720p" : resolutions[0]) as "480p" | "720p" | "1080p";
           const ratios = selectedModel.supportedAspectRatios?.length ? selectedModel.supportedAspectRatios : ["16:9"];
           const aspectRatio = (ratios.includes("16:9") ? "16:9" : ratios[0]) as "16:9" | "9:16" | "1:1";
           const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution);
-          if (estimate === null) {
+          if (requestedDuration !== null && requestedDuration > 30) {
+            videoReply = "I recognised your long-form video request. The connected Seedance endpoint currently supports only one short clip of up to 30 seconds; automatic multi-scene videos up to 30 minutes are not implemented yet. I have not submitted anything.";
+          } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
+            videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
+          } else if (estimate === null) {
             videoReply = "I recognised your video request, but I cannot safely calculate a published price for this model. No generation was submitted.";
           } else if (!window.confirm(`Generate this video with Seedance 2.0 Mini?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
             videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
