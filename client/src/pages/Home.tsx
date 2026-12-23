@@ -963,7 +963,8 @@ export default function Home() {
     let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
     let rejectedCount = Math.max(0, files.length - availableSlots);
     for (const file of files.slice(0, availableSlots)) {
-      if (file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
+      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf";
+      if (!supportedType || file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
         rejectedCount += 1;
         continue;
       }
@@ -981,7 +982,7 @@ export default function Home() {
       })));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
       if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
-      if (rejectedCount) flash("Some files were skipped", `Each file and the combined attachments must fit within 2.5 MiB. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
+      if (rejectedCount) flash("Some files were skipped", `For now, chat analysis accepts images and PDFs up to 2.5 MiB total. Audio, video, and other file types will be enabled in later stages. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
     } catch {
       flash("Attachment failed", "J.A.R.V.I.S could not read one of those files in this browser.");
     }
@@ -1296,11 +1297,11 @@ export default function Home() {
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
         <div className="ai-composer jarvis-full-chat-composer">
-          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach evidence, files, or a voice note</span>}</div>
+          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images or PDFs</span>}</div>
           <div className="ai-input-row">
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
-            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.csv,.json,.xml,.html,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={handleAttachmentSelection} />
+            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,.pdf" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
