@@ -402,6 +402,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [jobId, setJobId] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [jobMessage, setJobMessage] = useState("");
+  const preferredModelId = "bytedance/seedance-2.0-mini";
   const selected = models.data?.find(item => item.id === modelId);
   const generate = trpc.video.generate.useMutation({
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
@@ -414,9 +415,9 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   });
   useEffect(() => {
     if (!models.data?.length) return;
-    const current = models.data.find(item => item.id === modelId);
-    const next = current ?? models.data[0];
-    if (!current) setModelId(next.id);
+    const next = models.data.find(item => item.id === preferredModelId);
+    if (!next) { if (modelId) setModelId(""); return; }
+    if (modelId !== preferredModelId) setModelId(preferredModelId);
     const nextDuration = next.supportedDurations.includes(duration) ? duration : Number(next.supportedDurations[0] ?? 5);
     if (nextDuration !== duration) setDuration(nextDuration);
     const nextResolution = next.supportedResolutions.includes(resolution) ? resolution : next.supportedResolutions.includes("720p") ? "720p" : String(next.supportedResolutions[0] ?? "720p");
@@ -437,7 +438,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
     <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
     <div className="video-options">
-      <label className="profile-field"><span>Model</span><select value={modelId} onChange={event => setModelId(event.target.value)} disabled={!models.data?.length}>{(models.data ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="profile-field"><span>Model</span><strong>Seedance 2.0 Mini · fixed</strong></label>
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
