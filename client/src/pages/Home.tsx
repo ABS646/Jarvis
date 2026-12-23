@@ -1184,21 +1184,7 @@ export default function Home() {
         </div>
       </div>
     
-      <div className="command-tool-dock">
-        <div className="command-tool-heading"><div><span className="section-eyebrow">ONE WORKSPACE</span><strong>Tools & operations</strong></div><span className="section-muted">Your chat stays available</span></div>
-        <div className="command-tool-tabs" role="tablist" aria-label="Command Center tools">
-          {([{ id: "chat", label: "Assistant", icon: Bot }, { id: "knowledge", label: "Knowledge", icon: Database }, { id: "video", label: "Video", icon: Video }, { id: "leads", label: "Lead discovery", icon: Users }, { id: "tasks", label: "Tasks", icon: ListTodo }, { id: "connections", label: "Connections", icon: Network }, { id: "approvals", label: "Approvals", icon: ShieldCheck }, { id: "analytics", label: "Analytics", icon: BarChart3 }] as const).map(tool => { const Icon = tool.icon; return <button key={tool.id} type="button" role="tab" aria-selected={commandTool === tool.id} className={`command-tool-tab ${commandTool === tool.id ? "active" : ""}`} onClick={() => setCommandTool(tool.id)}><Icon size={14} />{tool.label}{tool.id === "approvals" && approvals.length > 0 ? ` · ${approvals.length}` : ""}</button>; })}
-        </div>
-        {commandTool !== "chat" && <div className="command-tool-content" role="tabpanel">
-          {commandTool === "knowledge" && renderKnowledge()}
-          {commandTool === "video" && renderVideoStudio()}
-          {commandTool === "leads" && renderLeads()}
-          {commandTool === "tasks" && renderTasks()}
-          {commandTool === "connections" && renderIntegrations()}
-          {commandTool === "approvals" && renderApprovals()}
-          {commandTool === "analytics" && renderAnalytics()}
-        </div>}
-      </div>
+
 </section>
   );
 
