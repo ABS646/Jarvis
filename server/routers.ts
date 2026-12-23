@@ -1,4 +1,5 @@
 import { COOKIE_NAME } from "@shared/const";
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -287,7 +288,7 @@ CAPABILITY AND RELIABILITY
           id: Number(item.id), userId: item.user_id === null ? null : Number(item.user_id),
           provider: String(item.provider), model: String(item.model),
           reservedUsd: Number(item.reserved_usd), actualUsd: Number(item.actual_usd),
-          totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at,
+          totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at instanceof Date ? item.created_at.toISOString() : String(item.created_at),
         })),
       };
     }),
@@ -379,7 +380,7 @@ CAPABILITY AND RELIABILITY
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
-        const idempotencyKey = crypto.randomUUID();
+        const idempotencyKey = randomUUID();
         await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd }) });
         let response: Response;
         try {
@@ -426,6 +427,8 @@ CAPABILITY AND RELIABILITY
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
           billingStatus = "settled";
+        } else if (result.status === "completed") {
+          billingStatus = "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId) {
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
           billingStatus = "released";
