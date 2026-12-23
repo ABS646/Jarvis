@@ -26,8 +26,8 @@ function estimateOpenRouterVideoCost(
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model has no usable published price. No video was submitted." });
   }
   const skus = pricingSkus as Record<string, unknown>;
-  const audioPart = generateAudio ? "with_audio" : "";
-  const expectedKey = ["duration_seconds", audioPart, resolution].filter(Boolean).join("_");
+  const audioPart = generateAudio ? "with_audio" : "without_audio";
+  const expectedKey = ["duration_seconds", audioPart, resolution].join("_");
   const durationEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === expectedKey.toLowerCase());
   let rateUsdPerSecond = 0;
   if (durationEntry) {
