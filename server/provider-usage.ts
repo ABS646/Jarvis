@@ -24,12 +24,19 @@ export async function reserveProviderSpend(input: { userId: number | null; model
     RETURNING id`);
   const rows = (reserved as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
   if (!rows.length) throw new Error("J.A.R.V.I.S provider budget reached. No paid request was sent.");
-  const inserted = await db.execute(sql`INSERT INTO provider_usage (user_id, provider, model, reserved_usd, status)
-    VALUES (${input.userId}, 'openrouter', ${input.model}, ${RESERVATION_USD}, 'reserved')
-    RETURNING id`);
-  const usageRows = (inserted as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
-  if (!usageRows[0]) throw new Error("Could not create provider usage ledger entry.");
-  return { id: Number(usageRows[0].id), reservedUsd: RESERVATION_USD };
+  try {
+    const inserted = await db.execute(sql`INSERT INTO provider_usage (user_id, provider, model, reserved_usd, status)
+      VALUES (${input.userId}, 'openrouter', ${input.model}, ${RESERVATION_USD}, 'reserved')
+      RETURNING id`);
+    const usageRows = (inserted as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+    if (!usageRows[0]) throw new Error("Could not create provider usage ledger entry.");
+    return { id: Number(usageRows[0].id), reservedUsd: RESERVATION_USD };
+  } catch (error) {
+    await db.execute(sql`UPDATE provider_budget
+      SET reserved_usd = GREATEST(0, reserved_usd - ${RESERVATION_USD}), updated_at = NOW()
+      WHERE id = 1`);
+    throw error;
+  }
 }
 
 export async function settleProviderSpend(id: number, actualUsd: number, status: "succeeded" | "failed", totalTokens = 0) {
