@@ -1,5 +1,6 @@
 import { ENV } from "./env";
 import { invokeGemini, verifyGeminiModel } from "./gemini";
+import { reserveProviderSpend, settleProviderSpend } from "../provider-usage";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -69,6 +70,7 @@ export type InvokeParams = {
   responseFormat?: ResponseFormat;
   response_format?: ResponseFormat;
   model?: string;
+  billingUserId?: number;
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
 };
@@ -99,6 +101,7 @@ export type InvokeResult = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cost?: number;
   };
 };
 
@@ -457,6 +460,9 @@ async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): P
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
+  const spendReservation = provider === "openrouter"
+    ? await reserveProviderSpend({ userId: params.billingUserId ?? null, model: params.model ?? ENV.jarvisEconomyModel })
+    : null;
   if (provider === "gemini") {
     try {
       return await invokeGemini(params);
@@ -537,6 +543,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   if (normalizedResponseFormat) {
     payload.response_format = normalizedResponseFormat;
   }
+  if (provider === "openrouter") payload.usage = { include: true };
 
   let response: Response;
   try {
@@ -549,6 +556,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       body: JSON.stringify(payload),
     });
   } catch (error) {
+    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     const detail = error instanceof Error ? error.message : "Provider network request failed.";
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
@@ -592,7 +600,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   }
 
   try {
-    return (await response.json()) as InvokeResult;
+    const result = (await response.json()) as InvokeResult;
+    if (spendReservation) await settleProviderSpend(spendReservation.id, Number(result.usage?.cost ?? spendReservation.reservedUsd), "succeeded", result.usage?.total_tokens ?? 0);
+    return result;
   } catch {
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
@@ -604,6 +614,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
         throw new Error("Primary provider returned an invalid response. Gemini fallback failed: " + detail);
       }
     }
+    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     throw new Error("The AI provider returned an invalid response. Please try again.");
   }
 }
