@@ -403,11 +403,24 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [jobId, setJobId] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [jobMessage, setJobMessage] = useState("");
+  const [assemblyManifest, setAssemblyManifest] = useState("");
+  const [voiceoverUrl, setVoiceoverUrl] = useState("");
+  const [musicUrl, setMusicUrl] = useState("");
+  const [renderId, setRenderId] = useState("");
   const preferredModelId = "bytedance/seedance-2.0-mini";
   const selected = models.data?.find(item => item.id === modelId);
   const generate = trpc.video.generate.useMutation({
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
     onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
+  });
+  const assembly = trpc.video.assemble.useMutation({
+    onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack Sandbox (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
+    onError: error => { setJobMessage(error.message); onNotice("Assembly could not start", error.message); },
+  });
+  const renderStatus = trpc.video.renderStatus.useQuery({ renderId }, {
+    enabled: Boolean(renderId),
+    refetchInterval: query => ["done", "failed"].includes(query.state.data?.status ?? "") ? false : 10000,
+    retry: false,
   });
   const status = trpc.video.status.useQuery({ jobId }, {
     enabled: Boolean(jobId),
@@ -424,6 +437,16 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     const nextResolution = next.supportedResolutions.includes(resolution) ? resolution : next.supportedResolutions.includes("720p") ? "720p" : String(next.supportedResolutions[0] ?? "720p");
     if (nextResolution !== resolution) setResolution(nextResolution as typeof resolution);
   }, [models.data, modelId, duration, resolution]);
+  useEffect(() => {
+    if (!renderStatus.data) return;
+    if (renderStatus.data.status === "done" && renderStatus.data.url) {
+      setJobMessage("Shotstack assembly completed. The sandbox output is watermarked.");
+    } else if (renderStatus.data.status === "failed") {
+      setJobMessage(renderStatus.data.error || "Shotstack render failed.");
+    } else {
+      setJobMessage(`Shotstack render: ${renderStatus.data.status}.`);
+    }
+  }, [renderStatus.data]);
   useEffect(() => {
     if (!status.data) return;
     setJobMessage(status.data.billingStatus === "review_required"
@@ -453,6 +476,32 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
     {jobMessage && <p className="section-description">{jobMessage}</p>}
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
+    <div className="video-assembly-panel">
+      <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Film size={18} /></div>
+      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. Maximum 150 clips and 30 minutes per render.</p>
+      <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
+      <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
+      <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
+      <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim()} onClick={() => {
+        const clips = assemblyManifest.split("\n").map(line => line.trim()).filter(Boolean).map(line => {
+          const [url, seconds] = line.split("|").map(value => value.trim());
+          return { url, duration: Number(seconds) };
+        });
+        if (clips.some(clip => !clip.url || !Number.isFinite(clip.duration) || clip.duration < 1)) {
+          setJobMessage("Each line must contain a public HTTPS video URL, a | separator, and a duration in seconds.");
+          return;
+        }
+        assembly.mutate({
+          clips,
+          aspectRatio,
+          ...(voiceoverUrl.trim() ? { voiceover: { url: voiceoverUrl.trim() } } : {}),
+          ...(musicUrl.trim() ? { music: { url: musicUrl.trim(), volume: 0.25 } } : {}),
+        });
+      }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (Sandbox)"}</button>
+      {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
+      {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
+      <p className="section-description">Sandbox output includes a watermark. This assembly step does not submit additional Seedance jobs. Long-form script-to-scenes automation is a separate stage and is not yet complete.</p>
+    </div>
   </div>;
 }
 
