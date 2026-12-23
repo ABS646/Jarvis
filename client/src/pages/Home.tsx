@@ -399,6 +399,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [duration, setDuration] = useState(5);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [resolution, setResolution] = useState<"480p" | "720p" | "1080p">("720p");
+  const [generateAudio, setGenerateAudio] = useState(false);
   const [jobId, setJobId] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [jobMessage, setJobMessage] = useState("");
@@ -442,10 +443,12 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include model-generated audio when this model publishes a matching audio price. Otherwise the request is rejected before submission.</small></label>
     </div>
     <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
+    <p className="section-description">This control generates one supported short clip per request. Script-based videos up to 30 minutes still require the multi-scene render and assembly service; they are not enabled yet.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
-    <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio: false })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
     {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
     {jobMessage && <p className="section-description">{jobMessage}</p>}
