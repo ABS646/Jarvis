@@ -195,7 +195,25 @@ const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolutio
         normalized.includes("without_audio") &&
         (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution.toLowerCase()));
     });
-    if (cents) rate = Number(cents[1]) / 100;
+    if (cents) {
+      rate = Number(cents[1]) / 100;
+    } else {
+      // OpenRouter's Seedance token SKU is priced per million video tokens.
+      // Formula: width * height * seconds * 24 / 1024.
+      const tokenEntry = Object.entries(skus).find(([name]) => {
+        const normalized = name.toLowerCase();
+        return normalized.includes("video_tokens") &&
+          !normalized.includes("with_video_input") &&
+          !normalized.includes("video_input");
+      });
+      const usdPerMillionTokens = tokenEntry ? Number(tokenEntry[1]) : 0;
+      const dimensions = resolution === "720p" ? { width: 1280, height: 720 }
+        : resolution === "480p" ? { width: 854, height: 480 } : null;
+      if (dimensions && Number.isFinite(usdPerMillionTokens) && usdPerMillionTokens > 0) {
+        const tokensPerSecond = (dimensions.width * dimensions.height * 24) / 1024;
+        rate = (tokensPerSecond * usdPerMillionTokens) / 1_000_000;
+      }
+    }
   }
   const minimumCents = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_cents_per_generation");
   const minimumUsd = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_usd_per_generation");
