@@ -95,7 +95,7 @@ export function selectJarvisBrain(
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
   const provider = activeProvider();
-  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
 
   if (!providerConfigured) {
     return requested === "auto"
