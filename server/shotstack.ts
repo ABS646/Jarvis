@@ -1,4 +1,5 @@
 const SHOTSTACK_STAGE_URL = "https://api.shotstack.io/edit/stage";
+const SHOTSTACK_SANDBOX_MAX_SECONDS = 600;
 
 export type ShotstackClip = { url: string; duration: number };
 export type ShotstackAudioTrack = { url: string; start?: number; duration?: number; volume?: number };
@@ -26,8 +27,8 @@ export async function createShotstackRender(input: {
   if (!apiKey) throw new Error("Shotstack is not configured. Add SHOTSTACK_API_KEY to the server environment.");
   if (!input.clips.length || input.clips.length > 150) throw new Error("A render must contain between 1 and 150 video clips.");
   const totalDuration = input.clips.reduce((sum, clip) => sum + clip.duration, 0);
-  if (!Number.isFinite(totalDuration) || totalDuration < 1 || totalDuration > 1800) {
-    throw new Error("The assembled video must be between 1 second and 30 minutes.");
+  if (!Number.isFinite(totalDuration) || totalDuration < 1 || totalDuration > SHOTSTACK_SANDBOX_MAX_SECONDS) {
+    throw new Error("The assembled video must be between 1 second and 10 minutes in the sandbox.");
   }
 
   let cursor = 0;
