@@ -145,5 +145,6 @@ export function getBrainAvailability() {
     coding: hasModel("coding"),
     orchestrator: hasModel("orchestrator"),
     gateway: provider === "gateway",
+    openrouter: provider === "openrouter",
   };
 }
