@@ -42,7 +42,6 @@ export async function createShotstackRender(input: {
   });
 
   const tracks: Array<Record<string, unknown>> = [{ clips }];
-  const audioClips: Array<Record<string, unknown>> = [];
   for (const track of [input.voiceover, input.music]) {
     if (!track) continue;
     const src = validatePublicHttpsUrl(track.url);
@@ -50,9 +49,8 @@ export async function createShotstackRender(input: {
     const length = Math.min(track.duration ?? totalDuration, totalDuration - start);
     if (!Number.isFinite(length) || length <= 0) throw new Error("Audio duration must fit within the video timeline.");
     const volume = Math.min(1, Math.max(0, track.volume ?? 1));
-    audioClips.push({ asset: { type: "audio", src }, start, length, volume });
+    tracks.push({ clips: [{ asset: { type: "audio", src }, start, length, volume }] });
   }
-  if (audioClips.length) tracks.push({ clips: audioClips });
 
   const aspectRatio = input.aspectRatio;
   const response = await fetch(`${SHOTSTACK_STAGE_URL}/render`, {
