@@ -1,5 +1,6 @@
 import { ENV } from "./env";
 import { invokeGemini, verifyGeminiModel } from "./gemini";
+import { MAX_COMPLETION_PRICE_USD_PER_MILLION, MAX_PROVIDER_OUTPUT_TOKENS, MAX_PROMPT_PRICE_USD_PER_MILLION, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -69,6 +70,7 @@ export type InvokeParams = {
   responseFormat?: ResponseFormat;
   response_format?: ResponseFormat;
   model?: string;
+  billingUserId?: number;
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
 };
@@ -99,6 +101,7 @@ export type InvokeResult = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cost?: number;
   };
 };
 
@@ -457,6 +460,7 @@ async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): P
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
+  let spendReservation: Awaited<ReturnType<typeof reserveProviderSpend>> | null = null;
   if (provider === "gemini") {
     try {
       return await invokeGemini(params);
@@ -537,6 +541,31 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   if (normalizedResponseFormat) {
     payload.response_format = normalizedResponseFormat;
   }
+  if (provider === "openrouter") {
+    const hasNonTextContent = messages.some(message =>
+      ensureArray(message.content).some(part => typeof part !== "string" && part.type !== "text")
+    );
+    if (hasNonTextContent) {
+      throw new Error("Image and file inputs are temporarily paused while safe per-request media pricing is added. Text chat is available.");
+    }
+    const requestedOutput = max_tokens ?? maxTokens ?? MAX_PROVIDER_OUTPUT_TOKENS;
+    const safeOutputTokens = Math.min(Math.max(1, Math.floor(requestedOutput)), MAX_PROVIDER_OUTPUT_TOKENS);
+    payload.max_tokens = safeOutputTokens;
+    payload.provider = {
+      max_price: {
+        prompt: MAX_PROMPT_PRICE_USD_PER_MILLION,
+        completion: MAX_COMPLETION_PRICE_USD_PER_MILLION,
+      },
+    };
+    payload.usage = { include: true };
+    const inputBytes = new TextEncoder().encode(JSON.stringify(payload.messages)).length;
+    spendReservation = await reserveProviderSpend({
+      userId: params.billingUserId ?? null,
+      model: String(payload.model ?? ENV.jarvisEconomyModel),
+      inputBytes,
+      outputTokens: safeOutputTokens,
+    });
+  }
 
   let response: Response;
   try {
@@ -549,6 +578,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       body: JSON.stringify(payload),
     });
   } catch (error) {
+    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     const detail = error instanceof Error ? error.message : "Provider network request failed.";
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
@@ -588,12 +618,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       }
     }
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
+    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     throw new Error(message);
   }
 
+  let result: InvokeResult;
   try {
-    return (await response.json()) as InvokeResult;
+    result = (await response.json()) as InvokeResult;
   } catch {
+    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
     }
@@ -606,6 +639,14 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     }
     throw new Error("The AI provider returned an invalid response. Please try again.");
   }
+  if (spendReservation) {
+    const reportedCost = result.usage?.cost;
+    const settledCost = typeof reportedCost === "number" && Number.isFinite(reportedCost)
+      ? reportedCost
+      : spendReservation.reservedUsd;
+    await settleProviderSpend(spendReservation.id, settledCost, "succeeded", result.usage?.total_tokens ?? 0);
+  }
+  return result;
 }
 
 export async function getLLMProviderStatus() {

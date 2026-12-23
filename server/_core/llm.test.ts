@@ -1,4 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../provider-usage", async importOriginal => {
+  const actual = await importOriginal<typeof import("../provider-usage")>();
+  return {
+    ...actual,
+    reserveProviderSpend: vi.fn().mockResolvedValue({ id: 1, reservedUsd: 0.05 }),
+    settleProviderSpend: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
 import { invokeLLM } from "./llm";
 
 afterEach(() => {
@@ -16,15 +26,19 @@ describe("OpenRouter provider", () => {
       created: 1,
       model: "deepseek/deepseek-chat",
       choices: [{ index: 0, message: { role: "assistant", content: "Hello from OpenRouter." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 2, completion_tokens: 4, total_tokens: 6, cost: 0.00001 },
     }), { status: 200, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await invokeLLM({ messages: [{ role: "user", content: "Hello" }] });
     const [url, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(String((init as RequestInit).body));
 
     expect(String(url)).toBe("https://openrouter.ai/api/v1/chat/completions");
     expect((init as RequestInit).headers).toMatchObject({ authorization: "Bearer openrouter-test-key" });
-    expect(JSON.parse(String((init as RequestInit).body)).model).toBe("deepseek/deepseek-chat");
+    expect(body.model).toBe("deepseek/deepseek-chat");
+    expect(body.provider.max_price).toEqual({ prompt: 2, completion: 5 });
+    expect(body.max_tokens).toBe(1024);
     expect(result.choices[0].message.content).toBe("Hello from OpenRouter.");
   });
 });

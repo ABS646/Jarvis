@@ -14,6 +14,7 @@ export const ENV = {
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   get openRouterApiKey() { return process.env.OPENROUTER_API_KEY ?? ""; },
+  get jarvisProviderBudgetUsd() { const value = Number(process.env.JARVIS_PROVIDER_BUDGET_USD ?? "0"); return Number.isFinite(value) && value >= 0 ? value : 0; },
   get aiGatewayApiKey() { return process.env.AI_GATEWAY_API_KEY ?? ""; },
   // Vercel injects a short-lived OIDC token into deployments; prefer it for Gateway auth.
   get vercelOidcToken() { return process.env.VERCEL_OIDC_TOKEN ?? ""; },
