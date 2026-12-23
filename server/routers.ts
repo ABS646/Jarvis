@@ -14,6 +14,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { createShotstackRender, getShotstackRender } from "./shotstack";
 
 
 function estimateOpenRouterVideoCost(
@@ -26,8 +27,8 @@ function estimateOpenRouterVideoCost(
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model has no usable published price. No video was submitted." });
   }
   const skus = pricingSkus as Record<string, unknown>;
-  const audioPart = generateAudio ? "with_audio" : "";
-  const expectedKey = ["duration_seconds", audioPart, resolution].filter(Boolean).join("_");
+  const audioPart = generateAudio ? "with_audio" : "without_audio";
+  const expectedKey = ["duration_seconds", audioPart, resolution].join("_");
   const durationEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === expectedKey.toLowerCase());
   let rateUsdPerSecond = 0;
   if (durationEntry) {
@@ -445,6 +446,58 @@ CAPABILITY AND RELIABILITY
           usageCost: result.usage?.cost ?? null,
           billingStatus,
         };
+      }),
+    assemble: protectedProcedure
+      .input(z.object({
+        clips: z.array(z.object({
+          url: z.string().url().max(2048),
+          duration: z.number().finite().min(1).max(1800),
+        })).min(1).max(150),
+        aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+        voiceover: z.object({
+          url: z.string().url().max(2048),
+          start: z.number().finite().min(0).optional(),
+          duration: z.number().finite().positive().max(1800).optional(),
+          volume: z.number().finite().min(0).max(1).optional(),
+        }).optional(),
+        music: z.object({
+          url: z.string().url().max(2048),
+          start: z.number().finite().min(0).optional(),
+          duration: z.number().finite().positive().max(1800).optional(),
+          volume: z.number().finite().min(0).max(1).optional(),
+        }).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ENV.shotstackApiKey.trim()) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shotstack is not configured on this deployment." });
+        }
+        try {
+          const result = await createShotstackRender(input);
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "shotstack_render",
+            message: "Video assembly submitted to Shotstack Sandbox.",
+            metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount }),
+          });
+          return { ...result, environment: "sandbox" as const };
+        } catch (error) {
+          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack render could not be submitted." });
+        }
+      }),
+    renderStatus: protectedProcedure
+      .input(z.object({ renderId: z.string().trim().min(8).max(191) }))
+      .query(async ({ ctx, input }) => {
+        const events = await listActivityEvents(ctx.user.id, 200);
+        const owned = events.some(event => {
+          if (event.kind !== "shotstack_render" || !event.metadata) return false;
+          try { return (JSON.parse(event.metadata) as { renderId?: string }).renderId === input.renderId; } catch { return false; }
+        });
+        if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Render not found in this account." });
+        try {
+          return await getShotstackRender(input.renderId);
+        } catch (error) {
+          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack status could not be retrieved." });
+        }
       }),
     estimate: protectedProcedure
       .input(z.object({
