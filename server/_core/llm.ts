@@ -545,8 +545,14 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     const hasNonTextContent = messages.some(message =>
       ensureArray(message.content).some(part => typeof part !== "string" && part.type !== "text")
     );
-    if (hasNonTextContent) {
-      throw new Error("Image and file inputs are temporarily paused while safe per-request media pricing is added. Text chat is available.");
+    const hasUnsupportedMedia = messages.some(message =>
+      ensureArray(message.content).some(part =>
+        typeof part !== "string" && part.type === "file_url" &&
+        part.file_url.mime_type !== "application/pdf"
+      )
+    );
+    if (hasUnsupportedMedia) {
+      throw new Error("This chat currently supports image and PDF attachments. Audio and video understanding are being added in a later stage; no media was sent.");
     }
     const requestedOutput = max_tokens ?? maxTokens ?? MAX_PROVIDER_OUTPUT_TOKENS;
     const safeOutputTokens = Math.min(Math.max(1, Math.floor(requestedOutput)), MAX_PROVIDER_OUTPUT_TOKENS);
