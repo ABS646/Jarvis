@@ -1106,8 +1106,8 @@ export default function Home() {
           videoReply = "I recognised your video request. Seedance 2.0 Mini is listed, but paid generation is currently disabled or its provider connection is unavailable. No job was submitted.";
         } else {
           const durations = selectedModel.supportedDurations?.length ? selectedModel.supportedDurations : [5];
-          const minuteMatch = trimmed.match(/\\b(\\d{1,3})\\s*(?:minutes?|mins?)\\b/i);
-          const secondMatch = trimmed.match(/\\b(\\d{1,3})\\s*(?:seconds?|secs?)\\b/i);
+          const minuteMatch = trimmed.match(/\b(\d{1,3})\s*(?:minutes?|mins?)\b/i);
+          const secondMatch = trimmed.match(/\b(\d{1,3})\s*(?:seconds?|secs?)\b/i);
           const requestedDuration = minuteMatch ? Number(minuteMatch[1]) * 60 : secondMatch ? Number(secondMatch[1]) : null;
           const duration = requestedDuration && durations.includes(requestedDuration) ? requestedDuration : durations.includes(5) ? 5 : Number(durations[0]);
           const resolutions = selectedModel.supportedResolutions?.length ? selectedModel.supportedResolutions : ["720p"];
