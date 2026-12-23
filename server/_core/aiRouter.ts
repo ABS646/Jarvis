@@ -23,6 +23,7 @@ const gatewayBrainModels: Record<SelectedBrain, () => string> = {
 };
 
 const activeProvider = () => {
+  if (ENV.openRouterApiKey.trim()) return "openrouter";
   if (ENV.openAiApiKey.trim()) return "openai";
   if (ENV.llmProvider === "gateway" && (ENV.vercelOidcToken || ENV.aiGatewayApiKey)) return "gateway";
   if (ENV.llmProvider === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
