@@ -63,7 +63,7 @@ import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings";
+type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -143,6 +143,7 @@ const workspaceRoutes: Record<View, string> = {
   "Analytics": "/analytics",
   "Approval Center": "/approvals",
   "Settings": "/settings",
+  "Owner Budget": "/admin",
 };
 
 const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | "Operations" | "System" }> = [
@@ -151,7 +152,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "AI Assistant", "/integrations": "AI Assistant", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "AI Assistant", "/integrations": "AI Assistant", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
@@ -340,6 +341,115 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
   };
 
   return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">The local storyboard engine turns your brief into scenes, then renders a motion-graphics video in your browser. No paid AI API, GPU rental, or automatic publishing is used.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Seconds</span><input type="number" min={4} max={30} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(30, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={rendering}><Sparkles size={15} /> "Create free storyboard"</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
+}
+
+
+function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: string) => void }) {
+  const budget = trpc.admin.providerBudget.useQuery(undefined, { retry: false });
+  const [budgetValue, setBudgetValue] = useState("1");
+  const update = trpc.admin.updateProviderBudget.useMutation({
+    onSuccess: async result => {
+      await budget.refetch();
+      setBudgetValue(result.budgetUsd.toFixed(2));
+      onNotice("Shared budget updated", `The AI and video spending limit is now ${result.budgetUsd.toFixed(2)}.`);
+    },
+    onError: error => onNotice("Budget update failed", error.message),
+  });
+  useEffect(() => {
+    if (budget.data) setBudgetValue(budget.data.budgetUsd.toFixed(2));
+  }, [budget.data?.budgetUsd]);
+  const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value);
+  const submit = () => {
+    const amount = Number(budgetValue);
+    if (!Number.isFinite(amount) || amount < 0.01 || amount > 10000) {
+      onNotice("Invalid budget", "Enter a USD limit between $0.01 and $10,000.");
+      return;
+    }
+    update.mutate({ budgetUsd: amount });
+  };
+  if (budget.isLoading) return <div className="surface-panel"><div className="empty-state"><Activity size={24} /><span>Loading the shared provider budget…</span></div></div>;
+  if (budget.isError || !budget.data) return <div className="surface-panel"><div className="empty-state"><AlertTriangle size={24} /><strong>Budget data unavailable</strong><span>{budget.error?.message || "The billing database could not be reached."}</span><button className="secondary-action" onClick={() => void budget.refetch()}>Retry</button></div></div>;
+  return <div className="owner-budget-workspace">
+    <div className="metric-grid analytics-metrics">
+      <div className="metric-card"><span>SHARED LIMIT</span><strong>{money(budget.data.budgetUsd)}</strong><small>Owner-controlled USD cap</small></div>
+      <div className="metric-card"><span>SPENT</span><strong>{money(budget.data.spentUsd)}</strong><small>Settled AI and video usage</small></div>
+      <div className="metric-card"><span>RESERVED</span><strong>{money(budget.data.reservedUsd)}</strong><small>Requests and video jobs in progress</small></div>
+      <div className="metric-card"><span>AVAILABLE</span><strong>{money(budget.data.remainingUsd)}</strong><small>Remaining shared capacity</small></div>
+    </div>
+    <div className="surface-panel settings-card">
+      <div className="panel-heading"><div><span className="section-eyebrow">OWNER SPEND CONTROL</span><h2>Shared AI + video budget</h2></div><ShieldCheck size={18} /></div>
+      <p className="section-description">One hard limit covers paid AI chat and video generation. Requests are blocked when spent plus reserved usage would exceed this amount.</p>
+      <div className="video-options">
+        <label className="profile-field"><span>New limit (USD)</span><input type="number" min="0.01" max="10000" step="0.01" value={budgetValue} onChange={event => setBudgetValue(event.target.value)} /></label>
+        <button className="primary-action" onClick={submit} disabled={update.isPending}>{update.isPending ? "Saving…" : "Save shared budget"}</button>
+      </div>
+      <p className="section-description">The limit cannot be reduced below costs already spent or reserved. This changes J.A.R.V.I.S's internal cap; it does not add funds to the provider account.</p>
+    </div>
+    <div className="surface-panel approval-history-panel">
+      <div className="panel-heading"><div><span className="section-eyebrow">USAGE LEDGER</span><h2>Recent provider activity</h2></div><button className="text-action" onClick={() => void budget.refetch()}><RefreshCw size={14} /> Refresh</button></div>
+      {budget.data.usage.length ? <div className="approval-history-list">{budget.data.usage.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.provider} · {item.model}</strong><small>{new Date(item.createdAt).toLocaleString()} · User {item.userId ?? "unknown"} · Reserved {money(item.reservedUsd)}</small></div><span className={item.status === "succeeded" ? "history-approved" : item.status === "failed" ? "history-rejected" : "history-pending"}>{item.status === "succeeded" ? money(item.actualUsd) : item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No provider usage has been recorded yet.</span></div>}
+    </div>
+  </div>;
+}
+
+function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, detail: string) => void }) {
+  const models = trpc.video.models.useQuery(undefined, { retry: false });
+  const [modelId, setModelId] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [duration, setDuration] = useState(5);
+  const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [resolution, setResolution] = useState<"480p" | "720p" | "1080p">("720p");
+  const [jobId, setJobId] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
+  const [jobMessage, setJobMessage] = useState("");
+  const selected = models.data?.find(item => item.id === modelId);
+  const generate = trpc.video.generate.useMutation({
+    onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
+    onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
+  });
+  const status = trpc.video.status.useQuery({ jobId }, {
+    enabled: Boolean(jobId),
+    refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 12000,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!models.data?.length) return;
+    const current = models.data.find(item => item.id === modelId);
+    const next = current ?? models.data[0];
+    if (!current) setModelId(next.id);
+    const nextDuration = next.supportedDurations.includes(duration) ? duration : Number(next.supportedDurations[0] ?? 5);
+    if (nextDuration !== duration) setDuration(nextDuration);
+    const nextResolution = next.supportedResolutions.includes(resolution) ? resolution : next.supportedResolutions.includes("720p") ? "720p" : String(next.supportedResolutions[0] ?? "720p");
+    if (nextResolution !== resolution) setResolution(nextResolution as typeof resolution);
+  }, [models.data, modelId, duration, resolution]);
+  useEffect(() => {
+    if (!status.data) return;
+    setJobMessage(status.data.billingStatus === "review_required"
+      ? "Provider reports failure without a final cost. The reservation is retained for owner review."
+      : status.data.status === "completed" ? `Completed. Final provider cost: ${Number(status.data.usageCost ?? 0).toFixed(4)}.`
+      : status.data.error || `Video status: ${status.data.status}.`);
+    if (status.data.videoUrl) setVideoUrl(status.data.videoUrl);
+  }, [status.data]);
+  const supportedDurations = selected?.supportedDurations?.length ? selected.supportedDurations : [5];
+  const supportedResolutions = selected?.supportedResolutions?.length ? selected.supportedResolutions : ["720p"];
+  const supportedRatios = selected?.supportedAspectRatios?.length ? selected.supportedAspectRatios : ["16:9"];
+  return <div className="surface-panel settings-card video-ai-generation">
+    <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
+    <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
+    <div className="video-options">
+      <label className="profile-field"><span>Model</span><select value={modelId} onChange={event => setModelId(event.target.value)} disabled={!models.data?.length}>{(models.data ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
+      <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+    </div>
+    <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
+    <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
+    <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio: false })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
+    {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
+    {jobMessage && <p className="section-description">{jobMessage}</p>}
+    {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
+  </div>;
 }
 
 function AppMark() {
@@ -1106,7 +1216,10 @@ export default function Home() {
     </section>
   );
   const renderVideoStudio = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard with J.A.R.V.I.S, render a draft in your browser, and download it for review.</p></div><span className="mode-badge"><Video size={14} /> Local draft renderer</span></div><VideoStudioPanel onNotice={flash} /></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div><VideoStudioPanel onNotice={flash} /><PaidVideoGenerationPanel onNotice={flash} /></section>
+  );
+  const renderOwnerBudget = () => (
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">OWNER CONTROL CENTRE</span><h1>Control the <em>spend.</em></h1><p>Manage one shared limit for AI chat and video generation, and inspect every recorded provider charge.</p></div><span className="mode-badge"><ShieldCheck size={14} /> Owner only</span></div><OwnerBudgetPanel onNotice={flash} /></section>
   );
 
   const renderAnalytics = () => (
@@ -1137,6 +1250,7 @@ export default function Home() {
 
   const renderWorkspace = () => {
     switch (view) {
+      case "Owner Budget": return operator.role === "admin" ? renderOwnerBudget() : renderOverview();
       case "AI Assistant": return renderAssistantWorkspace();
       case "Tasks & Workflows": return renderTasks();
       case "Leads & Outreach": return renderLeads();

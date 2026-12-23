@@ -1,4 +1,6 @@
 import { COOKIE_NAME } from "@shared/const";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -11,6 +13,50 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
+import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+
+
+function estimateOpenRouterVideoCost(
+  pricingSkus: unknown,
+  duration: number,
+  resolution: string,
+  generateAudio: boolean,
+): number {
+  if (!pricingSkus || typeof pricingSkus !== "object" || Array.isArray(pricingSkus)) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model has no usable published price. No video was submitted." });
+  }
+  const skus = pricingSkus as Record<string, unknown>;
+  const audioPart = generateAudio ? "with_audio" : "";
+  const expectedKey = ["duration_seconds", audioPart, resolution].filter(Boolean).join("_");
+  const durationEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === expectedKey.toLowerCase());
+  let rateUsdPerSecond = 0;
+  if (durationEntry) {
+    rateUsdPerSecond = Number(durationEntry[1]);
+  } else {
+    const centsEntry = Object.entries(skus).find(([key]) => {
+      const normalized = key.toLowerCase();
+      return normalized.includes("cents_per_second_output") &&
+        (!normalized.includes("with_audio") || generateAudio) &&
+        (!normalized.includes("without_audio") || !generateAudio) &&
+        (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution));
+    });
+    if (centsEntry) rateUsdPerSecond = Number(centsEntry[1]) / 100;
+  }
+  if (!Number.isFinite(rateUsdPerSecond) || rateUsdPerSecond <= 0) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model's pricing format is not safely supported yet. No video was submitted." });
+  }
+  const minimumEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === "minimum_cents_per_generation");
+  const minimumUsdEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === "minimum_usd_per_generation");
+  const minimumUsd = minimumEntry ? Number(minimumEntry[1]) / 100 : minimumUsdEntry ? Number(minimumUsdEntry[1]) : 0;
+  if (!Number.isFinite(minimumUsd) || minimumUsd < 0) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The model's minimum generation price is invalid. No video was submitted." });
+  }
+  const estimate = Math.max(rateUsdPerSecond * duration, minimumUsd);
+  if (!Number.isFinite(estimate) || estimate <= 0 || estimate > 100) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The estimated video price is outside the supported safe limit. No video was submitted." });
+  }
+  return Math.ceil(estimate * 1_000_000) / 1_000_000;
+}
 
 const chatRequestsByUser = new Map<number, number[]>();
 
@@ -219,6 +265,47 @@ CAPABILITY AND RELIABILITY
   }),
 
   admin: router({
+    providerBudget: adminProcedure.query(async () => {
+      const db = await (await import("./db")).getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Billing database is unavailable." });
+      await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
+        VALUES (1, ${ENV.jarvisProviderBudgetUsd}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+      const budgetResult = await db.execute(sql`SELECT budget_usd, spent_usd, reserved_usd, updated_at FROM provider_budget WHERE id = 1`);
+      const budgetRows = (budgetResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+      const row = budgetRows[0];
+      if (!row) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Provider budget record could not be loaded." });
+      const usageResult = await db.execute(sql`SELECT id, user_id, provider, model, reserved_usd, actual_usd, total_tokens, status, created_at
+        FROM provider_usage ORDER BY created_at DESC LIMIT 50`);
+      const usageRows = (usageResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+      const budgetUsd = Number(row.budget_usd);
+      const spentUsd = Number(row.spent_usd);
+      const reservedUsd = Number(row.reserved_usd);
+      return {
+        budgetUsd, spentUsd, reservedUsd,
+        remainingUsd: Math.max(0, budgetUsd - spentUsd - reservedUsd),
+        updatedAt: row.updated_at,
+        usage: usageRows.map(item => ({
+          id: Number(item.id), userId: item.user_id === null ? null : Number(item.user_id),
+          provider: String(item.provider), model: String(item.model),
+          reservedUsd: Number(item.reserved_usd), actualUsd: Number(item.actual_usd),
+          totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at instanceof Date ? item.created_at.toISOString() : String(item.created_at),
+        })),
+      };
+    }),
+    updateProviderBudget: adminProcedure
+      .input(z.object({ budgetUsd: z.number().finite().min(0.01).max(10000) }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await (await import("./db")).getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Billing database is unavailable." });
+        const result = await db.execute(sql`UPDATE provider_budget
+          SET budget_usd = ${input.budgetUsd}, updated_at = NOW()
+          WHERE id = 1 AND ${input.budgetUsd} >= spent_usd + reserved_usd
+          RETURNING budget_usd`);
+        const rows = (result as unknown as { rows?: Array<{ budget_usd: string | number }> }).rows ?? [];
+        if (!rows[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "The new budget cannot be lower than money already spent or reserved." });
+        await createActivityEvent({ userId: ctx.user.id, kind: "success", message: "Owner updated the shared AI and video spending limit.", metadata: JSON.stringify({ budgetUsd: input.budgetUsd }) });
+        return { budgetUsd: Number(rows[0].budget_usd) };
+      }),
     overview: adminProcedure.query(async () => {
       const users = await listPlatformUsers(200);
       return {
@@ -247,6 +334,118 @@ CAPABILITY AND RELIABILITY
   }),
 
   video: router({
+    models: protectedProcedure.query(async () => {
+      const response = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
+      if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Video model catalogue is temporarily unavailable." });
+      const body = await response.json() as { data?: Array<Record<string, unknown>> };
+      return (body.data ?? []).filter(model => typeof model.id === "string" && !model.id.toLowerCase().startsWith("google/"))
+        .map(model => ({
+          id: model.id as string,
+          name: typeof model.name === "string" ? model.name : model.id as string,
+          description: typeof model.description === "string" ? model.description : "",
+          supportedDurations: Array.isArray(model.supported_durations) ? model.supported_durations : [],
+          supportedResolutions: Array.isArray(model.supported_resolutions) ? model.supported_resolutions : [],
+          supportedAspectRatios: Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios : [],
+          pricingSkus: model.pricing_skus ?? {},
+          generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+        }));
+    }),
+    generate: protectedProcedure
+      .input(z.object({
+        model: z.string().trim().min(3).max(160),
+        prompt: z.string().trim().min(8).max(2400),
+        duration: z.number().int().min(2).max(30),
+        aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+        resolution: z.enum(["480p", "720p", "1080p"]),
+        generateAudio: z.boolean().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        if (process.env.JARVIS_VIDEO_GENERATION_ENABLED !== "true") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid video generation is disabled until the authorised account holder approves provider billing and the owner enables it." });
+        }
+        const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
+        const catalogueResponse = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
+        if (!catalogueResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not verify current video model capabilities." });
+        const catalogue = await catalogueResponse.json() as { data?: Array<Record<string, unknown>> };
+        const model = (catalogue.data ?? []).find(item => item.id === input.model);
+        if (!model || typeof model.id !== "string" || model.id.toLowerCase().startsWith("google/")) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That non-Google video model is not currently available." });
+        }
+        const durations = Array.isArray(model.supported_durations) ? model.supported_durations as number[] : [];
+        const resolutions = Array.isArray(model.supported_resolutions) ? model.supported_resolutions as string[] : [];
+        const ratios = Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios as string[] : [];
+        if (durations.length && !durations.includes(input.duration)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected duration." });
+        if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
+        if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
+        const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        const idempotencyKey = randomUUID();
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd }) });
+        let response: Response;
+        try {
+          response = await fetch("https://openrouter.ai/api/v1/videos", {
+            method: "POST",
+            headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "application/json", "Idempotency-Key": idempotencyKey },
+            redirect: "error",
+            body: JSON.stringify({ model: input.model, prompt: input.prompt, duration: input.duration, aspect_ratio: input.aspectRatio, resolution: input.resolution, generate_audio: input.generateAudio }),
+          });
+        } catch (error) {
+          // The provider may have accepted the job before the network failed. Keep the reservation held.
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "The submission result is uncertain. Its budget reservation is being held to prevent duplicate paid jobs; check the video job history before retrying." });
+        }
+        const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string };
+        if (!response.ok || !result.id) {
+          if (response.status >= 400 && response.status < 500) await settleProviderSpend(reservation.id, 0, "failed", 0);
+          if (response.status >= 500) {
+            throw new TRPCError({ code: "BAD_GATEWAY", message: "The provider returned a server error and may have accepted the job. The reservation remains held; do not submit again until reconciled." });
+          }
+          const message = response.status === 402 ? "OpenRouter could not accept this job within its available credit or in-flight limit."
+            : response.status === 401 || response.status === 403 ? "OpenRouter rejected the server API key."
+            : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message });
+        }
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, idempotencyKey }) });
+        return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
+      }),
+    status: protectedProcedure
+      .input(z.object({ jobId: z.string().trim().min(6).max(191) }))
+      .query(async ({ ctx, input }) => {
+        const events = await listActivityEvents(ctx.user.id, 200);
+        const job = events.find(event => {
+          if (event.kind !== "video_job" || !event.metadata) return false;
+          try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
+        });
+        if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
+        const metadata = JSON.parse(job.metadata) as { usageId?: number };
+        const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+        if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
+        const response = await fetch(`https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`, { headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" }, redirect: "error" });
+        if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
+        const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; usage?: { cost?: number; is_byok?: boolean } };
+        let billingStatus = "reserved";
+        if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
+          billingStatus = "settled";
+        } else if (result.status === "completed") {
+          billingStatus = "review_required";
+        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId) {
+          await settleProviderSpend(metadata.usageId, 0, "failed", 0);
+          billingStatus = "released";
+        } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
+          billingStatus = "settled";
+        } else if (result.status === "failed") {
+          billingStatus = "review_required";
+        }
+        return {
+          status: result.status ?? "pending",
+          videoUrl: result.status === "completed" ? result.urls?.[0] ?? null : null,
+          error: result.status === "failed" ? result.error ?? "Video generation failed." : null,
+          usageCost: result.usage?.cost ?? null,
+          billingStatus,
+        };
+      }),
     estimate: protectedProcedure
       .input(z.object({
         model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
