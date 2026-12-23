@@ -398,7 +398,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [prompt, setPrompt] = useState("");
   const [duration, setDuration] = useState(5);
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
-  const [resolution, setResolution] = useState("720p");
+  const [resolution, setResolution] = useState<"480p" | "720p" | "1080p">("720p");
   const [jobId, setJobId] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [jobMessage, setJobMessage] = useState("");
@@ -420,7 +420,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     const nextDuration = next.supportedDurations.includes(duration) ? duration : Number(next.supportedDurations[0] ?? 5);
     if (nextDuration !== duration) setDuration(nextDuration);
     const nextResolution = next.supportedResolutions.includes(resolution) ? resolution : next.supportedResolutions.includes("720p") ? "720p" : String(next.supportedResolutions[0] ?? "720p");
-    if (nextResolution !== resolution) setResolution(nextResolution);
+    if (nextResolution !== resolution) setResolution(nextResolution as typeof resolution);
   }, [models.data, modelId, duration, resolution]);
   useEffect(() => {
     if (!status.data) return;
