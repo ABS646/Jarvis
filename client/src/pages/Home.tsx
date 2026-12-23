@@ -478,7 +478,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
     <div className="video-assembly-panel">
       <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
-      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. Maximum 150 clips and 30 minutes per render.</p>
+      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. Sandbox maximum: 10 minutes per render (production limits are configured separately).</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
