@@ -138,7 +138,7 @@ export function selectJarvisBrain(
 
 export function getBrainAvailability() {
   const provider = activeProvider();
-  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
   const hasModel = (brain: SelectedBrain) => Boolean(providerConfigured && modelForBrain(brain));
   return {
     economy: hasModel("economy"),
