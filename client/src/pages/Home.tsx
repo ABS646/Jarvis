@@ -162,7 +162,46 @@ const loadChatSessions = (): ChatSession[] => {
       if (saved?.length) return saved;
     } catch { /* use a clean session */ }
   }
-  return [{ id: "current", title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] }];
+  return [];
+};
+
+// sessionStorage survives app minimisation and same-tab navigation, but is cleared
+// when the browser tab/app window is fully closed. A fresh launch therefore starts clean.
+const loadActiveChatSession = (): ChatSession => {
+  const sessions = loadChatSessions();
+  if (typeof window !== "undefined") {
+    const activeId = window.sessionStorage.getItem("jarvis-active-chat-id");
+    const active = sessions.find(session => session.id === activeId && !session.archived);
+    if (active) return active;
+  }
+  const fresh: ChatSession = { id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, title: "New command session", updatedAt: Date.now(), messages: [welcomeMessage] };
+  if (typeof window !== "undefined") window.sessionStorage.setItem("jarvis-active-chat-id", fresh.id);
+  return fresh;
+};
+
+const isVideoRequest = (text: string) =>
+  /\b(create|generate|make|produce|render)\b.{0,45}\b(video|clip|short|movie)\b|\b(video|clip|short|movie)\b.{0,35}\b(create|generate|make|produce|render)\b/i.test(text);
+
+const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolution: string): number | null => {
+  if (!pricingSkus || typeof pricingSkus !== "object" || Array.isArray(pricingSkus)) return null;
+  const skus = pricingSkus as Record<string, unknown>;
+  const key = `duration_seconds_without_audio_${resolution}`;
+  const exact = Object.entries(skus).find(([name]) => name.toLowerCase() === key.toLowerCase());
+  let rate = exact ? Number(exact[1]) : 0;
+  if (!rate) {
+    const cents = Object.entries(skus).find(([name]) => {
+      const normalized = name.toLowerCase();
+      return normalized.includes("cents_per_second_output") &&
+        normalized.includes("without_audio") &&
+        (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution.toLowerCase()));
+    });
+    if (cents) rate = Number(cents[1]) / 100;
+  }
+  const minimumCents = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_cents_per_generation");
+  const minimumUsd = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_usd_per_generation");
+  const floor = minimumCents ? Number(minimumCents[1]) / 100 : minimumUsd ? Number(minimumUsd[1]) : 0;
+  const estimate = Math.max(rate * duration, floor);
+  return Number.isFinite(estimate) && estimate > 0 && estimate <= 100 ? Math.ceil(estimate * 1_000_000) / 1_000_000 : null;
 };
 
 const initialLogs: LogEntry[] = [];
@@ -535,6 +574,14 @@ export default function Home() {
   const isPublicPreview = !auth.user;
   const operator = auth.user ?? { name: "Guest", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
+  const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
+  const [activeVideoJobId, setActiveVideoJobId] = useState("");
+  const videoGenerate = trpc.video.generate.useMutation();
+  const videoStatus = trpc.video.status.useQuery({ jobId: activeVideoJobId }, {
+    enabled: Boolean(activeVideoJobId),
+    refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 10000,
+    retry: false,
+  });
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const connectorCatalog = trpc.connections.catalog.useQuery(undefined, { enabled: Boolean(auth.user) });
@@ -598,9 +645,10 @@ export default function Home() {
   const [profileName, setProfileName] = useState("");
   const [environmentValues, setEnvironmentValues] = useState({ OPENAI_API_KEY: "", APIFY_API_TOKEN: "", N8N_API_KEY: "", N8N_WEBHOOK_URL: "" });
   const [environmentSaveMessage, setEnvironmentSaveMessage] = useState("");
+  const [initialChat] = useState<ChatSession>(loadActiveChatSession);
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
-  const [currentChatId, setCurrentChatId] = useState(() => loadChatSessions()[0]?.id ?? "current");
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const [currentChatId, setCurrentChatId] = useState(initialChat.id);
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(initialChat.messages);
   const [chatError, setChatError] = useState("");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
@@ -621,7 +669,7 @@ export default function Home() {
   const voiceNoteChunksRef = useRef<Blob[]>([]);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const processingRef = useRef(false);
-  const chatHistoryRef = useRef<ChatMessage[]>(loadChatSessions()[0]?.messages ?? [welcomeMessage]);
+  const chatHistoryRef = useRef<ChatMessage[]>(initialChat.messages);
   const failedRequestRef = useRef<{ text: string; messages: ChatMessage[] } | null>(null);
   const drawerTouchStartX = useRef<number | null>(null);
 
@@ -810,7 +858,8 @@ export default function Home() {
   };
 
   const startNewChat = () => {
-    const id = `chat-${Date.now()}`;
+    const id = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    window.sessionStorage.setItem("jarvis-active-chat-id", id);
     setCurrentChatId(id);
     failedRequestRef.current = null;
     setChatError("");
@@ -820,6 +869,7 @@ export default function Home() {
   };
 
   const openChat = (session: ChatSession) => {
+    window.sessionStorage.setItem("jarvis-active-chat-id", session.id);
     setCurrentChatId(session.id);
     failedRequestRef.current = null;
     setChatError("");
@@ -1045,6 +1095,51 @@ export default function Home() {
     flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
+      if (isVideoRequest(trimmed)) {
+        const selectedModel = videoModels.data?.find(model => model.id === "bytedance/seedance-2.0-mini");
+        let videoReply = "";
+        if (videoModels.isLoading) {
+          videoReply = "I recognised a video request. The video model catalogue is still loading; please send the request again in a moment.";
+        } else if (!selectedModel) {
+          videoReply = "I recognised your video request, but Seedance 2.0 Mini is not currently listed by the provider. I have not submitted anything.";
+        } else if (!selectedModel.generationEnabled) {
+          videoReply = "I recognised your video request. Seedance 2.0 Mini is listed, but paid generation is currently disabled or its provider connection is unavailable. No job was submitted.";
+        } else {
+          const durations = selectedModel.supportedDurations?.length ? selectedModel.supportedDurations : [5];
+          const duration = durations.includes(5) ? 5 : Number(durations[0]);
+          const resolutions = selectedModel.supportedResolutions?.length ? selectedModel.supportedResolutions : ["720p"];
+          const resolution = (resolutions.includes("720p") ? "720p" : resolutions[0]) as "480p" | "720p" | "1080p";
+          const ratios = selectedModel.supportedAspectRatios?.length ? selectedModel.supportedAspectRatios : ["16:9"];
+          const aspectRatio = (ratios.includes("16:9") ? "16:9" : ratios[0]) as "16:9" | "9:16" | "1:1";
+          const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution);
+          if (estimate === null) {
+            videoReply = "I recognised your video request, but I cannot safely calculate a published price for this model. No generation was submitted.";
+          } else if (!window.confirm(`Generate this video with Seedance 2.0 Mini?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
+            videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
+          } else {
+            const result = await videoGenerate.mutateAsync({
+              model: selectedModel.id,
+              prompt: trimmed,
+              duration,
+              aspectRatio,
+              resolution,
+              generateAudio: false,
+            });
+            setActiveVideoJobId(result.jobId);
+            videoReply = `Your video request has been submitted to Seedance 2.0 Mini. Job: ${result.jobId}. Estimated maximum: ${result.estimatedUsd.toFixed(4)} USD. I’ll track its status here.`;
+          }
+        }
+        const videoMessage: ChatMessage = { role: "assistant", content: videoReply };
+        const updatedMessages = [...nextMessages, videoMessage].slice(-24);
+        chatHistoryRef.current = updatedMessages;
+        setChatHistory(updatedMessages);
+        failedRequestRef.current = null;
+        setCommand(current => current.trim() === trimmed ? "" : current);
+        setAttachments(current => current === submittedAttachments ? [] : current);
+        addLog("success", videoReply);
+        setLastAction("SYSTEM READY");
+        return;
+      }
       const outgoingMessages = nextMessages.map((message, index) => {
         if (message.role !== "user" || index === nextMessages.length - 1 || !Array.isArray(message.content)) return message;
         const hadAttachment = message.content.some(part => part.type !== "text");
@@ -1166,6 +1261,7 @@ export default function Home() {
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
+          {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
         <div className="ai-composer jarvis-full-chat-composer">
