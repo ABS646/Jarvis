@@ -41,7 +41,26 @@ function estimateOpenRouterVideoCost(
         (!normalized.includes("without_audio") || !generateAudio) &&
         (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution));
     });
-    if (centsEntry) rateUsdPerSecond = Number(centsEntry[1]) / 100;
+    if (centsEntry) {
+      rateUsdPerSecond = Number(centsEntry[1]) / 100;
+    } else {
+      // OpenRouter publishes Seedance 2.0 Mini's video-token rate as USD per
+      // million tokens. Its documented token formula is width * height *
+      // seconds * 24 / 1024. Audio/no-audio use the same published rate.
+      const tokenEntry = Object.entries(skus).find(([key]) => {
+        const normalized = key.toLowerCase();
+        return normalized.includes("video_tokens") &&
+          !normalized.includes("with_video_input") &&
+          !normalized.includes("video_input");
+      });
+      const usdPerMillionTokens = tokenEntry ? Number(tokenEntry[1]) : 0;
+      const dimensions = resolution === "720p" ? { width: 1280, height: 720 }
+        : resolution === "480p" ? { width: 854, height: 480 } : null;
+      if (dimensions && Number.isFinite(usdPerMillionTokens) && usdPerMillionTokens > 0) {
+        const tokensPerSecond = (dimensions.width * dimensions.height * 24) / 1024;
+        rateUsdPerSecond = (tokensPerSecond * usdPerMillionTokens) / 1_000_000;
+      }
+    }
   }
   if (!Number.isFinite(rateUsdPerSecond) || rateUsdPerSecond <= 0) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model's pricing format is not safely supported yet. No video was submitted." });
