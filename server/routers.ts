@@ -217,6 +217,9 @@ export const appRouter = router({
         const result = await invokeLLM({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
+          ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
+            ? { model: "openai/gpt-4o" }
+            : {}),
           messages: [
             {
               role: "system",
