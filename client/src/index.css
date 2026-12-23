@@ -926,99 +926,25 @@ html, body, #root {
 }
 
 
-/* Unified Command Center: tools live below the persistent assistant conversation. */
-.chat-focus-mode .shell-main {
-  overflow: hidden;
-}
+/* Unified chat layout: keep the viewport fixed and scroll only the conversation history. */
+.chat-focus-mode .shell-main { height: 100dvh; min-height: 0; overflow: hidden; }
 .chat-focus-mode .jarvis-full-chat {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  display: flex; width: 100%; height: 100dvh; min-height: 0; margin: 0; padding: 0;
+  flex-direction: column; overflow: hidden; overscroll-behavior: none;
 }
 .chat-focus-mode .ai-conversation {
-  height: min(76dvh, 900px);
-  min-height: 520px;
-  flex: 0 0 auto;
+  display: flex; width: 100%; height: 100%; min-height: 0; flex: 1 1 auto;
+  flex-direction: column; overflow: hidden;
 }
-.command-tool-dock {
-  width: min(100%, 1180px);
-  flex: 0 0 auto;
-  margin: 0 auto;
-  padding: 18px 22px 30px;
-  border-top: 1px solid rgba(89, 231, 255, .16);
-  background: rgba(5, 12, 21, .98);
+.chat-focus-mode .jarvis-full-chat-messages {
+  min-height: 0; max-height: none; flex: 1 1 auto; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
 }
-.command-tool-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.command-tool-heading > div {
-  display: grid;
-  gap: 4px;
-}
-.command-tool-heading strong {
-  color: #e8f5ff;
-  font-size: 14px;
-}
-.command-tool-tabs {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0 10px;
-  scrollbar-width: thin;
-}
-.command-tool-tab {
-  display: inline-flex;
-  min-height: 38px;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border: 1px solid rgba(105, 174, 208, .2);
-  border-radius: 9px;
-  color: #9ab2c3;
-  background: rgba(15, 32, 46, .65);
-  font-size: 11px;
-  font-weight: 600;
-}
-.command-tool-tab.active {
-  border-color: rgba(89, 231, 255, .48);
-  color: #59e7ff;
-  background: rgba(42, 126, 153, .2);
-}
-.command-tool-content {
-  padding-top: 12px;
-  border-top: 1px solid rgba(105, 174, 208, .12);
-}
-.command-tool-content > .workspace-page {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 12px 0 4px;
-}
-.command-tool-content .page-intro {
-  margin-bottom: 18px;
-}
+.chat-focus-mode .jarvis-full-chat-composer { flex: 0 0 auto; }
 @media (max-width: 700px) {
-  .chat-focus-mode .ai-conversation {
-    height: 72dvh;
-    min-height: 540px;
-  }
-  .command-tool-dock {
-    padding: 15px 12px 24px;
-  }
-  .command-tool-heading {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+  .chat-focus-mode .ai-conversation { height: 100%; min-height: 0; }
+  .chat-focus-mode .jarvis-full-chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
-
 
 /* Premium Command Center refinement */
 :root { --jarvis-panel: rgba(13, 24, 39, .82); --jarvis-panel-deep: rgba(7, 14, 25, .96); --jarvis-line: rgba(137, 176, 210, .14); }
