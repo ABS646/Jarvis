@@ -223,15 +223,17 @@ const platformApiBase = () => {
 const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
 const hasManusConfigHint = () => Boolean(ENV.forgeApiKey || ENV.forgeApiUrl.trim());
 const hasGatewayProvider = () => Boolean(ENV.vercelOidcToken || ENV.aiGatewayApiKey);
-const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
+const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey.trim());
+const hasOpenRouterProvider = () => Boolean(ENV.openRouterApiKey.trim());
 
-type Provider = "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
+type Provider = "openrouter" | "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
 const resolveProvider = (): Provider => {
   const configured = ENV.llmProvider;
-  if (configured && !["gemini", "gateway", "manus", "openai"].includes(configured)) {
-    throw new Error("LLM_PROVIDER must be one of: gemini, gateway, manus, openai.");
+  if (configured && !["openrouter", "gemini", "gateway", "manus", "openai"].includes(configured)) {
+    throw new Error("LLM_PROVIDER must be one of: openrouter, gemini, gateway, manus, openai.");
   }
-  // Direct APIs take precedence over Gateway when explicitly available.
+  // OpenRouter is the unified provider for J.A.R.V.I.S model brains.
+  if (hasOpenRouterProvider()) return "openrouter";
   if (hasOpenAiProvider()) return "openai";
   // Preserve an explicit Gemini/Gateway choice when its credentials exist.
   if (configured === "gateway" && hasGatewayProvider()) return "gateway";
@@ -247,13 +249,19 @@ const resolveApiUrl = (provider = resolveProvider()) => provider === "manus"
   ? `${platformApiBase()}/v1/chat/completions`
   : provider === "gateway"
     ? "https://ai-gateway.vercel.sh/v1/chat/completions"
-    : `${ENV.openAiBaseUrl}/chat/completions`;
+    : provider === "openrouter"
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : `${ENV.openAiBaseUrl}/chat/completions`;
 const resolveModelsUrl = (provider = resolveProvider()) => provider === "manus"
   ? `${platformApiBase()}/v1/models`
   : provider === "gateway"
     ? "https://ai-gateway.vercel.sh/v1/models"
-    : `${ENV.openAiBaseUrl}/models`;
-const resolveAuthKey = (provider = resolveProvider()) => provider === "gemini"
+    : provider === "openrouter"
+      ? "https://openrouter.ai/api/v1/models"
+      : `${ENV.openAiBaseUrl}/models`;
+const resolveAuthKey = (provider = resolveProvider()) => provider === "openrouter"
+  ? ENV.openRouterApiKey
+  : provider === "gemini"
   ? ENV.geminiApiKey
   : provider === "gateway"
     ? (ENV.vercelOidcToken || ENV.aiGatewayApiKey)
@@ -262,11 +270,14 @@ const resolveAuthKey = (provider = resolveProvider()) => provider === "gemini"
       : ENV.openAiApiKey;
 
 const assertApiKey = (provider = resolveProvider()) => {
+  if (provider === "openrouter" && !hasOpenRouterProvider()) throw new Error("OPENROUTER_API_KEY is not configured on the server.");
   if (provider === "gemini" && !ENV.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
   if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI Gateway authentication is unavailable. Configure Vercel OIDC or AI_GATEWAY_API_KEY.");
   if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
   if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
-  if (provider === "unconfigured") throw new Error("No AI provider is configured. Set AI_GATEWAY_API_KEY, GEMINI_API_KEY, MANUS_API_URL and MANUS_API_KEY, or OPENAI_API_KEY.");
+  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
+  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiKey) throw new Error("MANUS_API_KEY is not configured");
+  if (provider === "unconfigured") throw new Error("No AI provider is configured. Set OPENROUTER_API_KEY or configure a supported legacy provider.");
 };
 
 const normalizeResponseFormat = ({
@@ -478,7 +489,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   };
 
   if (provider !== "manus") {
-    payload.model = model ?? (provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel);
+    payload.model = model ?? (provider === "gateway" || provider === "openrouter" ? ENV.jarvisEconomyModel : ENV.openAiModel);
   }
   if (provider === "gateway") {
     const defaultFallbacks = model?.includes("qwen3-coder")
@@ -555,13 +566,14 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
 
   if (!response.ok) {
     const status = response.status;
+    const providerLabel = provider === "openrouter" ? "OpenRouter" : provider === "gateway" ? "Vercel AI Gateway" : provider === "openai" ? "OpenAI-compatible provider" : "AI provider";
     const message = status === 401 || status === 403
-      ? "Vercel AI Gateway rejected its server key."
-      : status === 402 ? "Vercel AI Gateway has no available credits for this request."
-      : status === 404 ? "The selected Gateway model was not found."
-      : status === 429 ? "Vercel AI Gateway rate-limited the request or its credits are exhausted."
-      : status >= 500 ? "Vercel AI Gateway is temporarily unavailable."
-      : `Vercel AI Gateway returned HTTP ${status}.`;
+      ? `${providerLabel} rejected its server key.`
+      : status === 402 ? `${providerLabel} has no available credits for this request.`
+      : status === 404 ? `The selected ${providerLabel} model was not found.`
+      : status === 429 ? `${providerLabel} rate-limited the request or its credits are exhausted.`
+      : status >= 500 ? `${providerLabel} is temporarily unavailable.`
+      : `${providerLabel} returned HTTP ${status}.`;
     if (provider === "gateway" && ENV.geminiApiKey.trim()) {
       try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
       return fallbackToGemini(params, message);
@@ -600,22 +612,22 @@ export async function getLLMProviderStatus() {
   const provider = resolveProvider();
   if (provider === "gemini") return verifyGeminiModel();
   if (provider === "unconfigured") return { provider, configured: false, model: "", accessible: false, message: "No chat provider is configured on the server." };
-  const model = provider === "manus" ? "application-managed" : provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel;
-  if (provider === "gateway") {
+  const model = provider === "manus" ? "application-managed" : provider === "gateway" || provider === "openrouter" ? ENV.jarvisEconomyModel : ENV.openAiModel;
+  if (provider === "gateway" || provider === "openrouter") {
     try {
       const response = await fetchWithBackoff(resolveModelsUrl(provider), {
         headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
       });
       if (response.status === 401 || response.status === 403) {
         try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: "Vercel AI Gateway rejected its authentication token (HTTP " + response.status + "). Check Vercel OIDC access or replace the configured AI Gateway key." };
+        return { provider, configured: true, model, accessible: false, message: `${provider === "openrouter" ? "OpenRouter" : "Vercel AI Gateway"} rejected its authentication token (HTTP ${response.status}). Check the server-side provider key.` };
       }
       if (!response.ok) {
         try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: "AI Gateway health check failed (HTTP " + response.status + "). Check Gateway availability and project access." };
+        return { provider, configured: true, model, accessible: false, message: `${provider === "openrouter" ? "OpenRouter" : "AI Gateway"} model-catalog check failed (HTTP ${response.status}).` };
       }
       try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      return { provider, configured: true, model, accessible: true, message: "Vercel AI Gateway accepted the deployment authentication. Brain model access is checked separately when a brain is used." };
+      return { provider, configured: true, model, accessible: true, message: `${provider === "openrouter" ? "OpenRouter" : "Vercel AI Gateway"} accepted the server authentication. Individual brain model access is checked when a brain is used.` };
     } catch {
       return { provider, configured: true, model, accessible: false, message: "Could not reach Vercel AI Gateway. Check deployment networking and try again." };
     }

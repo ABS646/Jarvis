@@ -23,6 +23,7 @@ const gatewayBrainModels: Record<SelectedBrain, () => string> = {
 };
 
 const activeProvider = () => {
+  if (ENV.openRouterApiKey.trim()) return "openrouter";
   if (ENV.openAiApiKey.trim()) return "openai";
   if (ENV.llmProvider === "gateway" && (ENV.vercelOidcToken || ENV.aiGatewayApiKey)) return "gateway";
   if (ENV.llmProvider === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
@@ -34,6 +35,7 @@ const activeProvider = () => {
 
 const modelForBrain = (brain: SelectedBrain) => {
   const provider = activeProvider();
+  if (provider === "openrouter") return gatewayBrainModels[brain]();
   if (provider === "openai") return ENV.openAiModel;
   if (provider === "gemini") return ENV.geminiModel;
   return gatewayBrainModels[brain]();
@@ -93,7 +95,7 @@ export function selectJarvisBrain(
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
   const provider = activeProvider();
-  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
 
   if (!providerConfigured) {
     return requested === "auto"
@@ -136,12 +138,13 @@ export function selectJarvisBrain(
 
 export function getBrainAvailability() {
   const provider = activeProvider();
-  const providerConfigured = provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
   const hasModel = (brain: SelectedBrain) => Boolean(providerConfigured && modelForBrain(brain));
   return {
     economy: hasModel("economy"),
     coding: hasModel("coding"),
     orchestrator: hasModel("orchestrator"),
     gateway: provider === "gateway",
+    openrouter: provider === "openrouter",
   };
 }

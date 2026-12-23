@@ -98,6 +98,24 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
     expect(getBrainAvailability().gateway).toBe(false);
   });
 
+  it("routes the three OpenRouter brains to DeepSeek, Claude, and OpenAI", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-chat");
+    vi.stubEnv("JARVIS_MODEL_CODING", "anthropic/claude-sonnet-4.6");
+    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "openai/gpt-4o");
+
+    expect(selectJarvisBrain("auto", [
+      { role: "user", content: "Explain this concept simply." },
+    ])).toMatchObject({ brain: "economy", model: "deepseek/deepseek-chat" });
+    expect(selectJarvisBrain("auto", [
+      { role: "user", content: "Debug this TypeScript function." },
+    ])).toMatchObject({ brain: "coding", model: "anthropic/claude-sonnet-4.6" });
+    expect(selectJarvisBrain("auto", [
+      { role: "user", content: "Research and compare these architectures." },
+    ])).toMatchObject({ brain: "orchestrator", model: "openai/gpt-4o" });
+    expect(getBrainAvailability()).toMatchObject({ economy: true, coding: true, orchestrator: true, openrouter: true });
+  });
+
   it("reports configured brain slots without exposing credentials", () => {
     vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
     expect(getBrainAvailability()).toMatchObject({

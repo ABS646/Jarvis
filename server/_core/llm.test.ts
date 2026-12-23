@@ -7,6 +7,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("OpenRouter provider", () => {
+  it("sends chat requests through OpenRouter with the server key and selected model", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-chat");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "openrouter-test-response",
+      created: 1,
+      model: "deepseek/deepseek-chat",
+      choices: [{ index: 0, message: { role: "assistant", content: "Hello from OpenRouter." }, finish_reason: "stop" }],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await invokeLLM({ messages: [{ role: "user", content: "Hello" }] });
+    const [url, init] = fetchMock.mock.calls[0];
+
+    expect(String(url)).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect((init as RequestInit).headers).toMatchObject({ authorization: "Bearer openrouter-test-key" });
+    expect(JSON.parse(String((init as RequestInit).body)).model).toBe("deepseek/deepseek-chat");
+    expect(result.choices[0].message.content).toBe("Hello from OpenRouter.");
+  });
+});
+
 describe("AI Gateway fallback", () => {
   it("uses Gemini when Gateway credits are unavailable", async () => {
     vi.stubEnv("LLM_PROVIDER", "gateway");
