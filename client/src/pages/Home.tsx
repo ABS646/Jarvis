@@ -143,6 +143,7 @@ const workspaceRoutes: Record<View, string> = {
   "Analytics": "/analytics",
   "Approval Center": "/approvals",
   "Settings": "/settings",
+  "Owner Budget": "/admin",
 };
 
 const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | "Operations" | "System" }> = [
@@ -438,8 +439,8 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="video-options">
       <label className="profile-field"><span>Model</span><select value={modelId} onChange={event => setModelId(event.target.value)} disabled={!models.data?.length}>{(models.data ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
-      <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value)}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-      <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
     </div>
     <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
