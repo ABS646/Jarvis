@@ -275,6 +275,8 @@ const assertApiKey = (provider = resolveProvider()) => {
   if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI Gateway authentication is unavailable. Configure Vercel OIDC or AI_GATEWAY_API_KEY.");
   if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
   if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
+  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
+  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiKey) throw new Error("MANUS_API_KEY is not configured");
   if (provider === "unconfigured") throw new Error("No AI provider is configured. Set OPENROUTER_API_KEY or configure a supported legacy provider.");
 };
 
