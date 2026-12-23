@@ -1004,3 +1004,32 @@ html, body, #root {
   .knowledge-editor-footer .primary-action { justify-content: center; }
   .knowledge-source-row { gap: 9px; padding: 10px; }
 }
+
+/* Inline chat video job feedback */
+.chat-video-status {
+  display: grid;
+  gap: 8px;
+  max-width: min(720px, calc(100% - 52px));
+  margin: 12px 0 14px 48px;
+  padding: 13px 15px;
+  border: 1px solid rgba(89, 231, 255, .24);
+  background: rgba(8, 25, 38, .72);
+  color: #d8f4ff;
+  font-size: 12px;
+}
+.chat-video-status strong {
+  color: var(--jarvis-cyan);
+  font: 600 9px 'IBM Plex Mono', monospace;
+  letter-spacing: .1em;
+}
+.chat-video-status span { color: #91aebe; line-height: 1.5; }
+.chat-video-status video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: 3px;
+  background: #02070c;
+}
+@media (max-width: 640px) {
+  .chat-video-status { max-width: calc(100% - 42px); margin-left: 38px; }
+}
