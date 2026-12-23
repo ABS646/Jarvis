@@ -36,7 +36,7 @@ export async function reserveProviderSpend(input: {
   const reservedUsd = estimateMaximumRequestCost(input.inputBytes, input.outputTokens);
 
   await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
-    VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO UPDATE SET budget_usd = EXCLUDED.budget_usd`);
+    VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
   const reserved = await db.execute(sql`UPDATE provider_budget
     SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
     WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
@@ -50,6 +50,46 @@ export async function reserveProviderSpend(input: {
       RETURNING id`);
     const usageRows = (inserted as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
     if (!usageRows[0]) throw new Error("Could not create provider usage ledger entry.");
+    return { id: Number(usageRows[0].id), reservedUsd };
+  } catch (error) {
+    await db.execute(sql`UPDATE provider_budget
+      SET reserved_usd = GREATEST(0, reserved_usd - ${reservedUsd}), updated_at = NOW()
+      WHERE id = 1`);
+    throw error;
+  }
+}
+
+
+export async function reserveProviderSpendAmount(input: {
+  userId: number | null;
+  model: string;
+  amountUsd: number;
+  provider?: string;
+}): Promise<SpendReservation> {
+  const db = await getDb();
+  if (!db) throw new Error("Provider spending is blocked because the billing database is unavailable.");
+  if (!Number.isFinite(input.amountUsd) || input.amountUsd <= 0 || input.amountUsd > 100) {
+    throw new Error("The video price could not be safely estimated. No paid job was submitted.");
+  }
+  const budget = ENV.jarvisProviderBudgetUsd;
+  if (budget <= 0) throw new Error("Paid generation is paused. The owner must configure the shared J.A.R.V.I.S budget first.");
+  const reservedUsd = Math.ceil(input.amountUsd * 1_000_000) / 1_000_000;
+
+  await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
+    VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+  const reserved = await db.execute(sql`UPDATE provider_budget
+    SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
+    WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
+    RETURNING id`);
+  const rows = (reserved as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+  if (!rows.length) throw new Error("J.A.R.V.I.S shared provider budget reached. No paid video job was submitted.");
+
+  try {
+    const inserted = await db.execute(sql`INSERT INTO provider_usage (user_id, provider, model, reserved_usd, status)
+      VALUES (${input.userId}, ${input.provider ?? "openrouter-video"}, ${input.model}, ${reservedUsd}, 'reserved')
+      RETURNING id`);
+    const usageRows = (inserted as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+    if (!usageRows[0]) throw new Error("Could not create video usage ledger entry.");
     return { id: Number(usageRows[0].id), reservedUsd };
   } catch (error) {
     await db.execute(sql`UPDATE provider_budget
