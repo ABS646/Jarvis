@@ -149,6 +149,7 @@ export const appRouter = router({
           if (ragTimeout) clearTimeout(ragTimeout);
         }
         const result = await invokeLLM({
+          billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           messages: [
             {
@@ -261,6 +262,7 @@ CAPABILITY AND RELIABILITY
       }))
       .mutation(async ({ ctx, input }) => {
         const result = await invokeLLM({
+          billingUserId: ctx.user.id,
           messages: [
             {
               role: "system",
