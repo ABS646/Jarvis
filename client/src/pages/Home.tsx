@@ -113,7 +113,7 @@ type ChatContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
   | { type: "file_url"; file_url: { url: string; mime_type?: string } };
-type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[] };
+type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
@@ -1188,8 +1188,14 @@ export default function Home() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
       failedRequestRef.current = { text: trimmed, messages: nextMessages };
-      setCommand(current => current.trim() ? current : trimmed);
-      setChatError(`Message delivery failed: ${message}`);
+      const failedMessages = nextMessages.map((item, index) =>
+        index === nextMessages.length - 1 && item.role === "user" ? { ...item, delivery: "failed" as const } : item
+      );
+      chatHistoryRef.current = failedMessages;
+      setChatHistory(failedMessages);
+      setCommand(current => current.trim() === trimmed ? "" : current);
+      setAttachments(current => current === submittedAttachments ? [] : current);
+      setChatError(`Message was not delivered: ${message}`);
       addLog("error", `Reasoning core error: ${message}`);
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S needs attention", message);
@@ -1285,7 +1291,7 @@ export default function Home() {
           </div>
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.map((message, index) => <div className={`ai-message ${message.role}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
+          {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
@@ -1298,7 +1304,7 @@ export default function Home() {
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
-          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={submitCommand} disabled={processing || !command.trim()}>Retry message</button></div>}
+          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => submitText(failedRequestRef.current?.text ?? command)} disabled={processing || (!failedRequestRef.current && !command.trim())}>Retry message</button></div>}
           {providerStatus.data && <div className={`chat-provider-status ${providerStatus.data.accessible === true ? "ready" : providerStatus.data.accessible === false ? "error" : "unknown"}`} role="status">{providerStatus.data.message}</div>}
           {providerStatus.error && <div className="chat-provider-status error" role="alert">AI provider check failed: {providerStatus.error.message}</div>}
           <div className="ai-composer-footer"><span>{voiceSupported ? "Voice input ready" : "Voice input available in supported browsers"}</span><button onClick={toggleVoiceNote}><Radio size={12} /> {recordingVoiceNote ? "Stop note" : "Voice note"}</button><button onClick={toggleVoiceCall}>{voiceCallMode ? <PhoneOff size={12} /> : <Phone size={12} />} {voiceCallMode ? "End call" : "Voice call"}</button></div>
