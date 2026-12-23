@@ -35,6 +35,7 @@ const activeProvider = () => {
 
 const modelForBrain = (brain: SelectedBrain) => {
   const provider = activeProvider();
+  if (provider === "openrouter") return gatewayBrainModels[brain]();
   if (provider === "openai") return ENV.openAiModel;
   if (provider === "gemini") return ENV.geminiModel;
   return gatewayBrainModels[brain]();
