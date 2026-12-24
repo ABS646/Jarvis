@@ -223,9 +223,10 @@ export const appRouter = router({
         }
         const latestInputUserIndex = input.messages.reduce((lastIndex, message, index) => message.role === "user" ? index : lastIndex, -1);
         const preparedMessages = await Promise.all(input.messages.map(async (message, messageIndex) => {
-          if (message.role !== "user" || messageIndex !== latestInputUserIndex || typeof message.content === "string") return message;
+          if (message.role !== "user" || typeof message.content === "string") return message;
           const parts = await Promise.all(message.content.map(async part => {
             if (part.type !== "file_url" || !part.file_url.mime_type?.toLowerCase().startsWith("audio/")) return part;
+            if (messageIndex !== latestInputUserIndex) return { type: "text" as const, text: "[Earlier audio attachment was processed in a previous turn.]" };
             const transcript = await transcribeOpenRouterAudio(part.file_url.url, ctx.user.id);
             return { type: "text" as const, text: "[Audio transcript: " + transcript + "]" };
           }));
