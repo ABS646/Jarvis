@@ -527,35 +527,32 @@ CAPABILITY AND RELIABILITY
       .input(z.object({
         clips: z.array(z.object({
           url: z.string().url().max(2048),
-          duration: z.number().finite().min(1).max(1800),
-        })).min(1).max(150),
+          duration: z.number().finite().min(1).max(600),
+        })).min(1).max(150).refine(clips => clips.reduce((total, clip) => total + clip.duration, 0) <= 600, "The complete video cannot exceed 10 minutes."),
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
         voiceover: z.object({
           url: z.string().url().max(2048),
           start: z.number().finite().min(0).optional(),
-          duration: z.number().finite().positive().max(1800).optional(),
+          duration: z.number().finite().positive().max(600).optional(),
           volume: z.number().finite().min(0).max(1).optional(),
         }).optional(),
         music: z.object({
           url: z.string().url().max(2048),
           start: z.number().finite().min(0).optional(),
-          duration: z.number().finite().positive().max(1800).optional(),
+          duration: z.number().finite().positive().max(600).optional(),
           volume: z.number().finite().min(0).max(1).optional(),
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (!ENV.shotstackApiKey.trim()) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shotstack is not configured on this deployment." });
-        }
         try {
           const result = await createShotstackRender(input);
           await createActivityEvent({
             userId: ctx.user.id,
             kind: "shotstack_render",
-            message: "Video assembly submitted to Shotstack Sandbox.",
+            message: "Video assembly submitted to Shotstack " + (result.environment === "production" ? "Production." : "Sandbox."),
             metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount }),
           });
-          return { ...result, environment: "sandbox" as const };
+          return result;
         } catch (error) {
           throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack render could not be submitted." });
         }
@@ -578,14 +575,14 @@ CAPABILITY AND RELIABILITY
     estimate: protectedProcedure
       .input(z.object({
         model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
-        durationSeconds: z.number().int().min(4).max(30),
+        durationSeconds: z.number().int().min(4).max(600),
       }))
       .query(({ input }) => quoteVideoCredits({ model: input.model as VideoModelKey, durationSeconds: input.durationSeconds })),
     createPlan: protectedProcedure
       .input(z.object({
         prompt: z.string().trim().min(8).max(2400),
         style: z.enum(["cinematic", "social", "product", "anime", "minimal"]).default("cinematic"),
-        durationSeconds: z.number().int().min(4).max(30).default(12),
+        durationSeconds: z.number().int().min(4).max(600).default(12),
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -594,7 +591,7 @@ CAPABILITY AND RELIABILITY
           messages: [
             {
               role: "system",
-              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 5 scenes. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
+              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 20 scenes, with scene durations adding up approximately to the requested total. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
             },
             {
               role: "user",
@@ -614,7 +611,7 @@ CAPABILITY AND RELIABILITY
                 scenes: {
                   type: "array",
                   minItems: 2,
-                  maxItems: 5,
+                  maxItems: 20,
                   items: {
                     type: "object",
                     additionalProperties: false,
@@ -630,7 +627,7 @@ CAPABILITY AND RELIABILITY
               },
             },
           },
-          maxTokens: 1200,
+          maxTokens: 6000,
         });
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) throw new Error("The video director returned no storyboard.");
