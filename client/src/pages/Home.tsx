@@ -117,13 +117,17 @@ type ChatContentPart =
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
-type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; previewUrl?: string };
+type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
 type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
+const isTextDocumentFile = (file: Pick<File, "type" | "name">) => {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return file.type.startsWith("text/") || ["application/json", "application/xml", "application/yaml", "application/x-yaml"].includes(file.type) || ["txt", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "html", "htm", "log"].includes(extension);
+};
 const readBlobAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result));
@@ -964,9 +968,7 @@ export default function Home() {
     let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
     let rejectedCount = Math.max(0, files.length - availableSlots);
     for (const file of files.slice(0, availableSlots)) {
-      const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const isTextDocument = file.type.startsWith("text/") || ["application/json", "application/xml", "application/yaml", "application/x-yaml"].includes(file.type) || ["txt", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "html", "htm", "log"].includes(extension);
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || isTextDocument;
+      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || isTextDocumentFile(file);
       if (!supportedType || file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
         rejectedCount += 1;
         continue;
@@ -975,15 +977,20 @@ export default function Home() {
       remainingBytes -= file.size;
     }
     try {
-      const nextAttachments = await Promise.all(acceptedFiles.map(async file => ({
-        id: `${file.name}-${file.lastModified}`,
-        name: file.name,
-        type: file.type || "application/octet-stream",
-        size: file.size,
-        dataUrl: isTextDocument ? "" : await readBlobAsDataUrl(file),
-        textContent: isTextDocument ? (await file.text()).slice(0, 5_000) : undefined,
-        previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
-      })));
+      const nextAttachments = await Promise.all(acceptedFiles.map(async file => {
+        const textDocument = isTextDocumentFile(file);
+        const rawText = textDocument ? await file.text() : undefined;
+        return {
+          id: `${file.name}-${file.lastModified}`,
+          name: file.name,
+          type: file.type || "application/octet-stream",
+          size: file.size,
+          dataUrl: textDocument ? "" : await readBlobAsDataUrl(file),
+          textContent: rawText?.slice(0, 5_000),
+          textTruncated: rawText !== undefined && rawText.length > 5_000,
+          previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+        };
+      }));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
       if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
       if (rejectedCount) flash("Some files were skipped", `Chat accepts images, PDFs, audio, video and text documents (TXT, MD, CSV, TSV, JSON, XML, YAML, HTML and LOG) up to 2.5 MiB total. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
@@ -1085,7 +1092,7 @@ export default function Home() {
     });
   };
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.textContent !== undefined
-    ? { type: "text", text: `[Attached text document: ${attachment.name}]\\n${attachment.textContent}${attachment.size > new TextEncoder().encode(attachment.textContent).length ? "\\n[Document content limited to the first 5,000 characters.]" : ""}` }
+    ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 5,000 characters.]" : ""}` }
     : attachment.type.startsWith("image/")
     ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
     : attachment.type.startsWith("video/")
