@@ -615,14 +615,14 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
        <label className="profile-field"><span>Narration script (ElevenLabs)</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
        <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
-       <button className="secondary-action" disabled={narration.isPending || !narrationText.trim()} onClick={() => {
+       <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Exact currency cost is not available here.\\n\\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\\n\\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
        }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
-      <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim()} onClick={() => {
+      <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
         const clips = assemblyManifest.split("\n").map(line => line.trim()).filter(Boolean).map(line => {
           const [url, seconds] = line.split("|").map(value => value.trim());
           return { url, duration: Number(seconds) };
@@ -644,7 +644,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Sandbox output includes a watermark; Production output does not. This assembly step does not submit additional Seedance jobs. Narration can be generated through ElevenLabs after confirmation. Background music remains an optional licensed URL you supply.</p>
+      <p className="section-description">Video assembly and narration will unlock when their exact provider prices, wallet reservations, and cost settlement are verified. This assembly step does not submit additional Seedance jobs. Background music remains an optional licensed URL you supply.</p>
     </div>
   </div>;
 }
