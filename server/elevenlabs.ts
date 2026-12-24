@@ -23,7 +23,8 @@ export async function generateNarrationAudio(input: {
   const apiKey = requiredEnv("ELEVENLABS_API_KEY");
   const voiceId = (input.voiceId || process.env.ELEVENLABS_VOICE_ID || "").trim();
   if (!voiceId || !/^[A-Za-z0-9_-]{8,80}$/.test(voiceId)) throw new Error("Set a valid ELEVENLABS_VOICE_ID in the server environment.");
-  const supabaseUrl = requiredEnv("SUPABASE_URL").replace(/\/$/, "");
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+  if (!supabaseUrl) throw new Error("SUPABASE_URL is not configured on the server.");
   const serviceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY");
 
   const speechResponse = await fetch(
@@ -57,7 +58,7 @@ export async function generateNarrationAudio(input: {
   const uploadResponse = await fetch(`${supabaseUrl}/storage/v1/object/${MEDIA_BUCKET}/${objectPath}`, {
     method: "POST",
     headers: { authorization: `Bearer ${serviceKey}`, apikey: serviceKey, "content-type": "audio/mpeg", "x-upsert": "false" },
-    body: audio,
+    body: Buffer.from(audio),
     signal: AbortSignal.timeout(60_000),
   });
   if (!uploadResponse.ok) throw new Error(`Narration upload failed (HTTP ${uploadResponse.status}). Check Supabase Storage configuration.`);
