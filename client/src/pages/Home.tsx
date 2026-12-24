@@ -112,7 +112,8 @@ type Connection = {
 type ChatContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
-  | { type: "file_url"; file_url: { url: string; mime_type?: string } };
+  | { type: "file_url"; file_url: { url: string; mime_type?: string } }
+  | { type: "video_url"; video_url: { url: string } };
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
