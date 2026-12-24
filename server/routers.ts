@@ -592,7 +592,7 @@ CAPABILITY AND RELIABILITY
           messages: [
             {
               role: "system",
-              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 20 scenes, with scene durations adding up approximately to the requested total. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
+              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 20 scenes, with every scene assigned a positive integer durationSeconds and all scene durations adding up exactly to the requested total. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
             },
             {
               role: "user",
@@ -616,12 +616,13 @@ CAPABILITY AND RELIABILITY
                   items: {
                     type: "object",
                     additionalProperties: false,
-                    required: ["title", "caption", "visual", "accent"],
+                    required: ["title", "caption", "visual", "accent", "durationSeconds"],
                     properties: {
                       title: { type: "string", minLength: 1, maxLength: 80 },
                       caption: { type: "string", minLength: 1, maxLength: 180 },
                       visual: { type: "string", minLength: 1, maxLength: 300 },
                       accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+                      durationSeconds: { type: "integer", minimum: 1, maximum: 600 },
                     },
                   },
                 },
@@ -632,16 +633,26 @@ CAPABILITY AND RELIABILITY
         });
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) throw new Error("The video director returned no storyboard.");
-        let plan: { title: string; summary: string; scenes: Array<{ title: string; caption: string; visual: string; accent: string }> };
+        let plan: { title: string; summary: string; scenes: Array<{ title: string; caption: string; visual: string; accent: string; durationSeconds: number }> };
         try {
           plan = JSON.parse(content) as typeof plan;
         } catch {
           throw new Error("The video director returned an invalid storyboard. Please try again.");
         }
-        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2) {
+        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2 || plan.scenes.length > Math.min(20, input.durationSeconds)) {
           throw new Error("The video director returned an incomplete storyboard. Please try again.");
         }
-        return { ...plan, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
+        const rawSceneDuration = plan.scenes.reduce((total, scene) => total + scene.durationSeconds, 0);
+        if (!Number.isFinite(rawSceneDuration) || rawSceneDuration <= 0) throw new Error("The video director returned invalid scene timings. Please try again.");
+        let assignedDuration = 0;
+        const scenes = plan.scenes.map((scene, index) => {
+          const durationSeconds = index === plan.scenes.length - 1
+            ? input.durationSeconds - assignedDuration
+            : Math.max(1, Math.round(scene.durationSeconds * input.durationSeconds / rawSceneDuration));
+          assignedDuration += durationSeconds;
+          return { ...scene, durationSeconds };
+        });
+        return { ...plan, scenes, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
       }),
   }),
 
