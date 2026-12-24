@@ -79,7 +79,7 @@ function estimateOpenRouterVideoCost(
 }
 
 async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promise<string> {
-  const match = /^data:audio\/([a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
+  const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
   if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
   const subtype = match[1].toLowerCase();
   const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype.replace(/^x-/, "");
@@ -123,6 +123,10 @@ const chatContentPart = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("file_url"),
     file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
+  }),
+  z.object({
+    type: z.literal("video_url"),
+    video_url: z.object({ url: z.string().min(1).max(16_000_000) }),
   }),
 ]);
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
@@ -201,7 +205,7 @@ export const appRouter = router({
           content: z.union([z.string().trim().min(1).max(6000), chatContentPart.array().min(1).max(9)]),
         })).min(1).max(30),
       }).refine(({ messages }) => messages.reduce((total, message) => total + (Array.isArray(message.content)
-        ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : 0), 0)
+        ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : part.type === "video_url" ? part.video_url.url.length : 0), 0)
         : 0), 0) <= MAX_CHAT_ATTACHMENT_CHARS, "Combined attachments exceed the supported request size. Remove a file and try again."))
       .mutation(async ({ ctx, input }) => {
         const now = Date.now();
@@ -217,10 +221,12 @@ export const appRouter = router({
         } catch (error) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "The requested J.A.R.V.I.S brain is not configured." });
         }
-        const preparedMessages = await Promise.all(input.messages.map(async message => {
+        const latestInputUserIndex = input.messages.reduce((lastIndex, message, index) => message.role === "user" ? index : lastIndex, -1);
+        const preparedMessages = await Promise.all(input.messages.map(async (message, messageIndex) => {
           if (message.role !== "user" || typeof message.content === "string") return message;
           const parts = await Promise.all(message.content.map(async part => {
             if (part.type !== "file_url" || !part.file_url.mime_type?.toLowerCase().startsWith("audio/")) return part;
+            if (messageIndex !== latestInputUserIndex) return { type: "text" as const, text: "[Earlier audio attachment was processed in a previous turn.]" };
             const transcript = await transcribeOpenRouterAudio(part.file_url.url, ctx.user.id);
             return { type: "text" as const, text: "[Audio transcript: " + transcript + "]" };
           }));
@@ -260,9 +266,11 @@ export const appRouter = router({
         const result = await invokeLLM({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
-          ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
-            ? { model: "openai/gpt-4o" }
-            : {}),
+          ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
+            ? { model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro" }
+            : latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
+              ? { model: "openai/gpt-4o" }
+              : {}),
           messages: [
             {
               role: "system",
