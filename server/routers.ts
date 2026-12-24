@@ -15,6 +15,7 @@ import { ENV } from "./_core/env";
 import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
+import { normalizeSceneDurations } from "./video-pipeline";
 
 
 function estimateOpenRouterVideoCost(
@@ -639,19 +640,15 @@ CAPABILITY AND RELIABILITY
         } catch {
           throw new Error("The video director returned an invalid storyboard. Please try again.");
         }
-        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2 || plan.scenes.length > Math.min(20, input.durationSeconds)) {
+        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes)) {
           throw new Error("The video director returned an incomplete storyboard. Please try again.");
         }
-        const rawSceneDuration = plan.scenes.reduce((total, scene) => total + scene.durationSeconds, 0);
-        if (!Number.isFinite(rawSceneDuration) || rawSceneDuration <= 0) throw new Error("The video director returned invalid scene timings. Please try again.");
-        let assignedDuration = 0;
-        const scenes = plan.scenes.map((scene, index) => {
-          const durationSeconds = index === plan.scenes.length - 1
-            ? input.durationSeconds - assignedDuration
-            : Math.max(1, Math.round(scene.durationSeconds * input.durationSeconds / rawSceneDuration));
-          assignedDuration += durationSeconds;
-          return { ...scene, durationSeconds };
-        });
+        let scenes: typeof plan.scenes;
+        try {
+          scenes = normalizeSceneDurations(plan.scenes, input.durationSeconds);
+        } catch {
+          throw new Error("The video director returned invalid scene timings. Please try again.");
+        }
         return { ...plan, scenes, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
       }),
   }),
