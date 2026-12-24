@@ -491,7 +491,7 @@ CAPABILITY AND RELIABILITY
           // The provider may have accepted the job before the network failed. Keep the reservation held.
           throw new TRPCError({ code: "BAD_GATEWAY", message: "The submission result is uncertain. Its budget reservation is being held to prevent duplicate paid jobs; check the video job history before retrying." });
         }
-        const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string };
+        const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string; polling_url?: string };
         if (!response.ok || !result.id) {
           if (response.status >= 400 && response.status < 500) await settleProviderSpend(reservation.id, 0, "failed", 0);
           if (response.status >= 500) {
@@ -502,7 +502,7 @@ CAPABILITY AND RELIABILITY
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, idempotencyKey }) });
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, idempotencyKey }) });
         return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
       }),
     status: protectedProcedure
@@ -514,12 +514,18 @@ CAPABILITY AND RELIABILITY
           try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
-        const metadata = JSON.parse(job.metadata) as { usageId?: number };
+        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null };
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
-        const response = await fetch(`https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`, { headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" }, redirect: "error" });
+        const pollingUrl = metadata.pollingUrl || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`;
+        let parsedPollingUrl: URL;
+        try { parsedPollingUrl = new URL(pollingUrl); } catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The provider returned an invalid polling URL. The reservation remains held for reconciliation." }); }
+        if (!["https://openrouter.ai", "https://us.openrouter.ai", "https://eu.openrouter.ai"].includes(parsedPollingUrl.origin) || !parsedPollingUrl.pathname.startsWith("/api/v1/videos/")) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The provider returned an untrusted polling URL. The reservation remains held for reconciliation." });
+        }
+        const response = await fetch(parsedPollingUrl.toString(), { headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" }, redirect: "error" });
         if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
-        const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; usage?: { cost?: number; is_byok?: boolean } };
+        const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
