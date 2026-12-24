@@ -37,7 +37,7 @@ export function createApp(options: AppOptions = {}): Express {
     }
   });
 
-  app.post("/api/scheduled/chat-retention", async (req, res) => {
+  app.get("/api/scheduled/chat-retention", async (req, res) => {
     try {
       const user = await sdk.authenticateRequest(req);
       if (!user.isCron || !user.taskUid) {
