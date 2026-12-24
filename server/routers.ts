@@ -306,7 +306,7 @@ CAPABILITY AND RELIABILITY
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
-        return { message: content.trim() };
+        return { message: content.trim(), processedMessages: preparedMessages };
       }),
   }),
 
