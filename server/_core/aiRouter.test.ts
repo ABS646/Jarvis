@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   classifyJarvisTask,
   getBrainAvailability,
@@ -7,6 +7,19 @@ import {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+beforeEach(() => {
+  for (const name of [
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "AI_GATEWAY_API_KEY",
+    "VERCEL_OIDC_TOKEN",
+    "GEMINI_API_KEY",
+    "MANUS_API_URL",
+    "MANUS_API_KEY",
+    "LLM_PROVIDER",
+  ]) vi.stubEnv(name, "");
 });
 
 describe("J.A.R.V.I.S task-aware brain routing", () => {

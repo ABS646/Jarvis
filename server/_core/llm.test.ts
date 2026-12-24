@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../provider-usage", async importOriginal => {
   const actual = await importOriginal<typeof import("../provider-usage")>();
@@ -15,6 +15,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+beforeEach(() => {
+  for (const name of [
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "AI_GATEWAY_API_KEY",
+    "VERCEL_OIDC_TOKEN",
+    "GEMINI_API_KEY",
+    "MANUS_API_URL",
+    "MANUS_API_KEY",
+    "LLM_PROVIDER",
+  ]) vi.stubEnv(name, "");
 });
 
 describe("OpenRouter provider", () => {
