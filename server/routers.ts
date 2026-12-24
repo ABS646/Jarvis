@@ -235,7 +235,7 @@ export const appRouter = router({
         const latestUserMessage = [...preparedMessages].reverse().find(message => message.role === "user");
         const latestContent = latestUserMessage?.content;
         const latestAudioTranscript = Array.isArray(latestContent)
-          ? latestContent.find(part => part.type === "text" && part.text.startsWith("[Audio transcript:"))?.text
+          ? latestContent.find((part): part is Extract<typeof part, { type: "text" }> => part.type === "text" && part.text.startsWith("[Audio transcript:"))?.text
           : undefined;
         const retrievalQuery = typeof latestContent === "string"
           ? latestContent
