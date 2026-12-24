@@ -188,7 +188,13 @@ const readOfficeZipEntries = async (file: File) => {
 const officeXmlText = (xml: string) => {
   const document = new DOMParser().parseFromString(xml, "application/xml");
   if (document.querySelector("parsererror")) throw new Error("Office document contains invalid XML.");
-  return Array.from(document.getElementsByTagName("*"))
+  const paragraphs = Array.from(document.getElementsByTagName("*"))
+    .filter(node => node.localName === "p")
+    .map(paragraph => Array.from(paragraph.getElementsByTagName("*"))
+      .filter(node => node.localName === "t")
+      .map(node => node.textContent ?? "").join(""))
+    .filter(Boolean);
+  return paragraphs.length ? paragraphs : Array.from(document.getElementsByTagName("*"))
     .filter(node => ["t", "v"].includes(node.localName))
     .map(node => node.textContent ?? "").filter(Boolean);
 };
@@ -1106,8 +1112,8 @@ export default function Home() {
         const blob = new Blob(voiceNoteChunksRef.current, { type: recorder.mimeType || "audio/webm" });
         if (blob.size <= MAX_ATTACHMENT_BYTES) {
           const dataUrl = await readBlobAsDataUrl(blob);
-          if (attachments.length >= 5 || attachments.reduce((total, item) => total + item.size, 0) + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-            flash("Attachment limit reached", "Remove an attachment first; all files together must fit within 2.5 MiB.");
+          if (attachments.length >= 5 || attachments.filter(item => item.textContent === undefined).reduce((total, item) => total + item.size, 0) + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+            flash("Attachment limit reached", "Remove a media attachment first; media files together must fit within 2.5 MiB.");
             return;
           }
           setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, type: blob.type, size: blob.size, dataUrl, previewUrl: URL.createObjectURL(blob) }]);
