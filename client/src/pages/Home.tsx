@@ -1190,8 +1190,14 @@ export default function Home() {
       });
       const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
-      const processedMessages = response.processedMessages as ChatMessage[];
-      const updatedMessages = [...(processedMessages ?? nextMessages), assistantMessage].slice(-24);
+      const normalizedMessages = response.latestAudioTranscript
+        ? nextMessages.map((message, index) => index === nextMessages.length - 1 && message.role === "user" && Array.isArray(message.content)
+          ? { ...message, content: message.content.map(part => part.type === "file_url" && part.file_url.mime_type?.toLowerCase().startsWith("audio/")
+            ? { type: "text" as const, text: response.latestAudioTranscript! }
+            : part) }
+          : message)
+        : nextMessages;
+      const updatedMessages = [...normalizedMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
       failedRequestRef.current = null;
