@@ -82,7 +82,7 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
   const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
   if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
   const subtype = match[1].toLowerCase();
-  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype.replace(/^x-/, "");
+  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype === "mp4" ? "m4a" : subtype.replace(/^x-/, "");
   const supported = new Set(["wav", "mp3", "flac", "m4a", "ogg", "webm", "aac"]);
   if (!supported.has(format)) throw new TRPCError({ code: "BAD_REQUEST", message: "Supported audio formats are WAV, MP3, FLAC, M4A, OGG, WebM and AAC." });
   const rawBase64 = match[2];
@@ -234,6 +234,9 @@ export const appRouter = router({
         }));
         const latestUserMessage = [...preparedMessages].reverse().find(message => message.role === "user");
         const latestContent = latestUserMessage?.content;
+        const latestAudioTranscript = Array.isArray(latestContent)
+          ? latestContent.find((part): part is Extract<typeof part, { type: "text" }> => part.type === "text" && part.text.startsWith("[Audio transcript:"))?.text
+          : undefined;
         const retrievalQuery = typeof latestContent === "string"
           ? latestContent
           : Array.isArray(latestContent)
@@ -267,9 +270,9 @@ export const appRouter = router({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
-            ? { model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro" }
+            ? { model: "qwen/qwen3.8-omni-flash" }
             : latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
-              ? { model: "openai/gpt-4o" }
+              ? { model: "openai/gpt-4o-mini" }
               : {}),
           messages: [
             {
@@ -306,7 +309,7 @@ CAPABILITY AND RELIABILITY
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
-        return { message: content.trim() };
+        return { message: content.trim(), latestAudioTranscript };
       }),
   }),
 

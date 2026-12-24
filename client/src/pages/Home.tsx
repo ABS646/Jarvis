@@ -117,13 +117,17 @@ type ChatContentPart =
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
-type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; previewUrl?: string };
+type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
 type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
+const isTextDocumentFile = (file: Pick<File, "type" | "name">) => {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return file.type.startsWith("text/") || ["application/json", "application/xml", "application/yaml", "application/x-yaml"].includes(file.type) || ["txt", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "html", "htm", "log"].includes(extension);
+};
 const readBlobAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result));
@@ -964,7 +968,7 @@ export default function Home() {
     let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
     let rejectedCount = Math.max(0, files.length - availableSlots);
     for (const file of files.slice(0, availableSlots)) {
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/");
+      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || isTextDocumentFile(file);
       if (!supportedType || file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
         rejectedCount += 1;
         continue;
@@ -973,17 +977,23 @@ export default function Home() {
       remainingBytes -= file.size;
     }
     try {
-      const nextAttachments = await Promise.all(acceptedFiles.map(async file => ({
-        id: `${file.name}-${file.lastModified}`,
-        name: file.name,
-        type: file.type || "application/octet-stream",
-        size: file.size,
-        dataUrl: await readBlobAsDataUrl(file),
-        previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
-      })));
+      const nextAttachments = await Promise.all(acceptedFiles.map(async file => {
+        const textDocument = isTextDocumentFile(file);
+        const rawText = textDocument ? await file.text() : undefined;
+        return {
+          id: `${file.name}-${file.lastModified}`,
+          name: file.name,
+          type: file.type || "application/octet-stream",
+          size: file.size,
+          dataUrl: textDocument ? "" : await readBlobAsDataUrl(file),
+          textContent: rawText?.slice(0, 5_000),
+          textTruncated: rawText !== undefined && rawText.length > 5_000,
+          previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+        };
+      }));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
       if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
-      if (rejectedCount) flash("Some files were skipped", `For now, chat analysis accepts images, PDFs, audio and video up to 2.5 MiB total. Other file types are not enabled yet. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
+      if (rejectedCount) flash("Some files were skipped", `Chat accepts images, PDFs, audio, video and text documents (TXT, MD, CSV, TSV, JSON, XML, YAML, HTML and LOG) up to 2.5 MiB total. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
     } catch {
       flash("Attachment failed", "J.A.R.V.I.S could not read one of those files in this browser.");
     }
@@ -1081,7 +1091,9 @@ export default function Home() {
       return next;
     });
   };
-  const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.type.startsWith("image/")
+  const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.textContent !== undefined
+    ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 5,000 characters.]" : ""}` }
+    : attachment.type.startsWith("image/")
     ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
     : attachment.type.startsWith("video/")
       ? { type: "video_url", video_url: { url: attachment.dataUrl } }
@@ -1178,7 +1190,14 @@ export default function Home() {
       });
       const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
-      const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
+      const normalizedMessages = response.latestAudioTranscript
+        ? nextMessages.map((message, index) => index === nextMessages.length - 1 && message.role === "user" && Array.isArray(message.content)
+          ? { ...message, content: message.content.map(part => part.type === "file_url" && part.file_url.mime_type?.toLowerCase().startsWith("audio/")
+            ? { type: "text" as const, text: response.latestAudioTranscript! }
+            : part) }
+          : message)
+        : nextMessages;
+      const updatedMessages = [...normalizedMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
       failedRequestRef.current = null;
@@ -1300,11 +1319,11 @@ export default function Home() {
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
         <div className="ai-composer jarvis-full-chat-composer">
-          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images or PDFs</span>}</div>
+          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images, documents, audio or video</span>}</div>
           <div className="ai-input-row">
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
-            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf" onChange={handleAttachmentSelection} />
+            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.log" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
