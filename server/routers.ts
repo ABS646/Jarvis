@@ -444,6 +444,7 @@ CAPABILITY AND RELIABILITY
           supportedResolutions: Array.isArray(model.supported_resolutions) ? model.supported_resolutions : [],
           supportedAspectRatios: Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios : [],
           pricingSkus: model.pricing_skus ?? {},
+          billingReady: process.env.JARVIS_VIDEO_BILLING_READY === "true",
           generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && process.env.JARVIS_VIDEO_BILLING_READY === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
         }));
     }),
