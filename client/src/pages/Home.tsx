@@ -1241,8 +1241,10 @@ export default function Home() {
           const ratios = selectedModel.supportedAspectRatios?.length ? selectedModel.supportedAspectRatios : ["16:9"];
           const aspectRatio = (ratios.includes("16:9") ? "16:9" : ratios[0]) as "16:9" | "9:16" | "1:1";
           const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution);
-          if (requestedDuration !== null && requestedDuration > 30) {
-            videoReply = "I recognised your long-form video request. The connected Seedance endpoint currently supports only one short clip of up to 30 seconds; automatic multi-scene videos up to 30 minutes are not implemented yet. I have not submitted anything.";
+          if (requestedDuration !== null && requestedDuration > 600) {
+            videoReply = "J.A.R.V.I.S supports finished videos up to 10 minutes (600 seconds), not longer. No generation was submitted."; 
+          } else if (requestedDuration !== null && requestedDuration > 30) {
+            videoReply = "I recognised your long-form video request. The final video can be assembled up to 10 minutes, but this chat flow currently generates one short clip at a time. Use Video Studio to generate clips and assemble them; automatic script-to-scenes generation is not enabled yet. No job was submitted."; 
           } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
             videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
           } else if (estimate === null) {
