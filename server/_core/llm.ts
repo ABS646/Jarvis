@@ -25,7 +25,12 @@ export type FileContent = {
   };
 };
 
-export type MessageContent = string | TextContent | ImageContent | FileContent;
+export type VideoContent = {
+  type: "video_url";
+  video_url: { url: string };
+};
+
+export type MessageContent = string | TextContent | ImageContent | FileContent | VideoContent;
 
 export type Message = {
   role: Role;
@@ -92,7 +97,7 @@ export type InvokeResult = {
     index: number;
     message: {
       role: Role;
-      content: string | Array<TextContent | ImageContent | FileContent>;
+      content: string | Array<TextContent | ImageContent | FileContent | VideoContent>;
       tool_calls?: ToolCall[];
     };
     finish_reason: string | null;
@@ -124,7 +129,7 @@ const ensureArray = (
 
 const normalizeContentPart = (
   part: MessageContent
-): TextContent | ImageContent | FileContent => {
+): TextContent | ImageContent | FileContent | VideoContent => {
   if (typeof part === "string") {
     return { type: "text", text: part };
   }
@@ -138,6 +143,10 @@ const normalizeContentPart = (
   }
 
   if (part.type === "file_url") {
+    return part;
+  }
+
+  if (part.type === "video_url") {
     return part;
   }
 
@@ -549,7 +558,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       )
     );
     if (hasUnsupportedMedia) {
-      throw new Error("This chat currently supports image and PDF attachments. Audio and video understanding are being added in a later stage; no media was sent.");
+      throw new Error("This chat currently supports image, PDF and video attachments. Audio files are transcribed before chat; no unsupported media was sent.");
     }
     const requestedOutput = max_tokens ?? maxTokens ?? MAX_PROVIDER_OUTPUT_TOKENS;
     const safeOutputTokens = Math.min(Math.max(1, Math.floor(requestedOutput)), MAX_PROVIDER_OUTPUT_TOKENS);
