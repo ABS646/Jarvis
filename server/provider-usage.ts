@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
 
-export const MAX_PROVIDER_INPUT_BYTES = 64 * 1024;
+export const MAX_PROVIDER_INPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_PROVIDER_OUTPUT_TOKENS = 1024;
 export const MAX_PROMPT_PRICE_USD_PER_MILLION = 2;
 export const MAX_COMPLETION_PRICE_USD_PER_MILLION = 5;
@@ -14,8 +14,9 @@ export function estimateMaximumRequestCost(inputBytes: number, outputTokens: num
     throw new Error("This request is too large for the current safe AI spending limit. Shorten the message or split the task.");
   }
   const boundedOutput = Math.min(Math.max(1, Math.floor(outputTokens)), MAX_PROVIDER_OUTPUT_TOKENS);
-  // A UTF-8 byte upper bound is deliberately used for prompt tokens. The OpenRouter
-  // provider.max_price ceiling then bounds the per-token rate for both directions.
+  // A UTF-8 byte upper bound is deliberately used for prompt tokens. This also
+  // covers base64 image, PDF, audio and video payloads in the unified chat request.
+  // OpenRouter provider.max_price then bounds the per-token rate for both directions.
   const maximum = (
     inputBytes * MAX_PROMPT_PRICE_USD_PER_MILLION +
     boundedOutput * MAX_COMPLETION_PRICE_USD_PER_MILLION
