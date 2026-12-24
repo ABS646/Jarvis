@@ -222,3 +222,20 @@ export const knowledgeChunks = pgTable("knowledge_chunks", {
 });
 
 export type KnowledgeDocument = typeof knowledgeDocuments.$inferSelect;
+
+
+/** Account-wide chat history. lastAccessedAt is refreshed whenever a chat is opened or used. */
+export const chatSessions = pgTable(
+  "chat_sessions",
+  {
+    id: varchar("id", { length: 96 }).notNull(),
+    userId: integer("user_id").notNull(),
+    title: varchar("title", { length: 191 }).notNull(),
+    messages: text("messages").notNull(),
+    archived: integer("archived").notNull().default(0),
+    lastAccessedAt: timestamp("last_accessed_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  table => ({ userChatUnique: uniqueIndex("chat_sessions_user_chat_unique").on(table.userId, table.id) })
+);
