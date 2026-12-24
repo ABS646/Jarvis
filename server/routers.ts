@@ -550,7 +550,7 @@ CAPABILITY AND RELIABILITY
             userId: ctx.user.id,
             kind: "shotstack_render",
             message: "Video assembly submitted to Shotstack " + (result.environment === "production" ? "Production." : "Sandbox."),
-            metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount }),
+            metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount, environment: result.environment }),
           });
           return result;
         } catch (error) {
@@ -561,13 +561,14 @@ CAPABILITY AND RELIABILITY
       .input(z.object({ renderId: z.string().trim().min(8).max(191) }))
       .query(async ({ ctx, input }) => {
         const events = await listActivityEvents(ctx.user.id, 200);
-        const owned = events.some(event => {
+        const owned = events.find(event => {
           if (event.kind !== "shotstack_render" || !event.metadata) return false;
           try { return (JSON.parse(event.metadata) as { renderId?: string }).renderId === input.renderId; } catch { return false; }
         });
-        if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Render not found in this account." });
+        if (!owned?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Render not found in this account." });
+        const renderMetadata = JSON.parse(owned.metadata) as { environment?: "production" | "sandbox" };
         try {
-          return await getShotstackRender(input.renderId);
+          return await getShotstackRender(input.renderId, renderMetadata.environment);
         } catch (error) {
           throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack status could not be retrieved." });
         }
