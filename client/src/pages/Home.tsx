@@ -427,43 +427,19 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
   const [plan, setPlan] = useState<VideoPlan | null>(null);
   const [videoUrl, setVideoUrl] = useState("");
   const [rendering, setRendering] = useState(false);
+  const createPlan = trpc.video.createPlan.useMutation();
   const dimensions = aspectRatio === "9:16" ? { width: 360, height: 640 } : aspectRatio === "1:1" ? { width: 540, height: 540 } : { width: 640, height: 360 };
 
-  const generateStoryboard = () => {
+  const generateStoryboard = async () => {
     if (prompt.trim().length < 8) { onNotice("Describe the video first", "Give J.A.R.V.I.S a little more direction for the video."); return; }
-    const brief = prompt.trim().replace(/[.!?]+$/, "");
-    const title = brief.split(/\s+/).slice(0, 8).join(" ").replace(/^./, value => value.toUpperCase()).slice(0, 120);
-    const palette: Record<typeof style, string[]> = {
-      cinematic: ["#59e7ff", "#8b7cff", "#f4c76b", "#59e7ff"],
-      social: ["#ff6b9d", "#59e7ff", "#b6f36b", "#ff6b9d"],
-      product: ["#59e7ff", "#b6f36b", "#f4c76b", "#59e7ff"],
-      anime: ["#ff78b7", "#8b7cff", "#59e7ff", "#ff78b7"],
-      minimal: ["#d5e7f2", "#59e7ff", "#a8bdca", "#d5e7f2"],
-    };
-    const beats = [
-      { title: "THE IDEA", caption: "A clear idea takes shape.", visual: "A calm opening with a focused title and a glowing central form." },
-      { title: "BUILD MOMENTUM", caption: "The story gathers energy.", visual: "Layered geometric motion, light trails and confident typography." },
-      { title: "MAKE IT REAL", caption: "The key benefit comes into focus.", visual: "A bold reveal with animated rings and a strong visual focal point." },
-      { title: "THE NEXT CHAPTER", caption: "A simple closing call to action.", visual: "A clean end card with a subtle pulse and room for a brand mark." },
-    ];
-    const sceneCount = durationSeconds >= 20 ? 4 : 3;
-    const scenes = beats.slice(0, sceneCount).map((beat, index) => ({
-      ...beat,
-      caption: index === 1 ? brief.slice(0, 90) : beat.caption,
-      visual: index === 2 ? `${beat.visual} Brief: ${brief.slice(0, 150)}` : beat.visual,
-      accent: palette[style][index],
-    }));
-    const nextPlan: VideoPlan = {
-      title,
-      summary: `A ${style} ${durationSeconds}-second motion-graphics draft built locally from your brief. No paid AI video API is called.`,
-      scenes,
-      durationSeconds,
-      aspectRatio,
-      style,
-    };
-    setPlan(nextPlan);
-    setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
-    onNotice("Storyboard ready", "Created locally at no API cost. Review the scenes, then render your WebM draft.");
+    try {
+      const result = await createPlan.mutateAsync({ prompt: prompt.trim(), style, durationSeconds, aspectRatio });
+      setPlan({ ...result, aspectRatio, style });
+      setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
+      onNotice("AI storyboard ready", "J.A.R.V.I.S generated and validated the scene plan. Review it before any paid footage is generated.");
+    } catch (error) {
+      onNotice("Storyboard generation failed", error instanceof Error ? error.message : "The AI director could not create a plan.");
+    }
   };
 
   const renderDraft = async () => {
@@ -492,7 +468,7 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
     try { const blob = await finished; setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return URL.createObjectURL(blob); }); onNotice("Draft rendered", "Your video is ready for local preview and download. Nothing was published."); } catch (error) { onNotice("Render failed", error instanceof Error ? error.message : "The browser could not render this draft."); } finally { setRendering(false); stream.getTracks().forEach(track => track.stop()); }
   };
 
-  return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">The local storyboard engine turns your brief into scenes, then renders a motion-graphics video in your browser. No paid AI API, GPU rental, or automatic publishing is used.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Duration (seconds, max 10 minutes)</span><input type="number" min={4} max={600} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(600, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={rendering}><Sparkles size={15} /> "Create free storyboard"</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
+  return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">The AI director turns your brief into a reviewed scene plan. Paid footage generation requires a separate cost estimate and confirmation.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Duration (seconds, max 10 minutes)</span><input type="number" min={4} max={600} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(600, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={rendering || createPlan.isPending}><Sparkles size={15} /> {createPlan.isPending ? "Planning..." : "Create AI storyboard"}</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
 }
 
 
