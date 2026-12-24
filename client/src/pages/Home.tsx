@@ -1049,41 +1049,43 @@ export default function Home() {
     const files = Array.from(event.target.files ?? []);
     const acceptedFiles: File[] = [];
     const availableSlots = Math.max(0, 5 - attachments.length);
-    let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
+    let remainingOfficeBytes = Math.max(0, OFFICE_MAX_BYTES - attachments.filter(file => file.textContent !== undefined).reduce((total, file) => total + file.size, 0));
+    let remainingMediaBytes = Math.max(0, MEDIA_MAX_BYTES - attachments.filter(file => file.textContent === undefined).reduce((total, file) => total + file.size, 0));
     let rejectedCount = Math.max(0, files.length - availableSlots);
     for (const file of files.slice(0, availableSlots)) {
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || isTextDocumentFile(file);
-      if (!supportedType || file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
-        rejectedCount += 1;
-        continue;
-      }
+      const officeFile = isOfficeDocumentFile(file);
+      const textFile = isTextDocumentFile(file);
+      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || textFile || officeFile;
+      const sizeAllowed = officeFile ? file.size <= OFFICE_MAX_BYTES && file.size <= remainingOfficeBytes : file.size <= MEDIA_MAX_BYTES && file.size <= remainingMediaBytes;
+      if (!supportedType || !sizeAllowed) { rejectedCount += 1; continue; }
       acceptedFiles.push(file);
-      remainingBytes -= file.size;
+      if (officeFile || textFile) remainingOfficeBytes -= file.size; else remainingMediaBytes -= file.size;
     }
     try {
       const nextAttachments = await Promise.all(acceptedFiles.map(async file => {
-        const textDocument = isTextDocumentFile(file);
-        const rawText = textDocument ? await file.text() : undefined;
+        const officeFile = isOfficeDocumentFile(file);
+        const textDocument = isTextDocumentFile(file) || officeFile;
+        const rawText = officeFile ? await extractOfficeText(file) : textDocument ? await file.text() : undefined;
+        const mimeType = officeFile ? officeMimeType(file.name) : file.type || "application/octet-stream";
         return {
-          id: `${file.name}-${file.lastModified}`,
+          id: file.name + "-" + file.lastModified,
           name: file.name,
-          type: file.type || "application/octet-stream",
+          type: mimeType,
           size: file.size,
           dataUrl: textDocument ? "" : await readBlobAsDataUrl(file),
-          textContent: rawText?.slice(0, 5_000),
-          textTruncated: rawText !== undefined && rawText.length > 5_000,
+          textContent: rawText?.slice(0, 20_000),
+          textTruncated: rawText !== undefined && rawText.length > 20_000,
           previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
         };
       }));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
-      if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
-      if (rejectedCount) flash("Some files were skipped", `Chat accepts images, PDFs, audio, video and text documents (TXT, MD, CSV, TSV, JSON, XML, YAML, HTML and LOG) up to 2.5 MiB total. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
-    } catch {
-      flash("Attachment failed", "J.A.R.V.I.S could not read one of those files in this browser.");
+      if (nextAttachments.length) flash("Evidence staged", nextAttachments.length + " file(s) ready for J.A.R.V.I.S to inspect.");
+      if (rejectedCount) flash("Some files were skipped", "DOCX, XLSX and PPTX files can be up to 20 MiB. Other media and documents remain limited to 2.5 MiB total. " + rejectedCount + " file(s) were not staged.");
+    } catch (error) {
+      flash("Attachment failed", error instanceof Error ? error.message : "J.A.R.V.I.S could not read one of those files in this browser.");
     }
     event.target.value = "";
   };
-
   const removeAttachment = (id: string) => setAttachments(previous => previous.filter(item => item.id !== id));
 
   const toggleVoiceNote = async () => {
@@ -1176,7 +1178,7 @@ export default function Home() {
     });
   };
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.textContent !== undefined
-    ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 5,000 characters.]" : ""}` }
+    ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 20,000 characters.]" : ""}` }
     : attachment.type.startsWith("image/")
     ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
     : attachment.type.startsWith("video/")
@@ -1407,7 +1409,7 @@ export default function Home() {
           <div className="ai-input-row">
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
-            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.log" onChange={handleAttachmentSelection} />
+            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.log,.docx,.xlsx,.pptx" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
