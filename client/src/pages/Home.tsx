@@ -656,7 +656,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Sandbox output includes a watermark. This assembly step does not submit additional Seedance jobs. Automatic script-to-scenes generation is not yet enabled; you can currently generate clips individually and assemble them here.</p>
+      <p className="section-description">Sandbox output includes a watermark; Production output does not. This assembly step does not submit additional Seedance jobs. Automatic script-to-scenes generation is not yet enabled; you can currently generate clips individually and assemble them here.</p>
     </div>
   </div>;
 }
