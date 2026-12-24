@@ -3,6 +3,14 @@ import { randomUUID } from "node:crypto";
 const MAX_NARRATION_CHARACTERS = 10_000;
 const MEDIA_BUCKET = "jarvis-media";
 
+export function validateNarrationText(value: string): string {
+  const text = value.trim();
+  if (!text || text.length > MAX_NARRATION_CHARACTERS) {
+    throw new Error(`Narration must contain between 1 and ${MAX_NARRATION_CHARACTERS} characters.`);
+  }
+  return text;
+}
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`${name} is not configured on the server.`);
@@ -15,11 +23,8 @@ export async function generateNarrationAudio(input: {
   text: string;
   voiceId?: string;
 }): Promise<{ url: string; characterCount: number; expiresInSeconds: number }> {
-  const text = input.text.trim();
+  const text = validateNarrationText(input.text);
   if (!Number.isSafeInteger(input.userId) || input.userId <= 0) throw new Error("A valid account is required.");
-  if (!text || text.length > MAX_NARRATION_CHARACTERS) {
-    throw new Error(`Narration must contain between 1 and ${MAX_NARRATION_CHARACTERS} characters.`);
-  }
   const apiKey = requiredEnv("ELEVENLABS_API_KEY");
   const voiceId = (input.voiceId || process.env.ELEVENLABS_VOICE_ID || "").trim();
   if (!voiceId || !/^[A-Za-z0-9_-]{8,80}$/.test(voiceId)) throw new Error("Set a valid ELEVENLABS_VOICE_ID in the server environment.");
