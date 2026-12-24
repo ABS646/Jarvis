@@ -79,7 +79,7 @@ function estimateOpenRouterVideoCost(
 }
 
 async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promise<string> {
-  const match = /^data:audio\/([a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
+  const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
   if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
   const subtype = match[1].toLowerCase();
   const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype.replace(/^x-/, "");
@@ -221,8 +221,9 @@ export const appRouter = router({
         } catch (error) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "The requested J.A.R.V.I.S brain is not configured." });
         }
-        const preparedMessages = await Promise.all(input.messages.map(async message => {
-          if (message.role !== "user" || typeof message.content === "string") return message;
+        const latestInputUserIndex = input.messages.reduce((lastIndex, message, index) => message.role === "user" ? index : lastIndex, -1);
+        const preparedMessages = await Promise.all(input.messages.map(async (message, messageIndex) => {
+          if (message.role !== "user" || messageIndex !== latestInputUserIndex || typeof message.content === "string") return message;
           const parts = await Promise.all(message.content.map(async part => {
             if (part.type !== "file_url" || !part.file_url.mime_type?.toLowerCase().startsWith("audio/")) return part;
             const transcript = await transcribeOpenRouterAudio(part.file_url.url, ctx.user.id);
