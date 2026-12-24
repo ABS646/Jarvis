@@ -41,6 +41,34 @@ describe("OpenRouter provider", () => {
     expect(body.max_tokens).toBe(1024);
     expect(result.choices[0].message.content).toBe("Hello from OpenRouter.");
   });
+
+  it("preserves image, PDF and video parts in a single multimodal chat request", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-chat");
+    const media = [
+      { type: "text", text: "Inspect these attachments." },
+      { type: "image_url", image_url: { url: "data:image/png;base64,aGVsbG8=", detail: "auto" } },
+      { type: "file_url", file_url: { url: "data:application/pdf;base64,aGVsbG8=", mime_type: "application/pdf" } },
+      { type: "video_url", video_url: { url: "data:video/mp4;base64,aGVsbG8=" } },
+    ];
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "openrouter-multimodal-response",
+      created: 1,
+      model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro",
+      choices: [{ index: 0, message: { role: "assistant", content: "I inspected the media." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12, cost: 0.00002 },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await invokeLLM({
+      billingUserId: 7,
+      model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro",
+      messages: [{ role: "user", content: media as never }],
+    });
+    const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+    expect(body.messages[0].content).toEqual(media);
+    expect(body.provider.max_price).toEqual({ prompt: 2, completion: 5 });
+  });
 });
 
 describe("AI Gateway fallback", () => {
