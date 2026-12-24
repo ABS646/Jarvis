@@ -643,7 +643,11 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
           setJobMessage("Each line must contain a public HTTPS video URL, a | separator, and a duration from 1 to 600 seconds.");
           return;
         }
-        if (clips.reduce((total, clip) => total + clip.duration, 0) > 600) {\n          setJobMessage("The complete video cannot exceed 10 minutes (600 seconds).");\n          return;\n        }\n        assembly.mutate({
+        if (clips.reduce((total, clip) => total + clip.duration, 0) > 600) {
+          setJobMessage("The complete video cannot exceed 10 minutes (600 seconds).");
+          return;
+        }
+        assembly.mutate({
           clips,
           aspectRatio,
           ...(voiceoverUrl.trim() ? { voiceover: { url: voiceoverUrl.trim() } } : {}),
