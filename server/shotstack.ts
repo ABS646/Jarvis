@@ -3,8 +3,8 @@ const SHOTSTACK_MAX_VIDEO_SECONDS = 600;
 export type ShotstackClip = { url: string; duration: number };
 export type ShotstackAudioTrack = { url: string; start?: number; duration?: number; volume?: number };
 
-function getShotstackConfig() {
-  const isProduction = process.env.VERCEL_ENV === "production" ||
+function getShotstackConfig(environment?: "production" | "sandbox") {
+  const isProduction = environment ? environment === "production" : process.env.VERCEL_ENV === "production" ||
     (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production");
   const apiKey = (isProduction
     ? process.env.SHOTSTACK_PRODUCTION_API_KEY
@@ -87,8 +87,8 @@ export async function createShotstackRender(input: {
   return { renderId: body.response.id, durationSeconds: totalDuration, clipCount: input.clips.length, environment: config.environment };
 }
 
-export async function getShotstackRender(renderId: string) {
-  const config = getShotstackConfig();
+export async function getShotstackRender(renderId: string, environment?: "production" | "sandbox") {
+  const config = getShotstackConfig(environment);
   const response = await fetch(config.apiUrl + "/render/" + encodeURIComponent(renderId) + "?data=false", {
     headers: { accept: "application/json", "x-api-key": config.apiKey },
     redirect: "error",
