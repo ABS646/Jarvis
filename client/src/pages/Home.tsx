@@ -963,7 +963,7 @@ export default function Home() {
     let remainingBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.reduce((total, file) => total + file.size, 0));
     let rejectedCount = Math.max(0, files.length - availableSlots);
     for (const file of files.slice(0, availableSlots)) {
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/");
+      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/");
       if (!supportedType || file.size > MAX_ATTACHMENT_BYTES || file.size > remainingBytes) {
         rejectedCount += 1;
         continue;
@@ -982,7 +982,7 @@ export default function Home() {
       })));
       setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
       if (nextAttachments.length) flash("Evidence staged", `${nextAttachments.length} file${nextAttachments.length === 1 ? "" : "s"} ready for J.A.R.V.I.S to inspect.`);
-      if (rejectedCount) flash("Some files were skipped", `For now, chat analysis accepts images, PDFs and audio up to 2.5 MiB total. Video and other file types are not enabled yet. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
+      if (rejectedCount) flash("Some files were skipped", `For now, chat analysis accepts images, PDFs, audio and video up to 2.5 MiB total. Other file types are not enabled yet. ${rejectedCount} file${rejectedCount === 1 ? " was" : "s were"} not staged.`);
     } catch {
       flash("Attachment failed", "J.A.R.V.I.S could not read one of those files in this browser.");
     }
@@ -1082,7 +1082,9 @@ export default function Home() {
   };
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.type.startsWith("image/")
     ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
-    : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type } };
+    : attachment.type.startsWith("video/")
+      ? { type: "video_url", video_url: { url: attachment.dataUrl } }
+      : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type } };
 
   const submitText = async (text: string) => {
     const trimmed = text.trim();
@@ -1301,7 +1303,7 @@ export default function Home() {
           <div className="ai-input-row">
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
-            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,.pdf" onChange={handleAttachmentSelection} />
+            <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
           </div>
