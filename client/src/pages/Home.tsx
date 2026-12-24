@@ -1190,7 +1190,8 @@ export default function Home() {
       });
       const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
-      const updatedMessages = [...nextMessages, assistantMessage].slice(-24);
+      const processedMessages = response.processedMessages as ChatMessage[];
+      const updatedMessages = [...(processedMessages ?? nextMessages), assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
       failedRequestRef.current = null;
