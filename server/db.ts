@@ -6,6 +6,7 @@ import {
   approvalRequests,
   backgroundJobs,
   creditTransactions,
+  chatSessions,
   creditWallets,
   environmentSecrets,
   InsertActivityEvent,
@@ -691,4 +692,53 @@ export async function searchKnowledgeChunks(userId: number, query: string) {
     LIMIT 5
   `);
   return (result.rows ?? []) as Array<{ title: string; content: string; rank: number }>;
+}
+
+
+export async function listChatSessions(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(chatSessions).where(eq(chatSessions.userId, userId)).orderBy(desc(chatSessions.lastAccessedAt)).limit(100);
+  return rows.map(row => {
+    let messages: unknown = [];
+    try { messages = JSON.parse(row.messages); } catch { messages = []; }
+    return { id: row.id, title: row.title, messages, archived: row.archived === 1, updatedAt: row.lastAccessedAt.getTime() };
+  });
+}
+
+export async function saveChatSession(userId: number, input: { id: string; title: string; messages: unknown; archived?: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const now = new Date();
+  await db.insert(chatSessions).values({
+    userId, id: input.id, title: input.title.slice(0, 191),
+    messages: JSON.stringify(input.messages), archived: input.archived ? 1 : 0,
+    lastAccessedAt: now, updatedAt: now,
+  }).onConflictDoUpdate({
+    target: [chatSessions.userId, chatSessions.id],
+    set: { title: input.title.slice(0, 191), messages: JSON.stringify(input.messages), archived: input.archived ? 1 : 0, lastAccessedAt: now, updatedAt: now },
+  });
+  return { success: true };
+}
+
+export async function deleteChatSession(userId: number, id: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.delete(chatSessions).where(and(eq(chatSessions.userId, userId), eq(chatSessions.id, id)));
+  return { success: true };
+}
+
+/** Scheduled daily. Owner's account is explicitly excluded from inactivity deletion. */
+export async function deleteInactiveChatSessions(ownerEmail: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const result = await db.execute(sql`
+    DELETE FROM chat_sessions AS chats
+    USING users
+    WHERE chats.user_id = users.id
+      AND chats.last_accessed_at < ${cutoff}
+      AND ( ${ownerEmail.toLowerCase()} = '' OR lower(coalesce(users.email, '')) <> ${ownerEmail.toLowerCase()} )
+  `);
+  return { deleted: Number((result as any).rowCount ?? 0) };
 }
