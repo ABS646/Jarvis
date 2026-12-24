@@ -7,7 +7,7 @@ import { createContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
 import { processNextBackgroundJob } from "./worker";
 import { serveStatic } from "./_core/static";
-import { finishBackgroundJob, getBackgroundJobByIdempotencyKey } from "./db";
+import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 
 type AppOptions = {
@@ -34,6 +34,21 @@ export function createApp(options: AppOptions = {}): Express {
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled worker failed" });
+    }
+  });
+
+  app.post("/api/scheduled/chat-retention", async (req, res) => {
+    try {
+      const user = await sdk.authenticateRequest(req);
+      if (!user.isCron || !user.taskUid) {
+        res.status(403).json({ error: "scheduled retention authentication required" });
+        return;
+      }
+      const result = await deleteInactiveChatSessions(process.env.ADMIN_EMAIL ?? "imamudeenmuhammad646@gmail.com");
+      res.status(200).json({ ok: true, taskUid: user.taskUid, ...result });
+    } catch (error) {
+      console.error("[Chat retention] Scheduled cleanup failed", error instanceof Error ? error.message : "unknown error");
+      res.status(500).json({ error: "scheduled chat cleanup failed" });
     }
   });
 
