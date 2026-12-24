@@ -533,6 +533,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [jobMessage, setJobMessage] = useState("");
   const [assemblyManifest, setAssemblyManifest] = useState("");
   const [voiceoverUrl, setVoiceoverUrl] = useState("");
+  const [narrationText, setNarrationText] = useState("");
   const [musicUrl, setMusicUrl] = useState("");
   const [renderId, setRenderId] = useState("");
   const preferredModelId = "bytedance/seedance-2.0-mini";
@@ -540,6 +541,10 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const generate = trpc.video.generate.useMutation({
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
     onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
+  });
+  const narration = trpc.video.generateNarration.useMutation({
+    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated with ElevenLabs (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
+    onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
   });
   const assembly = trpc.video.assemble.useMutation({
     onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack ${result.environment === "production" ? "Production" : "Sandbox"} (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
@@ -597,7 +602,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include model-generated audio when this model publishes a matching audio price. Otherwise the request is rejected before submission.</small></label>
     </div>
     <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
-    <p className="section-description">Each AI request generates one provider-supported short clip. You can assemble multiple clips into one finished video up to 10 minutes; automatic script-to-scenes generation is not enabled yet.</p>
+    <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
     <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
     {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
@@ -608,6 +613,13 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
       <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in both Sandbox and Production.</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
+       <label className="profile-field"><span>Narration script (ElevenLabs)</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
+       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
+       <button className="secondary-action" disabled={narration.isPending || !narrationText.trim()} onClick={() => {
+         const characters = narrationText.trim().length;
+         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Exact currency cost is not available here.\\n\\nContinue?`)) return;
+         narration.mutate({ text: narrationText.trim(), confirmed: true });
+       }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
       <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim()} onClick={() => {
@@ -632,7 +644,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Sandbox output includes a watermark; Production output does not. This assembly step does not submit additional Seedance jobs. Automatic script-to-scenes generation is not yet enabled; you can currently generate clips individually and assemble them here.</p>
+      <p className="section-description">Sandbox output includes a watermark; Production output does not. This assembly step does not submit additional Seedance jobs. Narration can be generated through ElevenLabs after confirmation. Background music remains an optional licensed URL you supply.</p>
     </div>
   </div>;
 }
