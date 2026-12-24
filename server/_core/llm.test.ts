@@ -54,7 +54,7 @@ describe("OpenRouter provider", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       id: "openrouter-multimodal-response",
       created: 1,
-      model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro",
+      model: "qwen/qwen3.8-omni-flash",
       choices: [{ index: 0, message: { role: "assistant", content: "I inspected the media." }, finish_reason: "stop" }],
       usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12, cost: 0.00002 },
     }), { status: 200, headers: { "content-type": "application/json" } }));
@@ -62,7 +62,7 @@ describe("OpenRouter provider", () => {
 
     await invokeLLM({
       billingUserId: 7,
-      model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro",
+      model: "qwen/qwen3.8-omni-flash",
       messages: [{ role: "user", content: media as never }],
     });
     const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
