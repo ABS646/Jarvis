@@ -134,6 +134,90 @@ const readBlobAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) 
   reader.onerror = () => reject(reader.error ?? new Error("Could not read attachment"));
   reader.readAsDataURL(blob);
 });
+const OFFICE_MAX_BYTES = 20 * 1024 * 1024;
+const MEDIA_MAX_BYTES = 2.5 * 1024 * 1024;
+const officeExtension = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
+const isOfficeDocumentFile = (file: Pick<File, "name">) => ["docx", "xlsx", "pptx"].includes(officeExtension(file.name));
+const officeMimeType = (name: string) => ({
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+} as Record<string, string>)[officeExtension(name)] ?? "application/octet-stream";
+const readOfficeZipEntries = async (file: File) => {
+  const bytes = await file.arrayBuffer();
+  const view = new DataView(bytes);
+  const minEocd = Math.max(0, bytes.byteLength - 65_557);
+  let eocd = -1;
+  for (let offset = bytes.byteLength - 22; offset >= minEocd; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) { eocd = offset; break; }
+  }
+  if (eocd < 0) throw new Error("This Office document is not a valid ZIP package.");
+  const count = view.getUint16(eocd + 10, true);
+  let cursor = view.getUint32(eocd + 16, true);
+  const entries = new Map<string, string>();
+  let totalUncompressed = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) throw new Error("Office document directory is invalid.");
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(bytes, cursor + 46, nameLength));
+    cursor += 46 + nameLength + extraLength + commentLength;
+    if (!/\.(?:xml|rels)$/i.test(name) || uncompressedSize === 0) continue;
+    totalUncompressed += uncompressedSize;
+    if (uncompressedSize > 10 * 1024 * 1024 || totalUncompressed > 40 * 1024 * 1024) throw new Error("This Office document expands beyond the safe extraction limit.");
+    if (view.getUint32(localOffset, true) !== 0x04034b50) throw new Error("Office document entry is invalid.");
+    const localNameLength = view.getUint16(localOffset + 26, true);
+    const localExtraLength = view.getUint16(localOffset + 28, true);
+    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
+    const compressed = new Uint8Array(bytes, dataOffset, compressedSize);
+    let output: ArrayBuffer;
+    if (method === 0) output = compressed.slice().buffer;
+    else if (method === 8) {
+      const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      output = await new Response(stream).arrayBuffer();
+    } else continue;
+    entries.set(name, new TextDecoder().decode(output));
+  }
+  return entries;
+};
+const officeXmlText = (xml: string) => {
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  if (document.querySelector("parsererror")) throw new Error("Office document contains invalid XML.");
+  return Array.from(document.getElementsByTagName("*"))
+    .filter(node => ["t", "v"].includes(node.localName))
+    .map(node => node.textContent ?? "").filter(Boolean);
+};
+const extractOfficeText = async (file: File) => {
+  const entries = await readOfficeZipEntries(file);
+  const ext = officeExtension(file.name);
+  let content = "";
+  if (ext === "docx") {
+    const parts = [...entries.entries()].filter(([name]) => /^word\/(?:document|header\d*|footer\d*)\.xml$/i.test(name)).sort(([a], [b]) => a.localeCompare(b));
+    content = parts.map(([, xml]) => officeXmlText(xml).join("")).join("\n\n");
+  } else if (ext === "pptx") {
+    const slides = [...entries.entries()].filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/i.test(name)).sort(([a], [b]) => Number(a.match(/slide(\d+)/i)?.[1] ?? 0) - Number(b.match(/slide(\d+)/i)?.[1] ?? 0));
+    content = slides.map(([name, xml], index) => "Slide " + (index + 1) + "\n" + officeXmlText(xml).join(" ")).join("\n\n");
+  } else {
+    const sharedXml = entries.get("xl/sharedStrings.xml");
+    const shared = sharedXml ? Array.from(new DOMParser().parseFromString(sharedXml, "application/xml").getElementsByTagName("si")).map(item => Array.from(item.getElementsByTagName("t")).map(node => node.textContent ?? "").join("")) : [];
+    const sheets = [...entries.entries()].filter(([name]) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name)).sort(([a], [b]) => Number(a.match(/sheet(\d+)/i)?.[1] ?? 0) - Number(b.match(/sheet(\d+)/i)?.[1] ?? 0));
+    content = sheets.map(([name, xml], index) => {
+      const document = new DOMParser().parseFromString(xml, "application/xml");
+      const rows = Array.from(document.getElementsByTagName("row")).map(row => Array.from(row.getElementsByTagName("c")).map(cell => {
+        const value = cell.getElementsByTagName("v")[0]?.textContent ?? "";
+        return cell.getAttribute("t") === "s" ? shared[Number(value)] ?? "" : cell.getAttribute("t") === "inlineStr" ? Array.from(cell.getElementsByTagName("t")).map(node => node.textContent ?? "").join("") : value;
+      }).join("\t"));
+      return "Sheet " + (index + 1) + "\n" + rows.join("\n");
+    }).join("\n\n");
+  }
+  if (!content.trim()) throw new Error("No readable text was found in this Office document.");
+  return content;
+};
 const chatMessageText = (content: ChatMessage["content"]) => typeof content === "string"
   ? content
   : content.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join("\n");
