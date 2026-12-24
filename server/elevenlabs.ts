@@ -48,7 +48,7 @@ export async function generateNarrationAudio(input: {
   const bucketResponse = await fetch(`${supabaseUrl}/storage/v1/bucket`, {
     method: "POST",
     headers: { authorization: `Bearer ${serviceKey}`, apikey: serviceKey, "content-type": "application/json" },
-    body: JSON.stringify({ id: MEDIA_BUCKET, name: MEDIA_BUCKET, public: false, fileSizeLimit: 50 * 1024 * 1024, allowedMimeTypes: ["audio/mpeg"] }),
+    body: JSON.stringify({ id: MEDIA_BUCKET, name: MEDIA_BUCKET, public: false, file_size_limit: 50 * 1024 * 1024, allowed_mime_types: ["audio/mpeg"] }),
   });
   if (!bucketResponse.ok && bucketResponse.status !== 409) {
     throw new Error("Supabase Storage bucket setup failed. Create the private jarvis-media bucket and retry.");
