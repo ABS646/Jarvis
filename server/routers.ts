@@ -124,6 +124,10 @@ const chatContentPart = z.discriminatedUnion("type", [
     type: z.literal("file_url"),
     file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
   }),
+  z.object({
+    type: z.literal("video_url"),
+    video_url: z.object({ url: z.string().min(1).max(16_000_000) }),
+  }),
 ]);
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
 
@@ -201,7 +205,7 @@ export const appRouter = router({
           content: z.union([z.string().trim().min(1).max(6000), chatContentPart.array().min(1).max(9)]),
         })).min(1).max(30),
       }).refine(({ messages }) => messages.reduce((total, message) => total + (Array.isArray(message.content)
-        ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : 0), 0)
+        ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : part.type === "video_url" ? part.video_url.url.length : 0), 0)
         : 0), 0) <= MAX_CHAT_ATTACHMENT_CHARS, "Combined attachments exceed the supported request size. Remove a file and try again."))
       .mutation(async ({ ctx, input }) => {
         const now = Date.now();
