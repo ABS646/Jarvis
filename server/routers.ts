@@ -444,7 +444,7 @@ CAPABILITY AND RELIABILITY
           supportedResolutions: Array.isArray(model.supported_resolutions) ? model.supported_resolutions : [],
           supportedAspectRatios: Array.isArray(model.supported_aspect_ratios) ? model.supported_aspect_ratios : [],
           pricingSkus: model.pricing_skus ?? {},
-          generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+          generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && process.env.JARVIS_VIDEO_BILLING_READY === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
         }));
     }),
     generate: protectedProcedure
@@ -457,8 +457,8 @@ CAPABILITY AND RELIABILITY
         generateAudio: z.boolean().default(false),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (process.env.JARVIS_VIDEO_GENERATION_ENABLED !== "true") {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid video generation is disabled until the authorised account holder approves provider billing and the owner enables it." });
+        if (process.env.JARVIS_VIDEO_GENERATION_ENABLED !== "true" || process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid video generation is disabled until customer-wallet charging, provider-cost settlement, and owner billing safeguards are implemented and verified." });
         }
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
@@ -570,6 +570,9 @@ CAPABILITY AND RELIABILITY
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid Shotstack assembly is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
+        }
         try {
           const result = await createShotstackRender(input);
           await createActivityEvent({
@@ -685,6 +688,9 @@ CAPABILITY AND RELIABILITY
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
+        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid ElevenLabs narration is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
+        }
         await createActivityEvent({
           userId: ctx.user.id,
           kind: "video_narration",
