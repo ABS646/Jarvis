@@ -6,7 +6,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks } from "./db";
+import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
@@ -143,6 +143,24 @@ export const appRouter = router({
         success: true,
       } as const;
     }),
+  }),
+
+  chats: router({
+    list: protectedProcedure.query(({ ctx }) => listChatSessions(ctx.user.id)),
+    save: protectedProcedure
+      .input(z.object({
+        id: z.string().min(1).max(96),
+        title: z.string().trim().min(1).max(191),
+        messages: z.array(z.object({
+          role: z.enum(["user", "assistant", "system"]),
+          content: z.string().max(20000),
+        })).max(100),
+        archived: z.boolean().optional(),
+      }))
+      .mutation(({ ctx, input }) => saveChatSession(ctx.user.id, input)),
+    delete: protectedProcedure
+      .input(z.object({ id: z.string().min(1).max(96) }))
+      .mutation(({ ctx, input }) => deleteChatSession(ctx.user.id, input.id)),
   }),
 
   profile: router({
