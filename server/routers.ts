@@ -264,9 +264,11 @@ export const appRouter = router({
         const result = await invokeLLM({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
-          ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
-            ? { model: "openai/gpt-4o" }
-            : {}),
+          ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
+            ? { model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro" }
+            : latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
+              ? { model: "openai/gpt-4o" }
+              : {}),
           messages: [
             {
               role: "system",
