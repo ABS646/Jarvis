@@ -267,9 +267,9 @@ export const appRouter = router({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
-            ? { model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:nitro" }
+            ? { model: "qwen/qwen3.8-omni-flash" }
             : latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "image_url" || (part.type === "file_url" && part.file_url.mime_type === "application/pdf"))
-              ? { model: "openai/gpt-4o" }
+              ? { model: "openai/gpt-4o-mini" }
               : {}),
           messages: [
             {
