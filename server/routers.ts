@@ -234,6 +234,9 @@ export const appRouter = router({
         }));
         const latestUserMessage = [...preparedMessages].reverse().find(message => message.role === "user");
         const latestContent = latestUserMessage?.content;
+        const latestAudioTranscript = Array.isArray(latestContent)
+          ? latestContent.find(part => part.type === "text" && part.text.startsWith("[Audio transcript:"))?.text
+          : undefined;
         const retrievalQuery = typeof latestContent === "string"
           ? latestContent
           : Array.isArray(latestContent)
@@ -306,7 +309,7 @@ CAPABILITY AND RELIABILITY
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
-        return { message: content.trim(), processedMessages: preparedMessages };
+        return { message: content.trim(), latestAudioTranscript };
       }),
   }),
 
