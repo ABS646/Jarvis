@@ -16,6 +16,7 @@ import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
+import { generateNarrationAudio } from "./elevenlabs";
 
 
 function estimateOpenRouterVideoCost(
@@ -650,6 +651,40 @@ CAPABILITY AND RELIABILITY
           throw new Error("The video director returned invalid scene timings. Please try again.");
         }
         return { ...plan, scenes, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
+      }),
+    narrationEstimate: protectedProcedure
+      .input(z.object({ text: z.string().trim().min(1).max(10000) }))
+      .query(({ input }) => ({ characterCount: input.text.length, estimatedProviderCredits: input.text.length, currencyEstimate: null })),
+    generateNarration: protectedProcedure
+      .input(z.object({
+        text: z.string().trim().min(1).max(10000),
+        confirmed: z.literal(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "video_narration",
+          message: "ElevenLabs narration generation requested after user confirmation.",
+          metadata: JSON.stringify({ characterCount: input.text.length, provider: "elevenlabs" }),
+        });
+        try {
+          const result = await generateNarrationAudio({ userId: ctx.user.id, text: input.text });
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "success",
+            message: "Narration audio generated and stored for video assembly.",
+            metadata: JSON.stringify({ provider: "elevenlabs", characterCount: result.characterCount, urlExpiresInSeconds: result.expiresInSeconds }),
+          });
+          return result;
+        } catch (error) {
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "error",
+            message: "ElevenLabs narration generation failed.",
+            metadata: JSON.stringify({ provider: "elevenlabs", reason: error instanceof Error ? error.message : "Unknown error" }),
+          });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Narration generation failed." });
+        }
       }),
   }),
 
