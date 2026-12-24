@@ -39,13 +39,13 @@ export function createApp(options: AppOptions = {}): Express {
 
   app.get("/api/scheduled/chat-retention", async (req, res) => {
     try {
-      const user = await sdk.authenticateRequest(req);
-      if (!user.isCron || !user.taskUid) {
+      const cronSecret = process.env.CRON_SECRET;
+      if (!cronSecret || req.header("authorization") !== `Bearer ${cronSecret}`) {
         res.status(403).json({ error: "scheduled retention authentication required" });
         return;
       }
       const result = await deleteInactiveChatSessions(process.env.ADMIN_EMAIL ?? "imamudeenmuhammad646@gmail.com");
-      res.status(200).json({ ok: true, taskUid: user.taskUid, ...result });
+      res.status(200).json({ ok: true, ...result });
     } catch (error) {
       console.error("[Chat retention] Scheduled cleanup failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled chat cleanup failed" });
