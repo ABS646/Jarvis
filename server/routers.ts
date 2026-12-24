@@ -82,7 +82,7 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
   const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
   if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
   const subtype = match[1].toLowerCase();
-  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype.replace(/^x-/, "");
+  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype === "mp4" ? "m4a" : subtype.replace(/^x-/, "");
   const supported = new Set(["wav", "mp3", "flac", "m4a", "ogg", "webm", "aac"]);
   if (!supported.has(format)) throw new TRPCError({ code: "BAD_REQUEST", message: "Supported audio formats are WAV, MP3, FLAC, M4A, OGG, WebM and AAC." });
   const rawBase64 = match[2];
