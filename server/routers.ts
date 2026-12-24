@@ -15,6 +15,8 @@ import { ENV } from "./_core/env";
 import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
+import { normalizeSceneDurations } from "./video-pipeline";
+import { generateNarrationAudio } from "./elevenlabs";
 
 
 function estimateOpenRouterVideoCost(
@@ -545,35 +547,32 @@ CAPABILITY AND RELIABILITY
       .input(z.object({
         clips: z.array(z.object({
           url: z.string().url().max(2048),
-          duration: z.number().finite().min(1).max(1800),
-        })).min(1).max(150),
+          duration: z.number().finite().min(1).max(600),
+        })).min(1).max(150).refine(clips => clips.reduce((total, clip) => total + clip.duration, 0) <= 600, "The complete video cannot exceed 10 minutes."),
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
         voiceover: z.object({
           url: z.string().url().max(2048),
           start: z.number().finite().min(0).optional(),
-          duration: z.number().finite().positive().max(1800).optional(),
+          duration: z.number().finite().positive().max(600).optional(),
           volume: z.number().finite().min(0).max(1).optional(),
         }).optional(),
         music: z.object({
           url: z.string().url().max(2048),
           start: z.number().finite().min(0).optional(),
-          duration: z.number().finite().positive().max(1800).optional(),
+          duration: z.number().finite().positive().max(600).optional(),
           volume: z.number().finite().min(0).max(1).optional(),
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (!ENV.shotstackApiKey.trim()) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shotstack is not configured on this deployment." });
-        }
         try {
           const result = await createShotstackRender(input);
           await createActivityEvent({
             userId: ctx.user.id,
             kind: "shotstack_render",
-            message: "Video assembly submitted to Shotstack Sandbox.",
-            metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount }),
+            message: "Video assembly submitted to Shotstack " + (result.environment === "production" ? "Production." : "Sandbox."),
+            metadata: JSON.stringify({ renderId: result.renderId, durationSeconds: result.durationSeconds, clipCount: result.clipCount, environment: result.environment }),
           });
-          return { ...result, environment: "sandbox" as const };
+          return result;
         } catch (error) {
           throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack render could not be submitted." });
         }
@@ -582,13 +581,14 @@ CAPABILITY AND RELIABILITY
       .input(z.object({ renderId: z.string().trim().min(8).max(191) }))
       .query(async ({ ctx, input }) => {
         const events = await listActivityEvents(ctx.user.id, 200);
-        const owned = events.some(event => {
+        const owned = events.find(event => {
           if (event.kind !== "shotstack_render" || !event.metadata) return false;
           try { return (JSON.parse(event.metadata) as { renderId?: string }).renderId === input.renderId; } catch { return false; }
         });
-        if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Render not found in this account." });
+        if (!owned?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Render not found in this account." });
+        const renderMetadata = JSON.parse(owned.metadata) as { environment?: "production" | "sandbox" };
         try {
-          return await getShotstackRender(input.renderId);
+          return await getShotstackRender(input.renderId, renderMetadata.environment);
         } catch (error) {
           throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack status could not be retrieved." });
         }
@@ -596,14 +596,14 @@ CAPABILITY AND RELIABILITY
     estimate: protectedProcedure
       .input(z.object({
         model: z.enum(["kling3-standard-audio", "veo31-fast-audio", "gen4-turbo", "kling4-720p"]),
-        durationSeconds: z.number().int().min(4).max(30),
+        durationSeconds: z.number().int().min(4).max(600),
       }))
       .query(({ input }) => quoteVideoCredits({ model: input.model as VideoModelKey, durationSeconds: input.durationSeconds })),
     createPlan: protectedProcedure
       .input(z.object({
         prompt: z.string().trim().min(8).max(2400),
         style: z.enum(["cinematic", "social", "product", "anime", "minimal"]).default("cinematic"),
-        durationSeconds: z.number().int().min(4).max(30).default(12),
+        durationSeconds: z.number().int().min(4).max(600).default(12),
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -612,7 +612,7 @@ CAPABILITY AND RELIABILITY
           messages: [
             {
               role: "system",
-              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 5 scenes. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
+              content: `You are J.A.R.V.I.S's video director. Create a safe, production-ready motion-graphics storyboard for the authenticated operator. Return only JSON matching the requested schema. Break the requested duration into 2 to 20 scenes, with every scene assigned a positive integer durationSeconds and all scene durations adding up exactly to the requested total. Every scene must have a concise title, a short caption, a visual direction that can be represented with shapes, gradients, typography, and icons, and an accent color as a six-digit hex value. Do not include copyrighted characters, real-person likenesses, unsafe instructions, or claims that a rendered file already exists.`,
             },
             {
               role: "user",
@@ -632,36 +632,77 @@ CAPABILITY AND RELIABILITY
                 scenes: {
                   type: "array",
                   minItems: 2,
-                  maxItems: 5,
+                  maxItems: 20,
                   items: {
                     type: "object",
                     additionalProperties: false,
-                    required: ["title", "caption", "visual", "accent"],
+                    required: ["title", "caption", "visual", "accent", "durationSeconds"],
                     properties: {
                       title: { type: "string", minLength: 1, maxLength: 80 },
                       caption: { type: "string", minLength: 1, maxLength: 180 },
                       visual: { type: "string", minLength: 1, maxLength: 300 },
                       accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+                      durationSeconds: { type: "integer", minimum: 1, maximum: 600 },
                     },
                   },
                 },
               },
             },
           },
-          maxTokens: 1200,
+          maxTokens: 6000,
         });
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) throw new Error("The video director returned no storyboard.");
-        let plan: { title: string; summary: string; scenes: Array<{ title: string; caption: string; visual: string; accent: string }> };
+        let plan: { title: string; summary: string; scenes: Array<{ title: string; caption: string; visual: string; accent: string; durationSeconds: number }> };
         try {
           plan = JSON.parse(content) as typeof plan;
         } catch {
           throw new Error("The video director returned an invalid storyboard. Please try again.");
         }
-        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes) || plan.scenes.length < 2) {
+        if (!plan.title || !plan.summary || !Array.isArray(plan.scenes)) {
           throw new Error("The video director returned an incomplete storyboard. Please try again.");
         }
-        return { ...plan, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
+        let scenes: typeof plan.scenes;
+        try {
+          scenes = normalizeSceneDurations(plan.scenes, input.durationSeconds);
+        } catch {
+          throw new Error("The video director returned invalid scene timings. Please try again.");
+        }
+        return { ...plan, scenes, durationSeconds: input.durationSeconds, aspectRatio: input.aspectRatio, style: input.style };
+      }),
+    narrationEstimate: protectedProcedure
+      .input(z.object({ text: z.string().trim().min(1).max(10000) }))
+      .query(({ input }) => ({ characterCount: input.text.length, estimatedProviderCredits: input.text.length, currencyEstimate: null })),
+    generateNarration: protectedProcedure
+      .input(z.object({
+        text: z.string().trim().min(1).max(10000),
+        confirmed: z.literal(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "video_narration",
+          message: "ElevenLabs narration generation requested after user confirmation.",
+          metadata: JSON.stringify({ characterCount: input.text.length, provider: "elevenlabs" }),
+        });
+        try {
+          const result = await generateNarrationAudio({ userId: ctx.user.id, text: input.text });
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "success",
+            message: "Narration audio generated and stored for video assembly.",
+            metadata: JSON.stringify({ provider: "elevenlabs", characterCount: result.characterCount, urlExpiresInSeconds: result.expiresInSeconds }),
+          });
+          return result;
+        } catch (error) {
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: "error",
+            message: "ElevenLabs narration generation failed.",
+            metadata: JSON.stringify({ provider: "elevenlabs", reason: error instanceof Error ? error.message : "Unknown error" }),
+          });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Narration generation failed." });
+        }
       }),
   }),
 

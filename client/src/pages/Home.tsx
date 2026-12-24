@@ -427,43 +427,19 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
   const [plan, setPlan] = useState<VideoPlan | null>(null);
   const [videoUrl, setVideoUrl] = useState("");
   const [rendering, setRendering] = useState(false);
+  const createPlan = trpc.video.createPlan.useMutation();
   const dimensions = aspectRatio === "9:16" ? { width: 360, height: 640 } : aspectRatio === "1:1" ? { width: 540, height: 540 } : { width: 640, height: 360 };
 
-  const generateStoryboard = () => {
+  const generateStoryboard = async () => {
     if (prompt.trim().length < 8) { onNotice("Describe the video first", "Give J.A.R.V.I.S a little more direction for the video."); return; }
-    const brief = prompt.trim().replace(/[.!?]+$/, "");
-    const title = brief.split(/\s+/).slice(0, 8).join(" ").replace(/^./, value => value.toUpperCase()).slice(0, 120);
-    const palette: Record<typeof style, string[]> = {
-      cinematic: ["#59e7ff", "#8b7cff", "#f4c76b", "#59e7ff"],
-      social: ["#ff6b9d", "#59e7ff", "#b6f36b", "#ff6b9d"],
-      product: ["#59e7ff", "#b6f36b", "#f4c76b", "#59e7ff"],
-      anime: ["#ff78b7", "#8b7cff", "#59e7ff", "#ff78b7"],
-      minimal: ["#d5e7f2", "#59e7ff", "#a8bdca", "#d5e7f2"],
-    };
-    const beats = [
-      { title: "THE IDEA", caption: "A clear idea takes shape.", visual: "A calm opening with a focused title and a glowing central form." },
-      { title: "BUILD MOMENTUM", caption: "The story gathers energy.", visual: "Layered geometric motion, light trails and confident typography." },
-      { title: "MAKE IT REAL", caption: "The key benefit comes into focus.", visual: "A bold reveal with animated rings and a strong visual focal point." },
-      { title: "THE NEXT CHAPTER", caption: "A simple closing call to action.", visual: "A clean end card with a subtle pulse and room for a brand mark." },
-    ];
-    const sceneCount = durationSeconds >= 20 ? 4 : 3;
-    const scenes = beats.slice(0, sceneCount).map((beat, index) => ({
-      ...beat,
-      caption: index === 1 ? brief.slice(0, 90) : beat.caption,
-      visual: index === 2 ? `${beat.visual} Brief: ${brief.slice(0, 150)}` : beat.visual,
-      accent: palette[style][index],
-    }));
-    const nextPlan: VideoPlan = {
-      title,
-      summary: `A ${style} ${durationSeconds}-second motion-graphics draft built locally from your brief. No paid AI video API is called.`,
-      scenes,
-      durationSeconds,
-      aspectRatio,
-      style,
-    };
-    setPlan(nextPlan);
-    setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
-    onNotice("Storyboard ready", "Created locally at no API cost. Review the scenes, then render your WebM draft.");
+    try {
+      const result = await createPlan.mutateAsync({ prompt: prompt.trim(), style, durationSeconds, aspectRatio });
+      setPlan({ ...result, aspectRatio, style });
+      setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return ""; });
+      onNotice("AI storyboard ready", "J.A.R.V.I.S generated and validated the scene plan. Review it before any paid footage is generated.");
+    } catch (error) {
+      onNotice("Storyboard generation failed", error instanceof Error ? error.message : "The AI director could not create a plan.");
+    }
   };
 
   const renderDraft = async () => {
@@ -492,7 +468,7 @@ function VideoStudioPanel({ onNotice }: { onNotice: (title: string, detail: stri
     try { const blob = await finished; setVideoUrl(previous => { if (previous) URL.revokeObjectURL(previous); return URL.createObjectURL(blob); }); onNotice("Draft rendered", "Your video is ready for local preview and download. Nothing was published."); } catch (error) { onNotice("Render failed", error instanceof Error ? error.message : "The browser could not render this draft."); } finally { setRendering(false); stream.getTracks().forEach(track => track.stop()); }
   };
 
-  return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">The local storyboard engine turns your brief into scenes, then renders a motion-graphics video in your browser. No paid AI API, GPU rental, or automatic publishing is used.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Seconds</span><input type="number" min={4} max={30} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(30, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={rendering}><Sparkles size={15} /> "Create free storyboard"</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
+  return <div className="video-studio-grid"><div className="surface-panel video-control-panel"><div className="panel-heading"><div><span className="section-eyebrow">DIRECTOR CONSOLE</span><h2>Create from an idea</h2></div><Sparkles size={18} /></div><p className="section-description">The AI director turns your brief into a reviewed scene plan. Paid footage generation requires a separate cost estimate and confirmation.</p><label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={2400} rows={6} placeholder="Describe the story, product, mood, and audience..." /></label><div className="video-options"><label className="profile-field"><span>Style</span><select value={style} onChange={event => setStyle(event.target.value as typeof style)}><option value="cinematic">Cinematic</option><option value="social">Social short</option><option value="product">Product launch</option><option value="anime">Anime-inspired</option><option value="minimal">Minimal</option></select></label><label className="profile-field"><span>Format</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option value="16:9">Landscape 16:9</option><option value="9:16">Vertical 9:16</option><option value="1:1">Square 1:1</option></select></label><label className="profile-field"><span>Duration (seconds, max 10 minutes)</span><input type="number" min={4} max={600} value={durationSeconds} onChange={event => setDurationSeconds(Math.min(600, Math.max(4, Number(event.target.value) || 12)))} /></label></div><div className="video-action-row"><button className="primary-action" onClick={() => void generateStoryboard()} disabled={rendering || createPlan.isPending}><Sparkles size={15} /> {createPlan.isPending ? "Planning..." : "Create AI storyboard"}</button>{plan && <button className="secondary-action" onClick={() => void renderDraft()} disabled={rendering}><Play size={14} /> {rendering ? "Rendering..." : "Render WebM"}</button>}</div><div className="info-callout"><ShieldCheck size={16} /><div><strong>Approval-safe by default</strong><span>Video drafts stay in this workspace. Downloading is local; publishing requires a separate approved adapter.</span></div></div></div><div className="surface-panel video-preview-panel"><div className="panel-heading"><div><span className="section-eyebrow">LIVE PREVIEW</span><h2>{plan?.title || "No storyboard yet"}</h2></div><span className="connection-state ready"><span /> LOCAL RENDERER</span></div><div className="video-canvas-wrap">{plan ? <canvas ref={canvasRef} className="video-canvas" style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }} /> : <div className="video-empty"><Video size={30} /><strong>Describe your next video</strong><span>J.A.R.V.I.S will turn the brief into scenes you can review before rendering.</span></div>}</div>{plan && <><p className="video-summary">{plan.summary}</p><div className="video-scene-list">{plan.scenes.map((scene, index) => <div className="video-scene-row" key={`${scene.title}-${index}`}><span style={{ background: scene.accent }} /><strong>{String(index + 1).padStart(2, "0")}</strong><div><b>{scene.title}</b><small>{scene.visual}</small></div></div>)}</div></>}{videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} download={`${(plan?.title || "jarvis-video").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webm`}><Download size={14} /> Download draft</a></div>}</div></div>;
 }
 
 
@@ -557,6 +533,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [jobMessage, setJobMessage] = useState("");
   const [assemblyManifest, setAssemblyManifest] = useState("");
   const [voiceoverUrl, setVoiceoverUrl] = useState("");
+  const [narrationText, setNarrationText] = useState("");
   const [musicUrl, setMusicUrl] = useState("");
   const [renderId, setRenderId] = useState("");
   const preferredModelId = "bytedance/seedance-2.0-mini";
@@ -565,8 +542,12 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
     onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
   });
+  const narration = trpc.video.generateNarration.useMutation({
+    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated with ElevenLabs (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
+    onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
+  });
   const assembly = trpc.video.assemble.useMutation({
-    onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack Sandbox (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
+    onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack ${result.environment === "production" ? "Production" : "Sandbox"} (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
     onError: error => { setJobMessage(error.message); onNotice("Assembly could not start", error.message); },
   });
   const renderStatus = trpc.video.renderStatus.useQuery({ renderId }, {
@@ -592,7 +573,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   useEffect(() => {
     if (!renderStatus.data) return;
     if (renderStatus.data.status === "done" && renderStatus.data.url) {
-      setJobMessage("Shotstack assembly completed. The sandbox output is watermarked.");
+      setJobMessage(renderStatus.data.environment === "sandbox" ? "Shotstack Sandbox assembly completed. The output is watermarked." : "Shotstack Production assembly completed.");
     } else if (renderStatus.data.status === "failed") {
       setJobMessage(renderStatus.data.error || "Shotstack render failed.");
     } else {
@@ -621,7 +602,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include model-generated audio when this model publishes a matching audio price. Otherwise the request is rejected before submission.</small></label>
     </div>
     <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
-    <p className="section-description">This control generates one supported short clip per request. Script-based videos up to 30 minutes still require the multi-scene render and assembly service; they are not enabled yet.</p>
+    <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
     <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
     {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
@@ -630,8 +611,15 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
     <div className="video-assembly-panel">
       <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
-      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. Sandbox maximum: 10 minutes per render (production limits are configured separately).</p>
+      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in both Sandbox and Production.</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
+       <label className="profile-field"><span>Narration script (ElevenLabs)</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
+       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
+       <button className="secondary-action" disabled={narration.isPending || !narrationText.trim()} onClick={() => {
+         const characters = narrationText.trim().length;
+         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Exact currency cost is not available here.\\n\\nContinue?`)) return;
+         narration.mutate({ text: narrationText.trim(), confirmed: true });
+       }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
       <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim()} onClick={() => {
@@ -639,8 +627,12 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
           const [url, seconds] = line.split("|").map(value => value.trim());
           return { url, duration: Number(seconds) };
         });
-        if (clips.some(clip => !clip.url || !Number.isFinite(clip.duration) || clip.duration < 1)) {
-          setJobMessage("Each line must contain a public HTTPS video URL, a | separator, and a duration in seconds.");
+        if (clips.some(clip => !clip.url || !Number.isFinite(clip.duration) || clip.duration < 1 || clip.duration > 600)) {
+          setJobMessage("Each line must contain a public HTTPS video URL, a | separator, and a duration from 1 to 600 seconds.");
+          return;
+        }
+        if (clips.reduce((total, clip) => total + clip.duration, 0) > 600) {
+          setJobMessage("The complete video cannot exceed 10 minutes (600 seconds).");
           return;
         }
         assembly.mutate({
@@ -649,10 +641,10 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
           ...(voiceoverUrl.trim() ? { voiceover: { url: voiceoverUrl.trim() } } : {}),
           ...(musicUrl.trim() ? { music: { url: musicUrl.trim(), volume: 0.25 } } : {}),
         });
-      }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (Sandbox)"}</button>
+      }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Sandbox output includes a watermark. This assembly step does not submit additional Seedance jobs. Long-form script-to-scenes automation is a separate stage and is not yet complete.</p>
+      <p className="section-description">Sandbox output includes a watermark; Production output does not. This assembly step does not submit additional Seedance jobs. Narration can be generated through ElevenLabs after confirmation. Background music remains an optional licensed URL you supply.</p>
     </div>
   </div>;
 }
@@ -1271,8 +1263,10 @@ export default function Home() {
           const ratios = selectedModel.supportedAspectRatios?.length ? selectedModel.supportedAspectRatios : ["16:9"];
           const aspectRatio = (ratios.includes("16:9") ? "16:9" : ratios[0]) as "16:9" | "9:16" | "1:1";
           const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution);
-          if (requestedDuration !== null && requestedDuration > 30) {
-            videoReply = "I recognised your long-form video request. The connected Seedance endpoint currently supports only one short clip of up to 30 seconds; automatic multi-scene videos up to 30 minutes are not implemented yet. I have not submitted anything.";
+          if (requestedDuration !== null && requestedDuration > 600) {
+            videoReply = "J.A.R.V.I.S supports finished videos up to 10 minutes (600 seconds), not longer. No generation was submitted."; 
+          } else if (requestedDuration !== null && requestedDuration > 30) {
+            videoReply = "I recognised your long-form video request. The final video can be assembled up to 10 minutes, but this chat flow currently generates one short clip at a time. Use Video Studio to generate clips and assemble them; automatic script-to-scenes generation is not enabled yet. No job was submitted."; 
           } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
             videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
           } else if (estimate === null) {
