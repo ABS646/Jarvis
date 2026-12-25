@@ -18,6 +18,8 @@ export type GmailMessage = {
   snippet: string;
   body: string;
   labelIds: string[];
+  messageId: string;
+  references: string;
 };
 
 type TokenSet = { accessToken: string; refreshToken?: string; expiresAt?: Date };
@@ -97,6 +99,8 @@ export async function getGmailMessage(accessToken: string, id: string): Promise<
     snippet: String(message.snippet ?? ""),
     body: collectText(message.payload),
     labelIds: Array.isArray(message.labelIds) ? message.labelIds : [],
+    messageId: headerValue(headers, "Message-ID"),
+    references: headerValue(headers, "References"),
   };
 }
 
@@ -122,5 +126,18 @@ export async function sendGmailReply(accessToken: string, input: {
   return gmailRequest<{ id: string; threadId: string; labelIds?: string[] }>(accessToken, "messages/send", {
     method: "POST",
     body: JSON.stringify({ raw, threadId: input.threadId }),
+  });
+}
+
+export async function getGmailThread(accessToken: string, threadId: string) {
+  return gmailRequest<{ messages?: Array<{ id: string; threadId: string; labelIds?: string[]; internalDate?: string; payload?: any }> }>(
+    accessToken, `threads/${encodeURIComponent(threadId)}?format=full`
+  );
+}
+
+export async function markGmailMessageRead(accessToken: string, id: string) {
+  return gmailRequest<{ id: string; labelIds?: string[] }>(accessToken, `messages/${encodeURIComponent(id)}/modify`, {
+    method: "POST",
+    body: JSON.stringify({ removeLabelIds: ["UNREAD"] }),
   });
 }
