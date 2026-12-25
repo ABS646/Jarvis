@@ -16,29 +16,10 @@ type TaskClassification = {
   reason: string;
 };
 
-const gatewayBrainModels: Record<SelectedBrain, () => string> = {
+const brainModels: Record<SelectedBrain, () => string> = {
   economy: () => ENV.jarvisEconomyModel,
   coding: () => ENV.jarvisCodingModel,
   orchestrator: () => ENV.jarvisOrchestratorModel,
-};
-
-const activeProvider = () => {
-  if (ENV.openRouterApiKey.trim()) return "openrouter";
-  if (ENV.openAiApiKey.trim()) return "openai";
-  if (ENV.llmProvider === "gateway" && (ENV.vercelOidcToken || ENV.aiGatewayApiKey)) return "gateway";
-  if (ENV.llmProvider === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
-  if (ENV.llmProvider === "openai") return ENV.geminiApiKey.trim() ? "gemini" : "unconfigured";
-  if (ENV.geminiApiKey.trim()) return "gemini";
-  if (ENV.vercelOidcToken || ENV.aiGatewayApiKey) return "gateway";
-  return ENV.llmProvider || "unconfigured";
-};
-
-const modelForBrain = (brain: SelectedBrain) => {
-  const provider = activeProvider();
-  if (provider === "openrouter") return gatewayBrainModels[brain]();
-  if (provider === "openai") return ENV.openAiModel;
-  if (provider === "gemini") return ENV.geminiModel;
-  return gatewayBrainModels[brain]();
 };
 
 /**
@@ -94,8 +75,10 @@ export function selectJarvisBrain(
   messages: Array<{ role: string; content: unknown }>
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
-  const provider = activeProvider();
-  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
+  const configuredProvider = ENV.llmProvider;
+  const providerConfigured = configuredProvider
+    ? configuredProvider === "openrouter" && Boolean(ENV.openRouterApiKey)
+    : Boolean(ENV.openRouterApiKey);
 
   if (!providerConfigured) {
     return requested === "auto"
@@ -112,7 +95,7 @@ export function selectJarvisBrain(
   }
 
   const selected = requested === "auto" ? classification.brain : requested;
-  const model = modelForBrain(selected);
+  const model = brainModels[selected]();
 
   if (model) {
     return {
@@ -129,22 +112,20 @@ export function selectJarvisBrain(
     throw new Error(`The ${selected} brain has no model configured on the server.`);
   }
 
-  return {
-    brain: "legacy",
-    taskType: classification.taskType,
-    reason: "No model is configured for the detected task; using the configured provider.",
-  };
+  throw new Error(`No OpenRouter model is configured for the ${selected} brain.`);
 }
 
 export function getBrainAvailability() {
-  const provider = activeProvider();
-  const providerConfigured = provider === "openrouter" || provider === "openai" || provider === "gemini" || provider === "gateway" || provider === "manus";
-  const hasModel = (brain: SelectedBrain) => Boolean(providerConfigured && modelForBrain(brain));
+  const configuredProvider = ENV.llmProvider;
+  const providerConfigured = configuredProvider
+    ? configuredProvider === "openrouter" && Boolean(ENV.openRouterApiKey)
+    : Boolean(ENV.openRouterApiKey);
+
   return {
-    economy: hasModel("economy"),
-    coding: hasModel("coding"),
-    orchestrator: hasModel("orchestrator"),
-    gateway: provider === "gateway",
-    openrouter: provider === "openrouter",
+    economy: Boolean(providerConfigured && ENV.jarvisEconomyModel),
+    coding: Boolean(providerConfigured && ENV.jarvisCodingModel),
+    orchestrator: Boolean(providerConfigured && ENV.jarvisOrchestratorModel),
+    gateway: false,
+    openrouter: providerConfigured,
   };
 }
