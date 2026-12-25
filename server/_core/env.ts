@@ -1,10 +1,10 @@
 // Platform values are read at use time. See the Webdev service/authentication skills.
 export const ENV = {
-  get appId() { return process.env.MANUS_PROJECT_ID ?? ""; },
+  get appId() { return process.env.JARVIS_APP_ID ?? process.env.MANUS_PROJECT_ID ?? ""; },
   get supabaseUrl() { const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? ""; return url.endsWith("/") ? url.slice(0, -1) : url; },
   get supabasePublishableKey() { return process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? ""; },
   get adminEmail() { return process.env.ADMIN_EMAIL ?? "imamudeenmuhammad646@gmail.com"; },
-  get cookieSecret() { return process.env.MANUS_JWT_SECRET ?? ""; },
+  get cookieSecret() { return process.env.JARVIS_SESSION_SECRET ?? process.env.MANUS_JWT_SECRET ?? ""; },
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
   get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
@@ -15,6 +15,8 @@ export const ENV = {
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   get aiGatewayApiKey() { return process.env.AI_GATEWAY_API_KEY ?? ""; },
   get openRouterApiKey() { return process.env.OPENROUTER_API_KEY ?? ""; },
+  // Initial shared spend ceiling; the owner can change the persisted budget in the control centre.
+  get jarvisProviderBudgetUsd() { const value = Number(process.env.JARVIS_PROVIDER_BUDGET_USD ?? 0); return Number.isFinite(value) ? Math.max(0, value) : 0; },
   get openRouterBaseUrl() { return (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, ""); },
   get openAiBaseUrl() { return (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, ""); },
   get openAiModel() { return process.env.OPENAI_MODEL ?? "gpt-4o-mini"; },
