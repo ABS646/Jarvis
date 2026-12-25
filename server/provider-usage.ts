@@ -3,7 +3,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 
 export const MAX_PROVIDER_INPUT_BYTES = 4 * 1024 * 1024;
-export const MAX_PROVIDER_OUTPUT_TOKENS = 1024;
+export const MAX_PROVIDER_OUTPUT_TOKENS = 2048;
 export const MAX_PROMPT_PRICE_USD_PER_MILLION = 2;
 export const MAX_COMPLETION_PRICE_USD_PER_MILLION = 5;
 
