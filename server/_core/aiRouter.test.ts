@@ -88,6 +88,9 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
 
   it("reports configured brain slots without exposing credentials", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
+    vi.stubEnv("JARVIS_MODEL_CODING", "anthropic/claude-sonnet-4.6");
+    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "openai/gpt-4o");
     expect(getBrainAvailability()).toMatchObject({
       economy: true,
       coding: true,

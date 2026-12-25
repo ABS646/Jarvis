@@ -58,16 +58,17 @@ GitHub and Vercel OAuth application credentials are separate server-side deploym
 
 ## J.A.R.V.I.S multi-brain routing
 
-Chat is server-side and uses **OpenRouter only** for the three configured brains. Gemini, Vercel AI Gateway, the managed Manus runtime, and direct OpenAI provider routing are not used by the chat router. If OpenRouter is unavailable, underfunded, or rejects a model, the request fails clearly; it does not silently switch providers or spend through a fallback. The browser never receives provider credentials.
-
-Configure these private server-side deployment variables:
+J.A.R.V.I.S chat uses OpenRouter only. Configure these private Vercel server variables (never use `VITE_` prefixes):
 
 - `LLM_PROVIDER=openrouter`
-- `OPENROUTER_API_KEY` — the OpenRouter API key.
-- `OPENROUTER_BASE_URL` — optional; defaults to `https://openrouter.ai/api/v1`.
-- `JARVIS_MODEL_ECONOMY` — the DeepSeek general/economy model ID.
-- `JARVIS_MODEL_CODING` — the Claude coding model ID.
-- `JARVIS_MODEL_ORCHESTRATOR` — the OpenAI planning/reasoning model ID.
-- `PUBLIC_APP_URL` — optional OpenRouter request attribution.
+- `OPENROUTER_API_KEY`
+- `OPENROUTER_BASE_URL` (optional; defaults to `https://openrouter.ai/api/v1`)
+- `JARVIS_MODEL_ECONOMY=deepseek/deepseek-v3.2`
+- `JARVIS_MODEL_CODING=anthropic/claude-sonnet-4.6`
+- `JARVIS_MODEL_ORCHESTRATOR=openai/gpt-4o`
+- `JARVIS_PROVIDER_BUDGET_USD` (optional initial shared cap in USD; defaults to zero, so paid requests remain paused until the owner sets a budget in the control centre)
+- `PUBLIC_APP_URL` (optional OpenRouter request attribution)
 
-The task classifier chooses one of the three configured model slots per request. There is no multi-model broadcast and no automatic provider/model fallback. All three model IDs must be set and verified against the OpenRouter model catalogue before enabling the routing in a deployment. Never put provider keys in browser variables or commit them to the repository.
+Each authenticated chat/storyboard request reserves against the shared provider budget before submission and settles against OpenRouter's reported cost. Paid chat POSTs are not automatically retried, avoiding duplicate billable submissions after ambiguous network failures. The browser never receives provider credentials. Gemini, direct OpenAI, Vercel AI Gateway, and Manus are not chat-provider fallbacks.
+
+Paid video generation remains locked unless both `JARVIS_VIDEO_GENERATION_ENABLED=true` and `JARVIS_VIDEO_BILLING_READY=true` are explicitly configured after pricing, reservations, settlement, and reconciliation have been verified.

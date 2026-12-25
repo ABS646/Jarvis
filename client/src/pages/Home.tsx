@@ -326,7 +326,6 @@ const initialConnections: Connection[] = [
   { id: "linkedin", label: "LinkedIn", description: "Lead discovery & prospect lists", meta: "No supported adapter configured", status: "Setup required", icon: Linkedin, tone: "blue" },
   { id: "apify", label: "Apify", description: "Actor runs & lead discovery", meta: "API token required", status: "Setup required", icon: Code2, tone: "amber" },
   { id: "n8n", label: "n8n", description: "Workflow orchestration & webhooks", meta: "Webhook URL required · execution adapter pending", status: "Setup required", icon: Network, tone: "violet" },
-  { id: "gemini", label: "Google Gemini", description: "Assistant responses and multimodal analysis", meta: "Server-side GEMINI_API_KEY required", status: "Setup required", icon: Sparkles, tone: "mint" },
   { id: "video", label: "Video stack", description: "Generate, review & export content", meta: "Local browser renderer · no generation API required", status: "Ready", icon: Video, tone: "amber" },
 ];
 
@@ -343,7 +342,6 @@ const connectionRequirements: Record<string, string> = {
   linkedin: "LinkedIn developer app + approved OAuth scopes required",
   apify: "Save APIFY_API_TOKEN in the API Vault",
   n8n: "Save N8N_API_KEY and N8N_WEBHOOK_URL in Settings → API Vault",
-  gemini: "Set GEMINI_API_KEY in the Vercel Preview server environment, then use Check AI",
   openai: "Managed by J.A.R.V.I.S · no separate connection needed",
   video: "Local motion-graphics renderer is available; external AI footage providers are optional",
 };
@@ -823,10 +821,6 @@ export default function Home() {
 
   useEffect(() => {
     setConnections(previous => previous.map(connection => {
-      if (connection.id === "gemini") {
-        if (providerStatus.data?.provider !== "gemini") return { ...connection, status: "Setup required", meta: providerStatus.data?.message || "Use Check AI in the assistant to verify the selected server provider." };
-        return { ...connection, status: providerStatus.data.accessible ? "Connected" : providerStatus.data.configured ? "Error" : "Setup required", meta: providerStatus.data.message };
-      }
       if (connection.id === "video") return { ...connection, status: "Simulated", meta: "Local motion renderer available; external video providers are optional" };
       const catalogRecord = connectorCatalog.data?.find(item => item.provider === connection.id);
       const record = connectorList.data?.find(item => item.provider === connection.id);
@@ -1369,10 +1363,6 @@ export default function Home() {
     const connection = connections.find(item => item.id === id);
     if (!connection) return;
     if (id === "apify" || id === "n8n") { navigateTo("Settings"); flash("API Vault", "Add or update the provider credentials in Settings."); return; }
-    if (id === "gemini") {
-      void providerStatus.refetch().then(result => flash("Gemini provider check", result.data?.message || "The provider check did not return a status."));
-      return;
-    }
     if (id === "openai" || id === "video") {
       flash(connection.label, id === "openai" ? "OpenAI is an optional fallback provider; use the AI check to inspect the active provider." : "The local renderer is ready in Video Studio. External video publishing is not enabled.");
       return;

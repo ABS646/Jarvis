@@ -55,7 +55,7 @@ export function getProviderPublicStatus(provider: Provider) {
 }
 
 function stateSecret() {
-  if (!ENV.cookieSecret) throw new Error("MANUS_JWT_SECRET is unavailable");
+  if (!ENV.cookieSecret) throw new Error("JARVIS_SESSION_SECRET is unavailable");
   return new TextEncoder().encode(ENV.cookieSecret);
 }
 

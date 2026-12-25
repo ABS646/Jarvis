@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+const { reserveMock, settleMock } = vi.hoisted(() => ({ reserveMock: vi.fn(), settleMock: vi.fn() }));
+vi.mock("../provider-usage", () => ({
+  MAX_PROVIDER_OUTPUT_TOKENS: 2048,
+  reserveProviderSpend: reserveMock,
+  settleProviderSpend: settleMock,
+}));
 import { invokeLLM } from "./llm";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 describe("OpenRouter-only AI routing", () => {
@@ -20,6 +27,34 @@ describe("OpenRouter-only AI routing", () => {
       .rejects.toThrow("OpenRouter has insufficient credits");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toContain("openrouter.ai/api/v1/chat/completions");
+  });
+
+
+  it("reserves and settles shared budget for a billable chat request without retrying the POST", async () => {
+    vi.stubEnv("LLM_PROVIDER", "openrouter");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
+    reserveMock.mockResolvedValue({ id: 42, reservedUsd: 0.02 });
+    settleMock.mockResolvedValue(undefined);
+    const payload = { id: "resp-1", created: 1, model: "deepseek/deepseek-v3.2", choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.003 } };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await invokeLLM({ billingUserId: 7, messages: [{ role: "user", content: "Hello" }] });
+    expect(reserveMock).toHaveBeenCalledWith(expect.objectContaining({ userId: 7, model: "deepseek/deepseek-v3.2", outputTokens: 2048 }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(settleMock).toHaveBeenCalledWith(42, 0.003, "succeeded", 15);
+  });
+
+  it("releases a reservation when OpenRouter rejects a request", async () => {
+    vi.stubEnv("LLM_PROVIDER", "openrouter");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
+    reserveMock.mockResolvedValue({ id: 43, reservedUsd: 0.02 });
+    settleMock.mockResolvedValue(undefined);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 402 })));
+    await expect(invokeLLM({ billingUserId: 8, messages: [{ role: "user", content: "Hello" }] }))
+      .rejects.toThrow("OpenRouter has insufficient credits");
+    expect(settleMock).toHaveBeenCalledWith(43, 0, "failed");
   });
 
   it("rejects legacy provider overrides instead of silently routing elsewhere", async () => {
