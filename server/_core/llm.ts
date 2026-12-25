@@ -371,7 +371,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  payload.model = model ?? ENV.jarvisEconomyModel;
+  const selectedModel = model ?? ENV.jarvisEconomyModel;
+  if (!selectedModel) throw new Error("No OpenRouter model is configured for this request.");
+  payload.model = selectedModel;
   if (model) payload.model = model;
 
   if (tools && tools.length > 0) {
@@ -415,7 +417,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${resolveAuthKey(provider)}`,
+        authorization: `Bearer ${resolveAuthKey()}`,
+        ...(ENV.publicAppUrl ? { "HTTP-Referer": ENV.publicAppUrl } : {}),
+        "X-Title": "J.A.R.V.I.S",
       },
       body: JSON.stringify(payload),
     });
