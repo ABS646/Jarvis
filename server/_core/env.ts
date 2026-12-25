@@ -4,7 +4,13 @@ export const ENV = {
   get supabaseUrl() { const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? ""; return url.endsWith("/") ? url.slice(0, -1) : url; },
   get supabasePublishableKey() { return process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? ""; },
   get adminEmail() { return process.env.ADMIN_EMAIL ?? "imamudeenmuhammad646@gmail.com"; },
-  get cookieSecret() { return process.env.JARVIS_SESSION_SECRET ?? process.env.MANUS_JWT_SECRET ?? ""; },
+  // Prefer the J.A.R.V.I.S name, but treat an empty value as unset so the legacy
+  // secret remains usable without rotating it or invalidating existing sessions.
+  get cookieSecret() {
+    const jarvisSecret = process.env.JARVIS_SESSION_SECRET?.trim();
+    if (jarvisSecret) return jarvisSecret;
+    return process.env.MANUS_JWT_SECRET?.trim() ?? "";
+  },
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
   get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
