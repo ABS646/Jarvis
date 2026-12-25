@@ -1,4 +1,5 @@
 import { ENV } from "./env";
+import { MAX_PROVIDER_OUTPUT_TOKENS, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -23,7 +24,9 @@ export type FileContent = {
   };
 };
 
-export type MessageContent = string | TextContent | ImageContent | FileContent;
+export type VideoContent = { type: "video_url"; video_url: { url: string } };
+
+export type MessageContent = string | TextContent | ImageContent | FileContent | VideoContent;
 
 export type Message = {
   role: Role;
@@ -70,6 +73,7 @@ export type InvokeParams = {
   model?: string;
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
+  billingUserId?: number | null;
 };
 
 export type ToolCall = {
@@ -89,7 +93,7 @@ export type InvokeResult = {
     index: number;
     message: {
       role: Role;
-      content: string | Array<TextContent | ImageContent | FileContent>;
+      content: string | Array<TextContent | ImageContent | FileContent | VideoContent>;
       tool_calls?: ToolCall[];
     };
     finish_reason: string | null;
@@ -98,6 +102,7 @@ export type InvokeResult = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cost?: number;
   };
 };
 
@@ -120,7 +125,7 @@ const ensureArray = (
 
 const normalizeContentPart = (
   part: MessageContent
-): TextContent | ImageContent | FileContent => {
+): TextContent | ImageContent | FileContent | VideoContent => {
   if (typeof part === "string") {
     return { type: "text", text: part };
   }
@@ -133,7 +138,7 @@ const normalizeContentPart = (
     return part;
   }
 
-  if (part.type === "file_url") {
+  if (part.type === "file_url" || part.type === "video_url") {
     return part;
   }
 
@@ -309,7 +314,8 @@ const computeBackoffDelay = (
 // Retry transient network/429/5xx failures only, within Vercel's function budget.
 const fetchWithBackoff = async (
   url: string,
-  init: FetchInit
+  init: FetchInit,
+  retryTransient = true
 ): Promise<Response> => {
   let lastError: unknown;
   const deadline = Date.now() + PROVIDER_DEADLINE_MS;
@@ -322,7 +328,7 @@ const fetchWithBackoff = async (
       try {
         const response = await fetch(url, { ...init, signal: controller.signal });
         const transient = response.status === 429 || response.status >= 500;
-        if (response.ok || !transient || attempt === RETRY_MAX_RETRIES) return response;
+        if (!retryTransient || response.ok || !transient || attempt === RETRY_MAX_RETRIES) return response;
 
         const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
         try { await response.body?.cancel(); } catch { /* Body already settled. */ }
@@ -330,7 +336,7 @@ const fetchWithBackoff = async (
         await sleep(Math.min(computeBackoffDelay(attempt, retryAfterMs), Math.max(0, deadline - Date.now())));
       } catch (error) {
         lastError = error;
-        if (controller.signal.aborted || attempt === RETRY_MAX_RETRIES) {
+        if (!retryTransient || controller.signal.aborted || attempt === RETRY_MAX_RETRIES) {
           if (controller.signal.aborted) throw new Error("LLM request timed out after 50 seconds.");
           throw error;
         }
@@ -365,6 +371,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     reasoning,
     maxTokens,
     max_tokens,
+    billingUserId,
   } = params;
 
   const payload: Record<string, unknown> = {
@@ -388,10 +395,11 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.tool_choice = normalizedToolChoice;
   }
 
-  const resolvedMaxTokens = max_tokens ?? maxTokens;
-  if (typeof resolvedMaxTokens === "number") {
-    payload.max_tokens = resolvedMaxTokens;
-  }
+  const requestedMaxTokens = max_tokens ?? maxTokens;
+  const resolvedMaxTokens = typeof requestedMaxTokens === "number"
+    ? Math.min(MAX_PROVIDER_OUTPUT_TOKENS, Math.max(1, Math.floor(requestedMaxTokens)))
+    : MAX_PROVIDER_OUTPUT_TOKENS;
+  payload.max_tokens = resolvedMaxTokens;
 
   if (thinking) {
     payload.thinking = thinking;
@@ -411,6 +419,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
+  const reservation = typeof billingUserId === "number" && Number.isSafeInteger(billingUserId) && billingUserId > 0
+    ? await reserveProviderSpend({
+        userId: billingUserId,
+        model: selectedModel,
+        inputBytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
+        outputTokens: resolvedMaxTokens,
+      })
+    : null;
+
   let response: Response;
   try {
     response = await fetchWithBackoff(resolveApiUrl(), {
@@ -422,8 +439,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
         "X-Title": "J.A.R.V.I.S",
       },
       body: JSON.stringify(payload),
-    });
+    }, false);
   } catch (error) {
+    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
     throw error;
   }
 
@@ -437,14 +455,25 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       : status >= 500 ? "OpenRouter is temporarily unavailable."
       : `OpenRouter returned HTTP ${status}.`;
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
+    if (reservation) await settleProviderSpend(reservation.id, status >= 500 ? reservation.reservedUsd : 0, "failed");
     throw new Error(message);
   }
 
+  let result: InvokeResult;
   try {
-    return (await response.json()) as InvokeResult;
+    result = (await response.json()) as InvokeResult;
   } catch {
+    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
     throw new Error("OpenRouter returned an invalid response. Please try again.");
   }
+  if (reservation) {
+    const reportedCost = result.usage?.cost;
+    const actualUsd = typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0
+      ? reportedCost
+      : reservation.reservedUsd;
+    await settleProviderSpend(reservation.id, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
+  }
+  return result;
 }
 
 export async function getLLMProviderStatus() {
