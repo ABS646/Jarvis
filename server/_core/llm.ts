@@ -1,6 +1,4 @@
 import { ENV } from "./env";
-import { invokeGemini, verifyGeminiModel } from "./gemini";
-import { MAX_COMPLETION_PRICE_USD_PER_MILLION, MAX_PROVIDER_OUTPUT_TOKENS, MAX_PROMPT_PRICE_USD_PER_MILLION, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -25,12 +23,7 @@ export type FileContent = {
   };
 };
 
-export type VideoContent = {
-  type: "video_url";
-  video_url: { url: string };
-};
-
-export type MessageContent = string | TextContent | ImageContent | FileContent | VideoContent;
+export type MessageContent = string | TextContent | ImageContent | FileContent;
 
 export type Message = {
   role: Role;
@@ -75,7 +68,6 @@ export type InvokeParams = {
   responseFormat?: ResponseFormat;
   response_format?: ResponseFormat;
   model?: string;
-  billingUserId?: number;
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
 };
@@ -97,7 +89,7 @@ export type InvokeResult = {
     index: number;
     message: {
       role: Role;
-      content: string | Array<TextContent | ImageContent | FileContent | VideoContent>;
+      content: string | Array<TextContent | ImageContent | FileContent>;
       tool_calls?: ToolCall[];
     };
     finish_reason: string | null;
@@ -106,7 +98,6 @@ export type InvokeResult = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    cost?: number;
   };
 };
 
@@ -129,7 +120,7 @@ const ensureArray = (
 
 const normalizeContentPart = (
   part: MessageContent
-): TextContent | ImageContent | FileContent | VideoContent => {
+): TextContent | ImageContent | FileContent => {
   if (typeof part === "string") {
     return { type: "text", text: part };
   }
@@ -143,10 +134,6 @@ const normalizeContentPart = (
   }
 
   if (part.type === "file_url") {
-    return part;
-  }
-
-  if (part.type === "video_url") {
     return part;
   }
 
@@ -228,68 +215,20 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => {
-  if (!ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
-  return ENV.forgeApiUrl.replace(/\/$/, "");
-};
-const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
-const hasManusConfigHint = () => Boolean(ENV.forgeApiKey || ENV.forgeApiUrl.trim());
-const hasGatewayProvider = () => Boolean(ENV.vercelOidcToken || ENV.aiGatewayApiKey);
-const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey.trim());
 const hasOpenRouterProvider = () => Boolean(ENV.openRouterApiKey.trim());
-
-type Provider = "openrouter" | "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
+type Provider = "openrouter" | "unconfigured";
 const resolveProvider = (): Provider => {
   const configured = ENV.llmProvider;
-  if (configured && !["openrouter", "gemini", "gateway", "manus", "openai"].includes(configured)) {
-    throw new Error("LLM_PROVIDER must be one of: openrouter, gemini, gateway, manus, openai.");
+  if (configured && configured !== "openrouter") {
+    throw new Error("LLM_PROVIDER must be set to openrouter. Gemini, Manus, Vercel AI Gateway, and direct OpenAI routing are disabled.");
   }
-  // OpenRouter is the unified provider for J.A.R.V.I.S model brains.
-  if (hasOpenRouterProvider()) return "openrouter";
-  if (hasOpenAiProvider()) return "openai";
-  // Preserve an explicit Gemini/Gateway choice when its credentials exist.
-  if (configured === "gateway" && hasGatewayProvider()) return "gateway";
-  if (configured === "gemini" && ENV.geminiApiKey.trim()) return "gemini";
-  if (configured === "manus" && hasManusProvider()) return "manus";
-  if (configured === "openai") return ENV.geminiApiKey.trim() ? "gemini" : "unconfigured";
-  if (ENV.geminiApiKey.trim()) return "gemini";
-  if (hasGatewayProvider()) return "gateway";
-  if (hasManusProvider()) return "manus";
-  return "unconfigured";
+  return hasOpenRouterProvider() ? "openrouter" : "unconfigured";
 };
-const resolveApiUrl = (provider = resolveProvider()) => provider === "manus"
-  ? `${platformApiBase()}/v1/chat/completions`
-  : provider === "gateway"
-    ? "https://ai-gateway.vercel.sh/v1/chat/completions"
-    : provider === "openrouter"
-      ? "https://openrouter.ai/api/v1/chat/completions"
-      : `${ENV.openAiBaseUrl}/chat/completions`;
-const resolveModelsUrl = (provider = resolveProvider()) => provider === "manus"
-  ? `${platformApiBase()}/v1/models`
-  : provider === "gateway"
-    ? "https://ai-gateway.vercel.sh/v1/models"
-    : provider === "openrouter"
-      ? "https://openrouter.ai/api/v1/models"
-      : `${ENV.openAiBaseUrl}/models`;
-const resolveAuthKey = (provider = resolveProvider()) => provider === "openrouter"
-  ? ENV.openRouterApiKey
-  : provider === "gemini"
-  ? ENV.geminiApiKey
-  : provider === "gateway"
-    ? (ENV.vercelOidcToken || ENV.aiGatewayApiKey)
-    : provider === "manus"
-      ? ENV.forgeApiKey
-      : ENV.openAiApiKey;
-
+const resolveApiUrl = () => `${ENV.openRouterBaseUrl}/chat/completions`;
+const resolveModelsUrl = () => `${ENV.openRouterBaseUrl}/models`;
+const resolveAuthKey = () => ENV.openRouterApiKey;
 const assertApiKey = (provider = resolveProvider()) => {
-  if (provider === "openrouter" && !hasOpenRouterProvider()) throw new Error("OPENROUTER_API_KEY is not configured on the server.");
-  if (provider === "gemini" && !ENV.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
-  if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI Gateway authentication is unavailable. Configure Vercel OIDC or AI_GATEWAY_API_KEY.");
-  if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
-  if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
-  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
-  if (provider === "unconfigured" && hasManusConfigHint() && !ENV.forgeApiKey) throw new Error("MANUS_API_KEY is not configured");
-  if (provider === "unconfigured") throw new Error("No AI provider is configured. Set OPENROUTER_API_KEY or configure a supported legacy provider.");
+  if (provider === "unconfigured") throw new Error("OPENROUTER_API_KEY is not configured on the server.");
 };
 
 const normalizeResponseFormat = ({
@@ -337,10 +276,10 @@ const normalizeResponseFormat = ({
   };
 };
 
-const RETRY_MAX_RETRIES = 1;
-const RETRY_BASE_DELAY_MS = 250;
-const RETRY_MAX_DELAY_MS = 750;
-const PROVIDER_DEADLINE_MS = 12_000;
+const RETRY_MAX_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 500;
+const RETRY_MAX_DELAY_MS = 30_000;
+const PROVIDER_DEADLINE_MS = 50_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -408,78 +347,9 @@ const fetchWithBackoff = async (
     : new Error("LLM request failed after exhausting retries");
 };
 
-async function fallbackToOpenAI(params: InvokeParams, previousFailure: string): Promise<InvokeResult> {
-  if (!ENV.openAiApiKey.trim()) throw new Error(previousFailure);
-  let gatewayHost = "";
-  try { gatewayHost = new URL(ENV.openAiBaseUrl).hostname; } catch { /* Invalid URL is rejected below by fetch. */ }
-  if (gatewayHost === "ai-gateway.vercel.sh") throw new Error(previousFailure);
-
-  console.warn("[LLM] Gemini fallback unavailable; attempting the separately configured OpenAI-compatible provider.");
-  const payload: Record<string, unknown> = {
-    model: ENV.openAiModel,
-    messages: params.messages.map(normalizeMessage),
-  };
-  if (params.tools?.length) payload.tools = params.tools;
-  const toolChoice = normalizeToolChoice(params.toolChoice || params.tool_choice, params.tools);
-  if (toolChoice) payload.tool_choice = toolChoice;
-  const maxTokens = params.max_tokens ?? params.maxTokens;
-  if (typeof maxTokens === "number") payload.max_tokens = maxTokens;
-  const responseFormat = normalizeResponseFormat({
-    responseFormat: params.responseFormat,
-    response_format: params.response_format,
-    outputSchema: params.outputSchema,
-    output_schema: params.output_schema,
-  });
-  if (responseFormat) payload.response_format = responseFormat;
-
-  const response = await fetchWithBackoff(`${ENV.openAiBaseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${ENV.openAiApiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    try { await response.body?.cancel(); } catch { /* Ignore settled response body. */ }
-    throw new Error(previousFailure + " The secondary text provider also failed (HTTP " + response.status + ").");
-  }
-  return (await response.json()) as InvokeResult;
-}
-
-async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): Promise<InvokeResult> {
-  let geminiFailure = gatewayFailure;
-  if (ENV.geminiApiKey.trim()) {
-    console.warn("[LLM] Vercel AI Gateway unavailable; attempting configured Gemini fallback.");
-    try {
-      // Gateway brain IDs are not Gemini model IDs; use the configured Gemini model.
-      return await invokeGemini({ ...params, model: ENV.geminiModel });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "Unknown Gemini error";
-      geminiFailure += " Gemini fallback also failed: " + detail;
-    }
-  }
-  try {
-    return await fallbackToOpenAI(params, geminiFailure);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "Unknown secondary-provider error";
-    throw new Error(geminiFailure + " Secondary provider fallback also failed: " + detail);
-  }
-}
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
-  let spendReservation: Awaited<ReturnType<typeof reserveProviderSpend>> | null = null;
-  if (provider === "gemini") {
-    try {
-      return await invokeGemini(params);
-    } catch (error) {
-      if (!hasOpenAiProvider()) throw error;
-      const detail = error instanceof Error ? error.message : "Gemini request failed.";
-      console.warn("[LLM] Direct Gemini request failed; trying the separately configured OpenAI-compatible provider.");
-      return fallbackToOpenAI(params, "Gemini primary request failed: " + detail);
-    }
-  }
 
   const {
     messages,
@@ -501,19 +371,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  if (provider !== "manus") {
-    payload.model = model ?? (provider === "gateway" || provider === "openrouter" ? ENV.jarvisEconomyModel : ENV.openAiModel);
-  }
-  if (provider === "gateway") {
-    const defaultFallbacks = model?.includes("qwen3-coder")
-      ? ["deepseek/deepseek-v3.2", "google/gemini-2.5-flash"]
-      : model?.includes("deepseek-v4-pro")
-        ? ["deepseek/deepseek-r1", "google/gemini-2.5-flash"]
-        : ["deepseek/deepseek-v3.2", "alibaba/qwen-3-14b", "google/gemini-2.5-flash"];
-    const fallbacks = [...ENV.jarvisFallbackModels, ...defaultFallbacks]
-      .filter((candidate, index, all) => candidate && candidate !== (model ?? ENV.jarvisEconomyModel) && all.indexOf(candidate) === index);
-    if (fallbacks.length) payload.models = fallbacks;
-  }
+  const selectedModel = model ?? ENV.jarvisEconomyModel;
+  if (!selectedModel) throw new Error("No OpenRouter model is configured for this request.");
+  payload.model = selectedModel;
   if (model) payload.model = model;
 
   if (tools && tools.length > 0) {
@@ -550,142 +410,66 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   if (normalizedResponseFormat) {
     payload.response_format = normalizedResponseFormat;
   }
-  if (provider === "openrouter") {
-    const hasUnsupportedMedia = messages.some(message =>
-      ensureArray(message.content).some(part =>
-        typeof part !== "string" && part.type === "file_url" &&
-        part.file_url.mime_type !== "application/pdf"
-      )
-    );
-    if (hasUnsupportedMedia) {
-      throw new Error("This chat currently supports image, PDF and video attachments. Audio files are transcribed before chat; no unsupported media was sent.");
-    }
-    const requestedOutput = max_tokens ?? maxTokens ?? MAX_PROVIDER_OUTPUT_TOKENS;
-    const safeOutputTokens = Math.min(Math.max(1, Math.floor(requestedOutput)), MAX_PROVIDER_OUTPUT_TOKENS);
-    payload.max_tokens = safeOutputTokens;
-    payload.provider = {
-      max_price: {
-        prompt: MAX_PROMPT_PRICE_USD_PER_MILLION,
-        completion: MAX_COMPLETION_PRICE_USD_PER_MILLION,
-      },
-    };
-    payload.usage = { include: true };
-    const inputBytes = new TextEncoder().encode(JSON.stringify(payload.messages)).length;
-    spendReservation = await reserveProviderSpend({
-      userId: params.billingUserId ?? null,
-      model: String(payload.model ?? ENV.jarvisEconomyModel),
-      inputBytes,
-      outputTokens: safeOutputTokens,
-    });
-  }
 
   let response: Response;
   try {
-    response = await fetchWithBackoff(resolveApiUrl(provider), {
+    response = await fetchWithBackoff(resolveApiUrl(), {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${resolveAuthKey(provider)}`,
+        authorization: `Bearer ${resolveAuthKey()}`,
+        ...(ENV.publicAppUrl ? { "HTTP-Referer": ENV.publicAppUrl } : {}),
+        "X-Title": "J.A.R.V.I.S",
       },
       body: JSON.stringify(payload),
     });
   } catch (error) {
-    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
-    const detail = error instanceof Error ? error.message : "Provider network request failed.";
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
-    }
-    if (provider === "openai" && ENV.geminiApiKey.trim()) {
-      console.warn("[LLM] Direct provider request failed; trying Gemini.");
-      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
-      catch (fallbackError) {
-        const fallbackDetail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
-        throw new Error("Primary provider failed: " + detail + " Gemini fallback failed: " + fallbackDetail);
-      }
-    }
     throw error;
   }
 
   if (!response.ok) {
     const status = response.status;
-    const providerLabel = provider === "openrouter" ? "OpenRouter" : provider === "gateway" ? "Vercel AI Gateway" : provider === "openai" ? "OpenAI-compatible provider" : "AI provider";
     const message = status === 401 || status === 403
-      ? `${providerLabel} rejected its server key.`
-      : status === 402 ? `${providerLabel} has no available credits for this request.`
-      : status === 404 ? `The selected ${providerLabel} model was not found.`
-      : status === 429 ? `${providerLabel} rate-limited the request or its credits are exhausted.`
-      : status >= 500 ? `${providerLabel} is temporarily unavailable.`
-      : `${providerLabel} returned HTTP ${status}.`;
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
-      return fallbackToGemini(params, message);
-    }
-    if (provider === "openai" && ENV.geminiApiKey.trim()) {
-      try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
-      console.warn("[LLM] Direct provider returned HTTP " + status + "; trying Gemini.");
-      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
-      catch (fallbackError) {
-        const fallbackDetail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
-        throw new Error("Primary provider returned HTTP " + status + ". Gemini fallback failed: " + fallbackDetail);
-      }
-    }
+      ? "OpenRouter rejected the server key."
+      : status === 402 ? "OpenRouter has insufficient credits for this request."
+      : status === 404 ? "The selected OpenRouter model was not found."
+      : status === 429 ? "OpenRouter rate-limited the request."
+      : status >= 500 ? "OpenRouter is temporarily unavailable."
+      : `OpenRouter returned HTTP ${status}.`;
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
-    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
     throw new Error(message);
   }
 
-  let result: InvokeResult;
   try {
-    result = (await response.json()) as InvokeResult;
+    return (await response.json()) as InvokeResult;
   } catch {
-    if (spendReservation) await settleProviderSpend(spendReservation.id, 0, "failed");
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
-    }
-    if (provider === "openai" && ENV.geminiApiKey.trim()) {
-      try { return await invokeGemini({ ...params, model: ENV.geminiModel }); }
-      catch (fallbackError) {
-        const detail = fallbackError instanceof Error ? fallbackError.message : "Gemini fallback failed.";
-        throw new Error("Primary provider returned an invalid response. Gemini fallback failed: " + detail);
-      }
-    }
-    throw new Error("The AI provider returned an invalid response. Please try again.");
+    throw new Error("OpenRouter returned an invalid response. Please try again.");
   }
-  if (spendReservation) {
-    const reportedCost = result.usage?.cost;
-    const settledCost = typeof reportedCost === "number" && Number.isFinite(reportedCost)
-      ? reportedCost
-      : spendReservation.reservedUsd;
-    await settleProviderSpend(spendReservation.id, settledCost, "succeeded", result.usage?.total_tokens ?? 0);
-  }
-  return result;
 }
 
 export async function getLLMProviderStatus() {
   const provider = resolveProvider();
-  if (provider === "gemini") return verifyGeminiModel();
-  if (provider === "unconfigured") return { provider, configured: false, model: "", accessible: false, message: "No chat provider is configured on the server." };
-  const model = provider === "manus" ? "application-managed" : provider === "gateway" || provider === "openrouter" ? ENV.jarvisEconomyModel : ENV.openAiModel;
-  if (provider === "gateway" || provider === "openrouter") {
-    try {
-      const response = await fetchWithBackoff(resolveModelsUrl(provider), {
-        headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
-      });
-      if (response.status === 401 || response.status === 403) {
-        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: `${provider === "openrouter" ? "OpenRouter" : "Vercel AI Gateway"} rejected its authentication token (HTTP ${response.status}). Check the server-side provider key.` };
-      }
-      if (!response.ok) {
-        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: `${provider === "openrouter" ? "OpenRouter" : "AI Gateway"} model-catalog check failed (HTTP ${response.status}).` };
-      }
-      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      return { provider, configured: true, model, accessible: true, message: `${provider === "openrouter" ? "OpenRouter" : "Vercel AI Gateway"} accepted the server authentication. Individual brain model access is checked when a brain is used.` };
-    } catch {
-      return { provider, configured: true, model, accessible: false, message: "Could not reach Vercel AI Gateway. Check deployment networking and try again." };
-    }
+  if (provider === "unconfigured") {
+    return { provider, configured: false, model: "", accessible: false, message: "OPENROUTER_API_KEY is not configured on the server." };
   }
-  return { provider, configured: true, model, accessible: null, message: `${provider} credentials are configured; send a test message to verify access.` };
+  const model = ENV.jarvisEconomyModel;
+  try {
+    const response = await fetchWithBackoff(resolveModelsUrl(), {
+      headers: { authorization: `Bearer ${resolveAuthKey()}` },
+    });
+    if (response.status === 401 || response.status === 403) {
+      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+      return { provider, configured: true, model, accessible: false, message: "OpenRouter rejected the server key. Check OPENROUTER_API_KEY in this deployment environment." };
+    }
+    if (!response.ok) {
+      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+      return { provider, configured: true, model, accessible: false, message: `OpenRouter health check failed (HTTP ${response.status}).` };
+    }
+    try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+    return { provider, configured: true, model, accessible: true, message: "OpenRouter accepted the server key. Individual model access is verified when a brain is used." };
+  } catch {
+    return { provider, configured: true, model, accessible: false, message: "Could not reach OpenRouter. Check deployment networking and try again." };
+  }
 }
 
 export type ModelInfo = {
@@ -703,37 +487,12 @@ export type ModelsResponse = {
 export async function listLLMModels(): Promise<ModelsResponse> {
   const provider = resolveProvider();
   assertApiKey(provider);
-  if (provider === "gemini") {
-    const response = await fetchWithBackoff("https://generativelanguage.googleapis.com/v1beta/models", {
-      headers: { "x-goog-api-key": ENV.geminiApiKey },
-    });
-    if (!response.ok) throw new Error(`List Gemini models failed: ${response.status} ${response.statusText}`);
-    const result = await response.json() as { models?: Array<{ name?: string; displayName?: string; version?: string }> };
-    return {
-      object: "list",
-      data: (result.models ?? []).map(model => ({
-        id: model.name?.replace(/^models\//, "") ?? "",
-        object: "model",
-        created: 0,
-        owned_by: model.displayName ?? model.version ?? "google",
-      })),
-    };
-  }
-
-  // Keep the original platform-model listing contract for the managed/legacy
-  // provider path; OpenAI chat fallback does not implicitly change that API.
-  const url = resolveModelsUrl(provider);
-
-  const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
+  const response = await fetchWithBackoff(resolveModelsUrl(), {
+    headers: { authorization: `Bearer ${resolveAuthKey()}` },
   });
-
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(
-      `List LLM models failed: ${response.status} ${response.statusText} – ${errorText}`
-    );
+    throw new Error(`List OpenRouter models failed: ${response.status} ${response.statusText} – ${errorText}`);
   }
-
   return (await response.json()) as ModelsResponse;
 }
