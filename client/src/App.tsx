@@ -6,6 +6,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import Admin from "./pages/Admin";
+import LeadHunter from "./pages/LeadHunter";
 
 function Router() {
   return (
@@ -14,7 +15,7 @@ function Router() {
       <Route path="/dashboard" component={Home} />
       <Route path="/assistant" component={Home} />
       <Route path="/tasks" component={Home} />
-      <Route path="/leads" component={Home} />
+      <Route path="/leads" component={LeadHunter} />
       <Route path="/integrations" component={Home} />
       <Route path="/video" component={Home} />
       <Route path="/analytics" component={Home} />

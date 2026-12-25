@@ -12,6 +12,7 @@ import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSche
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
+import { getDb } from "./db";
 import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
@@ -767,6 +768,92 @@ CAPABILITY AND RELIABILITY
           return { approvalId: request.id, status: request.status, idempotencyKey: request.idempotencyKey };
         }),
     }),
+  }),
+
+
+  leads: router({
+    list: adminProcedure.query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      const result = await db.execute(sql`
+        SELECT id, name, category, city, country, website, phone, email, source_url AS "sourceUrl",
+          score, status, notes, created_at AS "createdAt"
+        FROM lead_prospects WHERE user_id = ${ctx.user.id}
+        ORDER BY score DESC, created_at DESC LIMIT 250
+      `);
+      return (result.rows ?? []) as Array<{
+        id: number; name: string; category: string; city: string; country: string;
+        website: string | null; phone: string | null; email: string | null;
+        sourceUrl: string; score: number; status: string; notes: string | null; createdAt: Date;
+      }>;
+    }),
+    discover: adminProcedure
+      .input(z.object({
+        city: z.string().trim().min(2).max(100),
+        country: z.string().trim().min(2).max(80),
+        category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
+        limit: z.number().int().min(5).max(60).default(40),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
+        geocodeUrl.search = new URLSearchParams({ city: input.city, country: input.country, format: "jsonv2", limit: "1" }).toString();
+        const geoResponse = await fetch(geocodeUrl, { headers: { "User-Agent": "JARVIS-LeadHunter/1.0 (business discovery; contact: support@jarvis.app)", "Accept-Language": "en" }, signal: AbortSignal.timeout(15000) });
+        if (!geoResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service is temporarily unavailable. Try again later." });
+        const geo = await geoResponse.json() as Array<{ boundingbox?: string[]; display_name?: string }>;
+        const bounds = geo[0]?.boundingbox?.map(Number);
+        if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "We couldn't locate that city and country. Check the spelling and try again." });
+        }
+        const [south, north, west, east] = bounds;
+        const bbox = `${south},${west},${north},${east}`;
+        const selectors = input.category === "all"
+          ? ['["shop"]', '["office"]', '["amenity"]', '["craft"]']
+          : [`["${input.category}"]`];
+        const clauses = selectors.map(selector => `nwr["name"]${selector}( ${bbox} );`).join("\n");
+        const overpassQuery = `[out:json][timeout:25];( ${clauses} );out center tags ${input.limit};`;
+        const response = await fetch("https://overpass-api.de/api/interpreter", {
+          method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
+          body: new URLSearchParams({ data: overpassQuery }), signal: AbortSignal.timeout(35000),
+        });
+        if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map is busy or rate-limiting requests. Wait a minute and retry." });
+        const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string>; center?: { lat: number; lon: number } }> };
+        const candidates = (payload.elements ?? []).filter(item => {
+          const tags = item.tags ?? {};
+          return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url;
+        }).slice(0, input.limit);
+        let saved = 0;
+        for (const item of candidates) {
+          const tags = item.tags ?? {};
+          const category = tags.shop ? `Shop · ${tags.shop}` : tags.office ? `Office · ${tags.office}` : tags.craft ? `Craft · ${tags.craft}` : tags.amenity ? `Service · ${tags.amenity}` : "Business";
+          const phone = tags.phone ?? tags["contact:phone"] ?? null;
+          const email = tags.email ?? tags["contact:email"] ?? null;
+          const sourceKey = `${item.type}/${item.id}`;
+          const sourceUrl = `https://www.openstreetmap.org/${item.type}/${item.id}`;
+          const score = (phone ? 30 : 0) + (email ? 20 : 0) + (tags.opening_hours ? 10 : 0) + (tags["addr:street"] ? 10 : 0) + 30;
+          const insert = await db.execute(sql`
+            INSERT INTO lead_prospects (user_id, source_key, name, category, city, country, website, phone, email, source_url, score, status)
+            VALUES (${ctx.user.id}, ${sourceKey}, ${tags.name}, ${category}, ${input.city}, ${input.country}, NULL, ${phone}, ${email}, ${sourceUrl}, ${score}, 'new')
+            ON CONFLICT (user_id, source_key) DO UPDATE SET
+              name = EXCLUDED.name, category = EXCLUDED.category, phone = COALESCE(EXCLUDED.phone, lead_prospects.phone),
+              email = COALESCE(EXCLUDED.email, lead_prospects.email), source_url = EXCLUDED.source_url, score = EXCLUDED.score,
+              updated_at = now()
+            RETURNING id
+          `);
+          if ((insert.rows ?? []).length) saved++;
+        }
+        return { found: candidates.length, saved, location: geo[0].display_name ?? `${input.city}, ${input.country}`, source: "OpenStreetMap", attribution: "© OpenStreetMap contributors" };
+      }),
+    updateStatus: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contacted", "interested", "not_interested", "converted"]) }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const result = await db.execute(sql`UPDATE lead_prospects SET status = ${input.status}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id} RETURNING id, status`);
+        if (!(result.rows ?? []).length) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
+        return result.rows[0];
+      }),
   }),
 
   connections: router({

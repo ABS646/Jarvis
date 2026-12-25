@@ -36,6 +36,13 @@
       "when": 1798130000000,
       "tag": "0004_account_wide_chat_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798192889370,
+      "tag": "0005_lead_prospects",
+      "breakpoints": true
     }
   ]
 }
