@@ -15,7 +15,7 @@ export const ENV = {
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   get aiGatewayApiKey() { return process.env.AI_GATEWAY_API_KEY ?? ""; },
   get openRouterApiKey() { return process.env.OPENROUTER_API_KEY ?? ""; },
-  get openRouterBaseUrl() { return (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\\/$/, ""); },
+  get openRouterBaseUrl() { return (process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, ""); },
   get openAiBaseUrl() { return (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, ""); },
   get openAiModel() { return process.env.OPENAI_MODEL ?? "gpt-4o-mini"; },
   get geminiApiKey() { return process.env.GEMINI_API_KEY ?? ""; },
