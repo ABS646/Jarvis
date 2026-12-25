@@ -76,13 +76,9 @@ export function selectJarvisBrain(
 ): BrainSelection {
   const classification = classifyJarvisTask(messages);
   const configuredProvider = ENV.llmProvider;
-  const gatewayConfigured = configuredProvider
-    ? configuredProvider === "gateway" && Boolean(ENV.aiGatewayApiKey)
-    : Boolean(ENV.aiGatewayApiKey);
-  const geminiConfigured = configuredProvider
-    ? configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : !ENV.aiGatewayApiKey && Boolean(ENV.geminiApiKey);
-  const providerConfigured = gatewayConfigured || geminiConfigured;
+  const providerConfigured = configuredProvider
+    ? configuredProvider === "openrouter" && Boolean(ENV.openRouterApiKey)
+    : Boolean(ENV.openRouterApiKey);
 
   if (!providerConfigured) {
     return requested === "auto"
@@ -126,14 +122,14 @@ export function selectJarvisBrain(
 export function getBrainAvailability() {
   const configuredProvider = ENV.llmProvider;
   const providerConfigured = configuredProvider
-    ? configuredProvider === "gateway"
-      ? Boolean(ENV.aiGatewayApiKey)
-      : configuredProvider === "gemini" && Boolean(ENV.geminiApiKey)
-    : Boolean(ENV.aiGatewayApiKey || ENV.geminiApiKey);
+    ? configuredProvider === "openrouter" && Boolean(ENV.openRouterApiKey)
+    : Boolean(ENV.openRouterApiKey);
+
   return {
     economy: Boolean(providerConfigured && ENV.jarvisEconomyModel),
     coding: Boolean(providerConfigured && ENV.jarvisCodingModel),
     orchestrator: Boolean(providerConfigured && ENV.jarvisOrchestratorModel),
-    gateway: providerConfigured,
+    gateway: false,
+    openrouter: providerConfigured,
   };
 }
