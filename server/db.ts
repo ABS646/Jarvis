@@ -159,6 +159,33 @@ export async function upsertServiceConnection(values: InsertServiceConnection) {
       .limit(1)
   )[0];
 }
+export async function getServiceConnectionByProvider(provider: string, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return (await db.select().from(serviceConnections).where(and(
+    eq(serviceConnections.provider, provider),
+    eq(serviceConnections.userId, userId),
+    eq(serviceConnections.status, "connected")
+  )).limit(1))[0];
+}
+export async function updateServiceConnectionTokens(
+  id: number,
+  userId: number,
+  values: { encryptedAccessToken: string; expiresAt: Date | null }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(serviceConnections).set({
+    encryptedAccessToken: values.encryptedAccessToken,
+    expiresAt: values.expiresAt,
+    lastUsedAt: new Date(),
+    updatedAt: new Date(),
+  }).where(and(
+    eq(serviceConnections.id, id),
+    eq(serviceConnections.userId, userId),
+    eq(serviceConnections.provider, "gmail")
+  ));
+}
 export async function getServiceConnectionById(id: number, userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
