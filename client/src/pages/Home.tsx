@@ -247,7 +247,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "AI Assistant", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
@@ -976,6 +976,7 @@ export default function Home() {
     if (nextView === "Overview") setLocation("/dashboard");
     else if (nextView === "Settings") setLocation("/settings");
     else if (nextView === "Leads & Outreach") setLocation("/leads");
+    else if (nextView === "Integrations") setLocation("/integrations");
     else {
       const toolByView: Partial<Record<View, CommandTool>> = { "AI Assistant": "chat", "Tasks & Workflows": "tasks", "Leads & Outreach": "leads", Integrations: "connections", "Video Studio": "video", Analytics: "analytics", "Approval Center": "approvals" };
       setCommandTool(toolByView[nextView] ?? "chat");
