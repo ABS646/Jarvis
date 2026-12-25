@@ -112,11 +112,7 @@ export function selectJarvisBrain(
     throw new Error(`The ${selected} brain has no model configured on the server.`);
   }
 
-  return {
-    brain: "legacy",
-    taskType: classification.taskType,
-    reason: "No model is configured for the detected task; using the configured provider.",
-  };
+  throw new Error(`No OpenRouter model is configured for the ${selected} brain.`);
 }
 
 export function getBrainAvailability() {
