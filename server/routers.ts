@@ -215,7 +215,7 @@ export const appRouter = router({
     providerStatus: adminProcedure.query(() => getLLMProviderStatus()),
     brainStatus: adminProcedure.query(() => ({
       availability: getBrainAvailability(),
-      provider: ENV.openRouterApiKey ? "openrouter" : ENV.openAiApiKey ? "openai" : ENV.geminiApiKey ? "gemini" : (ENV.aiGatewayApiKey || ENV.vercelOidcToken) ? "gateway" : process.env.LLM_PROVIDER || "fallback",
+      provider: ENV.openRouterApiKey ? "openrouter" : "unconfigured",
     })),
     chat: protectedProcedure
       .input(z.object({
