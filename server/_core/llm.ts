@@ -1,5 +1,4 @@
 import { ENV } from "./env";
-import { invokeGemini, verifyGeminiModel } from "./gemini";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -216,53 +215,20 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => {
-  if (!ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
-  return ENV.forgeApiUrl.replace(/\/$/, "");
-};
-const hasManusProvider = () => Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey);
-const hasManusConfigHint = () => Boolean(ENV.forgeApiKey || ENV.forgeApiUrl.trim());
-const hasGatewayProvider = () => Boolean(ENV.aiGatewayApiKey);
-const hasOpenAiProvider = () => Boolean(ENV.openAiApiKey);
-
-type Provider = "gemini" | "gateway" | "manus" | "openai" | "unconfigured";
+const hasOpenRouterProvider = () => Boolean(ENV.openRouterApiKey.trim());
+type Provider = "openrouter" | "unconfigured";
 const resolveProvider = (): Provider => {
   const configured = ENV.llmProvider;
-  if (configured) {
-    if (["gemini", "gateway", "manus", "openai"].includes(configured)) return configured as Provider;
-    throw new Error("LLM_PROVIDER must be one of: gemini, gateway, manus, openai.");
+  if (configured && configured !== "openrouter") {
+    throw new Error("LLM_PROVIDER must be set to openrouter. Gemini, Manus, Vercel AI Gateway, and direct OpenAI routing are disabled.");
   }
-  if (hasGatewayProvider()) return "gateway";
-  if (ENV.geminiApiKey) return "gemini";
-  if (hasManusConfigHint()) return "manus";
-  if (hasManusProvider()) return "manus";
-  if (hasOpenAiProvider()) return "openai";
-  return "unconfigured";
+  return hasOpenRouterProvider() ? "openrouter" : "unconfigured";
 };
-const resolveApiUrl = (provider = resolveProvider()) => provider === "manus"
-  ? `${platformApiBase()}/v1/chat/completions`
-  : provider === "gateway"
-    ? "https://ai-gateway.vercel.sh/v1/chat/completions"
-    : `${ENV.openAiBaseUrl}/chat/completions`;
-const resolveModelsUrl = (provider = resolveProvider()) => provider === "manus"
-  ? `${platformApiBase()}/v1/models`
-  : provider === "gateway"
-    ? "https://ai-gateway.vercel.sh/v1/models"
-    : `${ENV.openAiBaseUrl}/models`;
-const resolveAuthKey = (provider = resolveProvider()) => provider === "gemini"
-  ? ENV.geminiApiKey
-  : provider === "gateway"
-    ? ENV.aiGatewayApiKey
-    : provider === "manus"
-      ? ENV.forgeApiKey
-      : ENV.openAiApiKey;
-
+const resolveApiUrl = () => `${ENV.openRouterBaseUrl}/chat/completions`;
+const resolveModelsUrl = () => `${ENV.openRouterBaseUrl}/models`;
+const resolveAuthKey = () => ENV.openRouterApiKey;
 const assertApiKey = (provider = resolveProvider()) => {
-  if (provider === "gemini" && !ENV.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
-  if (provider === "gateway" && !hasGatewayProvider()) throw new Error("AI_GATEWAY_API_KEY is not configured on the server.");
-  if (provider === "manus" && !hasManusProvider()) throw new Error("MANUS_API_URL and MANUS_API_KEY must both be configured.");
-  if (provider === "openai" && !hasOpenAiProvider()) throw new Error("OPENAI_API_KEY is not configured.");
-  if (provider === "unconfigured") throw new Error("No AI provider is configured. Set AI_GATEWAY_API_KEY, GEMINI_API_KEY, MANUS_API_URL and MANUS_API_KEY, or OPENAI_API_KEY.");
+  if (provider === "unconfigured") throw new Error("OPENROUTER_API_KEY is not configured on the server.");
 };
 
 const normalizeResponseFormat = ({
@@ -381,21 +347,9 @@ const fetchWithBackoff = async (
     : new Error("LLM request failed after exhausting retries");
 };
 
-async function fallbackToGemini(params: InvokeParams, gatewayFailure: string): Promise<InvokeResult> {
-  if (!ENV.geminiApiKey.trim()) throw new Error(gatewayFailure);
-  console.warn("[LLM] Vercel AI Gateway unavailable; attempting configured Gemini fallback.");
-  try {
-    // Gateway brain IDs are not Gemini model IDs; use the configured Gemini model.
-    return await invokeGemini({ ...params, model: ENV.geminiModel });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "Unknown Gemini error";
-    throw new Error(gatewayFailure + " Gemini fallback also failed: " + detail);
-  }
-}
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const provider = resolveProvider();
   assertApiKey(provider);
-  if (provider === "gemini") return invokeGemini(params);
 
   const {
     messages,
@@ -417,10 +371,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  if (provider !== "manus") {
-    payload.model = model ?? (provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel);
-  }
-  if (provider === "gateway" && ENV.jarvisFallbackModels.length) payload.models = ENV.jarvisFallbackModels;
+  payload.model = model ?? ENV.jarvisEconomyModel;
   if (model) payload.model = model;
 
   if (tools && tools.length > 0) {
@@ -469,26 +420,18 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       body: JSON.stringify(payload),
     });
   } catch (error) {
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      const detail = error instanceof Error ? error.message : "Gateway network request failed.";
-      return fallbackToGemini(params, "Vercel AI Gateway could not complete the request: " + detail);
-    }
     throw error;
   }
 
   if (!response.ok) {
     const status = response.status;
     const message = status === 401 || status === 403
-      ? "Vercel AI Gateway rejected its server key."
-      : status === 402 ? "Vercel AI Gateway has no available credits for this request."
-      : status === 404 ? "The selected Gateway model was not found."
-      : status === 429 ? "Vercel AI Gateway rate-limited the request or its credits are exhausted."
-      : status >= 500 ? "Vercel AI Gateway is temporarily unavailable."
-      : `Vercel AI Gateway returned HTTP ${status}.`;
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
-      return fallbackToGemini(params, message);
-    }
+      ? "OpenRouter rejected the server key."
+      : status === 402 ? "OpenRouter has insufficient credits for this request."
+      : status === 404 ? "The selected OpenRouter model was not found."
+      : status === 429 ? "OpenRouter rate-limited the request."
+      : status >= 500 ? "OpenRouter is temporarily unavailable."
+      : `OpenRouter returned HTTP ${status}.`;
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
     throw new Error(message);
   }
@@ -496,38 +439,33 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   try {
     return (await response.json()) as InvokeResult;
   } catch {
-    if (provider === "gateway" && ENV.geminiApiKey.trim()) {
-      return fallbackToGemini(params, "Vercel AI Gateway returned an invalid response.");
-    }
-    throw new Error("The AI provider returned an invalid response. Please try again.");
+    throw new Error("OpenRouter returned an invalid response. Please try again.");
   }
 }
 
 export async function getLLMProviderStatus() {
   const provider = resolveProvider();
-  if (provider === "gemini") return verifyGeminiModel();
-  if (provider === "unconfigured") return { provider, configured: false, model: "", accessible: false, message: "No chat provider is configured on the server." };
-  const model = provider === "manus" ? "application-managed" : provider === "gateway" ? ENV.jarvisEconomyModel : ENV.openAiModel;
-  if (provider === "gateway") {
-    try {
-      const response = await fetchWithBackoff(resolveModelsUrl(provider), {
-        headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
-      });
-      if (response.status === 401 || response.status === 403) {
-        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: "Vercel AI Gateway rejected the server key (HTTP " + response.status + "). Replace AI_GATEWAY_API_KEY with an active Gateway key in this Vercel environment." };
-      }
-      if (!response.ok) {
-        try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-        return { provider, configured: true, model, accessible: false, message: "AI Gateway health check failed (HTTP " + response.status + "). Check Gateway availability and project access." };
-      }
-      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      return { provider, configured: true, model, accessible: true, message: "Vercel AI Gateway accepted the server key. Brain model access is checked separately when a brain is used." };
-    } catch {
-      return { provider, configured: true, model, accessible: false, message: "Could not reach Vercel AI Gateway. Check deployment networking and try again." };
-    }
+  if (provider === "unconfigured") {
+    return { provider, configured: false, model: "", accessible: false, message: "OPENROUTER_API_KEY is not configured on the server." };
   }
-  return { provider, configured: true, model, accessible: null, message: `${provider} credentials are configured; send a test message to verify access.` };
+  const model = ENV.jarvisEconomyModel;
+  try {
+    const response = await fetchWithBackoff(resolveModelsUrl(), {
+      headers: { authorization: `Bearer ${resolveAuthKey()}` },
+    });
+    if (response.status === 401 || response.status === 403) {
+      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+      return { provider, configured: true, model, accessible: false, message: "OpenRouter rejected the server key. Check OPENROUTER_API_KEY in this deployment environment." };
+    }
+    if (!response.ok) {
+      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+      return { provider, configured: true, model, accessible: false, message: `OpenRouter health check failed (HTTP ${response.status}).` };
+    }
+    try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+    return { provider, configured: true, model, accessible: true, message: "OpenRouter accepted the server key. Individual model access is verified when a brain is used." };
+  } catch {
+    return { provider, configured: true, model, accessible: false, message: "Could not reach OpenRouter. Check deployment networking and try again." };
+  }
 }
 
 export type ModelInfo = {
@@ -545,37 +483,12 @@ export type ModelsResponse = {
 export async function listLLMModels(): Promise<ModelsResponse> {
   const provider = resolveProvider();
   assertApiKey(provider);
-  if (provider === "gemini") {
-    const response = await fetchWithBackoff("https://generativelanguage.googleapis.com/v1beta/models", {
-      headers: { "x-goog-api-key": ENV.geminiApiKey },
-    });
-    if (!response.ok) throw new Error(`List Gemini models failed: ${response.status} ${response.statusText}`);
-    const result = await response.json() as { models?: Array<{ name?: string; displayName?: string; version?: string }> };
-    return {
-      object: "list",
-      data: (result.models ?? []).map(model => ({
-        id: model.name?.replace(/^models\//, "") ?? "",
-        object: "model",
-        created: 0,
-        owned_by: model.displayName ?? model.version ?? "google",
-      })),
-    };
-  }
-
-  // Keep the original platform-model listing contract for the managed/legacy
-  // provider path; OpenAI chat fallback does not implicitly change that API.
-  const url = resolveModelsUrl(provider);
-
-  const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${resolveAuthKey(provider)}` },
+  const response = await fetchWithBackoff(resolveModelsUrl(), {
+    headers: { authorization: `Bearer ${resolveAuthKey()}` },
   });
-
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(
-      `List LLM models failed: ${response.status} ${response.statusText} – ${errorText}`
-    );
+    throw new Error(`List OpenRouter models failed: ${response.status} ${response.statusText} – ${errorText}`);
   }
-
   return (await response.json()) as ModelsResponse;
 }
