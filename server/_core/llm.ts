@@ -413,7 +413,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
 
   let response: Response;
   try {
-    response = await fetchWithBackoff(resolveApiUrl(provider), {
+    response = await fetchWithBackoff(resolveApiUrl(), {
       method: "POST",
       headers: {
         "content-type": "application/json",
