@@ -16,37 +16,37 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
       brain: "economy",
       taskType: "general",
     });
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v4-flash");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
     expect(selectJarvisBrain("auto", messages)).toMatchObject({
       brain: "economy",
-      model: "deepseek/deepseek-v4-flash",
+      model: "deepseek/deepseek-v3.2",
     });
   });
 
   it("routes programming and debugging requests to the coding brain", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_CODING", "alibaba/qwen3-coder-next");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_CODING", "anthropic/claude-sonnet-4.6");
     const selection = selectJarvisBrain("auto", [
       { role: "user", content: "Debug this TypeScript API endpoint and fix the error." },
     ]);
     expect(selection).toMatchObject({
       brain: "coding",
       taskType: "coding",
-      model: "alibaba/qwen3-coder-next",
+      model: "anthropic/claude-sonnet-4.6",
     });
   });
 
   it("routes research and comparison requests to the orchestrator brain", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "deepseek/deepseek-v4-pro");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "openai/gpt-4o");
     const selection = selectJarvisBrain("auto", [
       { role: "user", content: "Research and compare these business models with sources." },
     ]);
     expect(selection).toMatchObject({
       brain: "orchestrator",
       taskType: "research",
-      model: "deepseek/deepseek-v4-pro",
+      model: "openai/gpt-4o",
     });
   });
 
@@ -57,8 +57,8 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
   });
 
   it("allows an explicit manual override while keeping auto as the default path", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("JARVIS_MODEL_CODING", "alibaba/qwen3-coder-next");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_CODING", "anthropic/claude-sonnet-4.6");
     const selection = selectJarvisBrain("coding", [
       { role: "user", content: "Explain a simple school assignment." },
     ]);
@@ -70,17 +70,16 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
   });
 
   it("falls back to the configured legacy provider when no multi-brain provider exists", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
-    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "");
     expect(selectJarvisBrain("auto", [
       { role: "user", content: "Hello" },
     ]).brain).toBe("legacy");
-    expect(getBrainAvailability().gateway).toBe(false);
+    expect(getBrainAvailability().openrouter).toBe(false);
   });
 
   it("does not apply Gateway model IDs when another provider is explicitly active", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
-    vi.stubEnv("LLM_PROVIDER", "openai");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("LLM_PROVIDER", "gateway");
     expect(selectJarvisBrain("auto", [
       { role: "user", content: "Debug this Python function." },
     ]).brain).toBe("legacy");
@@ -88,12 +87,13 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
   });
 
   it("reports configured brain slots without exposing credentials", () => {
-    vi.stubEnv("AI_GATEWAY_API_KEY", "gateway-test-key");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
     expect(getBrainAvailability()).toMatchObject({
       economy: true,
       coding: true,
       orchestrator: true,
-      gateway: true,
+      gateway: false,
+      openrouter: true,
     });
   });
 });
