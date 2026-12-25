@@ -284,7 +284,8 @@ const normalizeResponseFormat = ({
 const RETRY_MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 500;
 const RETRY_MAX_DELAY_MS = 30_000;
-const PROVIDER_DEADLINE_MS = 50_000;
+// Leave headroom inside Vercel's 60-second function limit for billing settlement and response serialization.
+const PROVIDER_DEADLINE_MS = 40_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -354,6 +355,7 @@ const fetchWithBackoff = async (
 };
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
+  const requestStartedAt = Date.now();
   const provider = resolveProvider();
   assertApiKey(provider);
 
@@ -419,6 +421,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
+  const reservationStartedAt = Date.now();
   const reservation = typeof billingUserId === "number" && Number.isSafeInteger(billingUserId) && billingUserId > 0
     ? await reserveProviderSpend({
         userId: billingUserId,
@@ -428,7 +431,10 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       })
     : null;
 
+  if (reservation) console.info("[JARVIS chat timing] spend reservation", { durationMs: Date.now() - reservationStartedAt });
+
   let response: Response;
+  const providerStartedAt = Date.now();
   try {
     response = await fetchWithBackoff(resolveApiUrl(), {
       method: "POST",
@@ -444,6 +450,8 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
     throw error;
   }
+
+  console.info("[JARVIS chat timing] provider response", { durationMs: Date.now() - providerStartedAt, status: response.status });
 
   if (!response.ok) {
     const status = response.status;
@@ -467,12 +475,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     throw new Error("OpenRouter returned an invalid response. Please try again.");
   }
   if (reservation) {
+    const settlementStartedAt = Date.now();
     const reportedCost = result.usage?.cost;
     const actualUsd = typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0
       ? reportedCost
       : reservation.reservedUsd;
     await settleProviderSpend(reservation.id, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
+    console.info("[JARVIS chat timing] spend settlement", { durationMs: Date.now() - settlementStartedAt });
   }
+  console.info("[JARVIS chat timing] complete", { totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
   return result;
 }
 
