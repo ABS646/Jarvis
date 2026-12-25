@@ -58,16 +58,16 @@ GitHub and Vercel OAuth application credentials are separate server-side deploym
 
 ## J.A.R.V.I.S multi-brain routing
 
-Chat is server-side and fails closed when no provider is configured. The supported provider order is an explicit `LLM_PROVIDER` override, then the unified gateway, Gemini, the managed J.A.R.V.I.S runtime, and finally direct OpenAI. The browser never receives any provider key.
+Chat is server-side and uses **OpenRouter only** for the three configured brains. Gemini, Vercel AI Gateway, the managed Manus runtime, and direct OpenAI provider routing are not used by the chat router. If OpenRouter is unavailable, underfunded, or rejects a model, the request fails clearly; it does not silently switch providers or spend through a fallback. The browser never receives provider credentials.
 
-For the requested brains, configure these private Vercel server variables:
+Configure these private server-side deployment variables:
 
-- `AI_GATEWAY_API_KEY` — enables gateway routing for provider model IDs.
-- `JARVIS_MODEL_ECONOMY` — economy/default brain; use a DeepSeek model ID such as `deepseek/deepseek-v4.1-flash-1017`.
-- `JARVIS_MODEL_CODING` — coding brain; use an Anthropic model ID such as `anthropic/claude-sonnet-5.5`.
-- `JARVIS_MODEL_ORCHESTRATOR` — planning/orchestration brain; use an OpenAI model ID such as `openai/gpt-6.2-sol`.
-- `JARVIS_MODEL_FALLBACKS` — optional comma-separated gateway fallback model IDs, only after reviewing budget and provider availability.
+- `LLM_PROVIDER=openrouter`
+- `OPENROUTER_API_KEY` — the OpenRouter API key.
+- `OPENROUTER_BASE_URL` — optional; defaults to `https://openrouter.ai/api/v1`.
+- `JARVIS_MODEL_ECONOMY` — the DeepSeek general/economy model ID.
+- `JARVIS_MODEL_CODING` — the Claude coding model ID.
+- `JARVIS_MODEL_ORCHESTRATOR` — the OpenAI planning/reasoning model ID.
+- `PUBLIC_APP_URL` — optional OpenRouter request attribution.
 
-`GEMINI_API_KEY` and optional `GEMINI_MODEL` enable the direct Gemini adapter. `MANUS_API_URL` plus `MANUS_API_KEY` preserve the application-managed J.A.R.V.I.S brain, and `OPENAI_API_KEY` remains an optional direct OpenAI fallback. The assistant automatically classifies ordinary, coding, and complex planning prompts; it calls one selected brain per request rather than broadcasting a prompt to every provider.
-
-Model IDs must be confirmed against the active gateway catalogue. A configured key alone is not proof that a model is accessible; the dashboard reports provider configuration and chat failures remain retryable without discarding the user message.
+The task classifier chooses one of the three configured model slots per request. There is no multi-model broadcast and no automatic provider/model fallback. All three model IDs must be set and verified against the OpenRouter model catalogue before enabling the routing in a deployment. Never put provider keys in browser variables or commit them to the repository.
