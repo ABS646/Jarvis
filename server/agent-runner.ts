@@ -10,6 +10,8 @@ import {
 import { agentToolRequiresApproval, executeAgentTool } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
 
+const externalWriteTools = new Set(["gmail.send_message", "github.create_issue"]);
+
 const planSchema = z.object({
   steps: z.array(z.object({
     title: z.string().trim().min(1).max(191),
@@ -100,6 +102,12 @@ export async function processAgentRun(runId: number, userId: number) {
     run = await getAgentRun(runId, userId);
     if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
     if (step.status === "completed") continue;
+    if (externalWriteTools.has(step.toolName) && (step.status === "running" || (step.status === "failed" && step.error !== "The required action was rejected."))) {
+      const message = "The external action may have reached the provider before execution was interrupted. Verify the mailbox or repository manually before starting a new run; J.A.R.V.I.S will not replay this action automatically.";
+      await updateAgentRunStep(step.id, userId, { status: "failed", error: message });
+      await updateAgentRun(runId, userId, { status: "failed", error: message });
+      return { status: "failed" as const, runId, manualReviewRequired: true };
+    }
     if (step.status === "waiting_approval") {
       await updateAgentRun(runId, userId, { status: "waiting_approval", currentStep: step.stepIndex + 1 });
       return { status: "waiting_approval" as const, runId, stepId: step.id };
