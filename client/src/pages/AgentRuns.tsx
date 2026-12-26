@@ -41,7 +41,7 @@ export default function AgentRuns() {
     onSuccess: async run => {
       setSelectedRunId(run.id);
       setGoal("");
-      setNotice("Agent run queued. On the current Vercel Hobby schedule, the worker checks for jobs every 15 minutes.");
+      setNotice("Agent run queued. The worker currently checks on a 15-minute schedule; approval-gated steps will pause until you decide in Approval Center.");
       await runsQuery.refetch();
     },
     onError: error => setNotice(error.message),
@@ -117,7 +117,7 @@ export default function AgentRuns() {
             className="w-full resize-y rounded-xl border border-white/10 bg-[#0b1220] p-3 text-sm text-white outline-none placeholder:text-zinc-600 focus:border-cyan-400/50"
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="max-w-xl text-xs text-zinc-500">Current tools are limited to your private knowledge base and internal workspace tasks. External actions are not enabled in this first release. The background worker currently polls every 15 minutes on this hosting plan.</p>
+            <p className="max-w-xl text-xs text-zinc-500">Current tools are limited to your private knowledge base and internal workspace tasks. Creating a task pauses for your approval. External account actions are not enabled. Background execution currently checks every 15 minutes.</p>
             <button onClick={submit} disabled={startRun.isPending || goal.trim().length < 8} className="inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-40">
               {startRun.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
               Start agent
