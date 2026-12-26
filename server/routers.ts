@@ -583,10 +583,17 @@ CAPABILITY AND RELIABILITY
           billingStatus = "settled";
         } else if (result.status === "completed") {
           billingStatus = "review_required";
-        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId) {
+        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && Number.isFinite(result.usage?.cost)) {
+          await settleCustomerCredits(Number(result.usage?.cost));
+          await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
+          billingStatus = "settled";
+        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && result.usage?.cost === 0) {
           await releaseCustomerCredits();
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
           billingStatus = "released";
+        } else if (["cancelled", "expired"].includes(result.status ?? "")) {
+          // No final provider cost: keep both reservations until owner reconciliation.
+          billingStatus = "review_required";
         } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
           await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
