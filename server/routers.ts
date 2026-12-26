@@ -876,6 +876,13 @@ CAPABILITY AND RELIABILITY
             if (!run || !step || step.approvalRequestId !== result.id) {
               throw new TRPCError({ code: "NOT_FOUND", message: "The agent run or approval step no longer exists." });
             }
+            let storedInput: Record<string, unknown>;
+            try { storedInput = JSON.parse(step.inputJson) as Record<string, unknown>; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The stored agent action is invalid." }); }
+            if (!step.requiresApproval || step.status !== "waiting_approval" || run.status !== "waiting_approval" ||
+              payload.toolName !== step.toolName || JSON.stringify(payload.input) !== JSON.stringify(storedInput)) {
+              throw new TRPCError({ code: "FORBIDDEN", message: "This approval does not match the pending agent action." });
+            }
             if (result.status === "approved") {
               await updateAgentRunStep(step.id, ctx.user.id, {
                 status: "pending",
