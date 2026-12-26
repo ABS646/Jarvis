@@ -951,7 +951,7 @@ CAPABILITY AND RELIABILITY
         if (!(claimed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "This prospect is already being contacted or has moved to a later stage." });
         try {
           const sent = await sendGmailMessage(accessToken, { to: lead.email, subject: input.subject, body: input.body });
-          await db.execute(sql`UPDATE lead_prospects SET status = 'contacted', notes = COALESCE(notes || E'\\n', '') || ${"Outreach sent via connected Gmail. Message ID: " + ""} || ${sent.id}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id}`);
+          await db.execute(sql`UPDATE lead_prospects SET status = 'contacted', notes = COALESCE(notes || E'\\n', '') || ${"Outreach sent via connected Gmail. Message ID: "} || ${sent.id}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id}`);
           await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Approved lead outreach sent to ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, messageId: sent.id, threadId: sent.threadId }) });
           return { sent: true, messageId: sent.id };
         } catch (error) {
