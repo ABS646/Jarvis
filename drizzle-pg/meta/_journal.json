@@ -43,6 +43,13 @@
       "when": 1798192889370,
       "tag": "0005_lead_prospects",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798972800000,
+      "tag": "0006_email_opt_outs",
+      "breakpoints": true
     }
   ]
 }
