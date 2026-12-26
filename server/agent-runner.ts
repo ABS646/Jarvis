@@ -10,7 +10,7 @@ import {
 import { agentToolRequiresApproval, executeAgentTool } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
 
-const externalWriteTools = new Set(["gmail.send_message", "github.create_issue"]);
+const externalWriteTools = new Set(["gmail.send_message", "gmail.reply_message", "github.create_issue"]);
 
 const planSchema = z.object({
   steps: z.array(z.object({
