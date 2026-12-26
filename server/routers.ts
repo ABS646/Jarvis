@@ -480,8 +480,10 @@ CAPABILITY AND RELIABILITY
         if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
-        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        // Calculate customer pricing before reserving provider budget so a missing/invalid
+        // FX configuration cannot strand a provider-budget reservation.
         const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(estimateUsd).estimatedCredits;
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
         try {
           if (creditsReserved > 0) {
             await debitCredits({
@@ -529,7 +531,7 @@ CAPABILITY AND RELIABILITY
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, idempotencyKey }) });
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, creditsReserved, idempotencyKey }) });
         return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
       }),
     status: protectedProcedure
