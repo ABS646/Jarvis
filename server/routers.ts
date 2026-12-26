@@ -630,7 +630,7 @@ CAPABILITY AND RELIABILITY
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+        if (process.env.JARVIS_VIDEO_ASSEMBLY_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid Shotstack assembly is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
         try {
@@ -748,7 +748,7 @@ CAPABILITY AND RELIABILITY
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+        if (process.env.JARVIS_VIDEO_NARRATION_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid ElevenLabs narration is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
         await createActivityEvent({
