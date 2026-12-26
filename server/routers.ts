@@ -6,7 +6,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, debitCredits, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
+import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRun, getAgentRun, listAgentRuns, listAgentRunSteps, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, updateAgentRun, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
@@ -786,6 +786,53 @@ CAPABILITY AND RELIABILITY
   }),
 
   workflows: router({
+    agentRuns: router({
+      list: protectedProcedure.query(({ ctx }) => listAgentRuns(ctx.user.id)),
+      get: protectedProcedure
+        .input(z.object({ id: z.number().int().positive() }))
+        .query(async ({ ctx, input }) => {
+          const run = await getAgentRun(input.id, ctx.user.id);
+          if (!run) throw new TRPCError({ code: "NOT_FOUND", message: "Agent run not found." });
+          const steps = await listAgentRunSteps(input.id, ctx.user.id);
+          return { ...run, steps };
+        }),
+      start: protectedProcedure
+        .input(z.object({
+          goal: z.string().trim().min(8).max(6000),
+          idempotencyKey: z.string().trim().min(8).max(191),
+        }))
+        .mutation(async ({ ctx, input }) => {
+          const run = await createAgentRun(ctx.user.id, input.goal, input.idempotencyKey);
+          if (run.status === "queued") {
+            await queueBackgroundJob({
+              userId: ctx.user.id,
+              kind: "agent_run",
+              status: "queued",
+              payload: JSON.stringify({ runId: run.id }),
+              idempotencyKey: `agent-run:${run.id}`,
+              runAfter: new Date(),
+              attempts: 0,
+            });
+            await createActivityEvent({
+              userId: ctx.user.id,
+              kind: "wait",
+              message: "J.A.R.V.I.S agent started: " + input.goal.slice(0, 180),
+              metadata: JSON.stringify({ agentRunId: run.id }),
+            });
+          }
+          return run;
+        }),
+      cancel: protectedProcedure
+        .input(z.object({ id: z.number().int().positive() }))
+        .mutation(async ({ ctx, input }) => {
+          const run = await getAgentRun(input.id, ctx.user.id);
+          if (!run) throw new TRPCError({ code: "NOT_FOUND", message: "Agent run not found." });
+          if (["completed", "failed", "cancelled"].includes(run.status)) return run;
+          await updateAgentRun(input.id, ctx.user.id, { status: "cancelled", error: "Cancelled by the user." });
+          await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: "Agent run cancelled by user.", metadata: JSON.stringify({ agentRunId: input.id }) });
+          return getAgentRun(input.id, ctx.user.id);
+        }),
+    }),
     activity: router({
       list: protectedProcedure.query(({ ctx }) => listActivityEvents(ctx.user.id)),
       record: protectedProcedure
