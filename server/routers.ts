@@ -603,9 +603,8 @@ CAPABILITY AND RELIABILITY
           // No final provider cost: keep both reservations until owner reconciliation.
           billingStatus = "review_required";
         } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (result.status === "failed") {
           billingStatus = "review_required";
         }
