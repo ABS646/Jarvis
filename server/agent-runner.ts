@@ -17,7 +17,7 @@ const planSchema = z.object({
     description: z.string().trim().min(1).max(2000),
     tool: z.enum(["knowledge.search", "workflow.list_tasks", "workflow.create_task"]),
     input: z.record(z.string(), z.unknown()),
-  })).min(1).max(5),
+  })).max(5),
 });
 
 type AgentToolName = z.infer<typeof planSchema>["steps"][number]["tool"];
@@ -72,7 +72,6 @@ async function executeTool(
   tool: AgentToolName,
   input: Record<string, unknown>,
   userId: number,
-  runId: number,
   stepId: number,
 ) {
   if (tool === "knowledge.search") {
@@ -114,14 +113,13 @@ export async function processAgentRun(runId: number, userId: number) {
   }
 
   const steps = await listAgentRunSteps(runId, userId);
-  if (!steps.length) throw new Error("The agent plan contains no executable steps.");
   for (const step of steps) {
     run = await getAgentRun(runId, userId);
     if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
     if (step.status === "completed") continue;
     await updateAgentRunStep(step.id, userId, { status: "running", incrementAttempts: true, error: null });
     try {
-      const output = await executeTool(step.toolName as AgentToolName, parseInput(step), userId, runId, step.id);
+      const output = await executeTool(step.toolName as AgentToolName, parseInput(step), userId, step.id);
       const outputJson = JSON.stringify(output);
       await updateAgentRunStep(step.id, userId, { status: "completed", outputJson });
     } catch (error) {
