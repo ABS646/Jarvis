@@ -67,16 +67,10 @@ export async function runPublicBrowserActions(rawUrl: string, actions: PublicBro
   const code = `async ({ page, browser }) => {
     const config = JSON.parse(${configLiteral});
     const blockedHost = host => {
-      const value = String(host || "").toLowerCase().replace(/^\\[|\\]$/g, "");
+      const value = String(host || "").toLowerCase();
       if (!value || value === "localhost" || value.endsWith(".localhost") || value.endsWith(".local") || value.endsWith(".internal")) return true;
+      // Reject all IP literals, including private and public addresses.
       if (/^[0-9.]+$/.test(value) || value.includes(":")) return true;
-      const parts = value.split(".").map(Number);
-      if (parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
-        return parts[0] === 10 || parts[0] === 127 || parts[0] === 0 ||
-          (parts[0] === 169 && parts[1] === 254) ||
-          (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
-          (parts[0] === 192 && parts[1] === 168;
-      }
       return false;
     };
     await page.route("**/*", async route => {
@@ -124,7 +118,7 @@ export async function runPublicBrowserActions(rawUrl: string, actions: PublicBro
     signal: AbortSignal.timeout(25000),
   });
   const browserMsHeader = response.headers.get("X-Browser-Ms-Used");
-  const browserMsUsed = browserMsHeader && /^\\d+$/.test(browserMsHeader) ? Number(browserMsHeader) : null;
+  const browserMsUsed = browserMsHeader && Number.isFinite(Number(browserMsHeader)) ? Number(browserMsHeader) : null;
   const payload = await response.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: Array<{ message?: string }> } | null;
   if (!response.ok || payload?.success !== true || !payload.result || typeof payload.result !== "object") {
     const detail = payload?.errors?.map(error => error.message).filter(Boolean).join("; ");
