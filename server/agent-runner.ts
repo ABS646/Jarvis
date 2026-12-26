@@ -14,7 +14,7 @@ const planSchema = z.object({
   steps: z.array(z.object({
     title: z.string().trim().min(1).max(191),
     description: z.string().trim().min(1).max(2000),
-    tool: z.enum(["knowledge.search", "workflow.list_tasks", "workflow.create_task", "github.search_repositories", "github.get_repository", "gmail.search_messages", "gmail.get_message", "gmail.send_message"]),
+    tool: z.enum(["knowledge.search", "workflow.list_tasks", "workflow.create_task", "github.search_repositories", "github.get_repository", "github.create_issue", "gmail.search_messages", "gmail.get_message", "gmail.send_message"]),
     input: z.record(z.string(), z.unknown()),
   })).max(5),
 });
@@ -50,10 +50,11 @@ async function createPlan(userId: number, goal: string) {
           "workflow.create_task: input {title:string,detail:string}; creates an internal task in this user's workspace.",
           "github.search_repositories: input {query:string}; searches GitHub repositories using the connected account.",
           "github.get_repository: input {owner:string,repo:string}; reads repository metadata.",
+          "github.create_issue: input {owner:string,repo:string,title:string,body?:string}; creates an issue only after explicit approval.",
           "gmail.search_messages: input {query:string,maxResults?:number}; searches the connected Gmail mailbox.",
           "gmail.get_message: input {messageId:string}; reads one connected Gmail message.",
           "gmail.send_message: input {to:string,subject:string,body:string}; sends email only after explicit approval.",
-          "Never invent tools, claim browser/computer-use access, contact people, publish, deploy, spend money, or modify external accounts. Sending Gmail is allowed only through gmail.send_message and must pause for explicit approval.",
+          "Never invent tools, claim browser/computer-use access, publish, deploy, spend money, or modify external accounts. Sending Gmail and creating GitHub issues are allowed only through their tools and must pause for explicit approval.",
           "Use workflow.create_task only when the user's goal explicitly asks to create, organize, or track actionable work.",
           "Use knowledge.search only when private knowledge is relevant. Use list_tasks only when the goal asks about existing tasks.",
           "If the goal is primarily a question that can be answered directly without tools, make one knowledge.search step only if it is genuinely relevant; otherwise create a minimal plan that uses workflow.list_tasks only when appropriate.",
