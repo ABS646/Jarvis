@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const { reserveMock, settleMock } = vi.hoisted(() => ({ reserveMock: vi.fn(), settleMock: vi.fn() }));
 vi.mock("../provider-usage", () => ({
   MAX_PROVIDER_OUTPUT_TOKENS: 2048,
+  MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION: 2,
+  MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION: 5,
+  MAX_PROVIDER_IMAGE_PRICE_USD: 0.01,
   reserveProviderSpend: reserveMock,
   settleProviderSpend: settleMock,
 }));
