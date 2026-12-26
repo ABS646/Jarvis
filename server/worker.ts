@@ -2,6 +2,13 @@ import { decryptSecret, fetchProviderIdentity, type Provider } from "./connector
 import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 
+export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
+
+export function backgroundRetryDelayMs(attempt: number) {
+  const safeAttempt = Math.max(1, Math.min(Math.floor(attempt), MAX_BACKGROUND_JOB_ATTEMPTS));
+  return Math.min(15 * 60_000, 30_000 * 2 ** (safeAttempt - 1));
+}
+
 async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgroundJob>>) {
   if (!job) throw new Error("Background job is missing");
   const webhookRecord = await getEnvironmentSecret("N8N_WEBHOOK_URL", job.userId);
@@ -23,6 +30,7 @@ async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgr
 }
 
 export async function processNextBackgroundJob() {
+  await recoverStaleBackgroundJobs();
   const job = await claimNextBackgroundJob();
   if (!job) return { status: "idle" as const };
 
