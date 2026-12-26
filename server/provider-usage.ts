@@ -84,6 +84,7 @@ export async function reserveProviderSpendAmount(input: {
 
   await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
     VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+  await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${budget}), updated_at = NOW() WHERE id = 1`);
   const reserved = await db.execute(sql`UPDATE provider_budget
     SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
     WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
