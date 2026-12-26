@@ -9,9 +9,12 @@ export const MAX_COMPLETION_PRICE_USD_PER_MILLION = 5;
 
 export type SpendReservation = { id: number; reservedUsd: number };
 
-export function estimateMaximumRequestCost(inputBytes: number, outputTokens: number) {
+export function estimateMaximumRequestCost(inputBytes: number, outputTokens: number, imageCount = 0) {
   if (!Number.isSafeInteger(inputBytes) || inputBytes < 1 || inputBytes > MAX_PROVIDER_INPUT_BYTES) {
     throw new Error("This request is too large for the current safe AI spending limit. Shorten the message or split the task.");
+  }
+  if (!Number.isSafeInteger(imageCount) || imageCount < 0 || imageCount > 270) {
+    throw new Error("This request contains too many images for the current safe AI spending limit.");
   }
   const boundedOutput = Math.min(Math.max(1, Math.floor(outputTokens)), MAX_PROVIDER_OUTPUT_TOKENS);
   // A UTF-8 byte upper bound is deliberately used for prompt tokens. This also
@@ -29,15 +32,17 @@ export async function reserveProviderSpend(input: {
   model: string;
   inputBytes: number;
   outputTokens: number;
+  imageCount?: number;
 }): Promise<SpendReservation> {
   const db = await getDb();
   if (!db) throw new Error("Provider spending is blocked because the billing database is unavailable.");
   const budget = ENV.jarvisProviderBudgetUsd;
   if (budget <= 0) throw new Error("Paid AI requests are paused. The owner must configure the J.A.R.V.I.S provider budget first.");
-  const reservedUsd = estimateMaximumRequestCost(input.inputBytes, input.outputTokens);
+  const reservedUsd = estimateMaximumRequestCost(input.inputBytes, input.outputTokens, input.imageCount ?? 0);
 
   await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
     VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+  await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${budget}), updated_at = NOW() WHERE id = 1`);
   const reserved = await db.execute(sql`UPDATE provider_budget
     SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
     WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
