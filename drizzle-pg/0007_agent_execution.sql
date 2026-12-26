@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS agent_runs (
-  id BIGSERIAL PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
   goal TEXT NOT NULL,
   status VARCHAR(24) NOT NULL DEFAULT 'queued',
@@ -18,7 +18,7 @@ CREATE INDEX IF NOT EXISTS agent_runs_user_created_idx ON agent_runs (user_id, c
 CREATE INDEX IF NOT EXISTS agent_runs_status_created_idx ON agent_runs (status, created_at);
 CREATE TABLE IF NOT EXISTS agent_run_steps (
   id BIGSERIAL PRIMARY KEY,
-  run_id BIGINT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL,
   step_index INTEGER NOT NULL,
   title VARCHAR(191) NOT NULL,
