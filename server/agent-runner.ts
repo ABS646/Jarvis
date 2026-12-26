@@ -21,7 +21,7 @@ const planSchema = z.object({
 function modelText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map(part => part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "").join("\\n");
+    return content.map(part => part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "").join("\n");
   }
   return "";
 }
