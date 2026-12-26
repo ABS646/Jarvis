@@ -1,5 +1,5 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, updateServiceConnectionIdentity } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 
 async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgroundJob>>) {
@@ -43,7 +43,15 @@ export async function processNextBackgroundJob() {
     return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Background job failed";
+    // Only replay idempotent internal work. Never automatically replay an external
+    // webhook after an ambiguous response because the remote side may have acted.
+    const retryable = job.kind === "sync_connection" || job.kind === "health_check";
+    if (retryable && job.attempts < MAX_BACKGROUND_JOB_ATTEMPTS) {
+      const delayMs = backgroundRetryDelayMs(job.attempts);
+      await retryBackgroundJob(job.id, new Date(Date.now() + delayMs), message);
+      return { status: "retry_scheduled" as const, jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt: new Date(Date.now() + delayMs).toISOString() };
+    }
     await finishBackgroundJob(job.id, "failed", message);
-    return { status: "failed" as const, jobId: job.id, error: message };
+    return { status: "failed" as const, jobId: job.id, error: message, manualReconciliationRequired: job.kind === "n8n_webhook" };
   }
 }
