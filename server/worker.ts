@@ -48,8 +48,9 @@ export async function processNextBackgroundJob() {
     const retryable = job.kind === "sync_connection" || job.kind === "health_check";
     if (retryable && job.attempts < MAX_BACKGROUND_JOB_ATTEMPTS) {
       const delayMs = backgroundRetryDelayMs(job.attempts);
-      await retryBackgroundJob(job.id, new Date(Date.now() + delayMs), message);
-      return { status: "retry_scheduled" as const, jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt: new Date(Date.now() + delayMs).toISOString() };
+      const retryAt = new Date(Date.now() + delayMs);
+      await retryBackgroundJob(job.id, retryAt, message);
+      return { status: "retry_scheduled" as const, jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt: retryAt.toISOString() };
     }
     await finishBackgroundJob(job.id, "failed", message);
     return { status: "failed" as const, jobId: job.id, error: message, manualReconciliationRequired: job.kind === "n8n_webhook" };
