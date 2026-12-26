@@ -38,3 +38,9 @@ CREATE TABLE IF NOT EXISTS agent_run_steps (
   UNIQUE (run_id, step_index)
 );
 CREATE INDEX IF NOT EXISTS agent_run_steps_run_idx ON agent_run_steps (run_id, step_index);
+--> statement-breakpoint
+ALTER TABLE "workflow_tasks"
+  ADD COLUMN IF NOT EXISTS "agentRunStepId" integer REFERENCES agent_run_steps(id) ON DELETE SET NULL;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "workflow_tasks_agent_run_step_unique"
+  ON "workflow_tasks" ("agentRunStepId") WHERE "agentRunStepId" IS NOT NULL;
