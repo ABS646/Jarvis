@@ -341,7 +341,7 @@ export async function recoverStaleBackgroundJobs() {
   )).returning({ id: backgroundJobs.id });
 
   // Exhausted internal jobs and ambiguous external webhooks require operator review.
-  const exhaustedAgentRuns = await db.execute(sql`
+  await db.execute(sql`
     UPDATE agent_runs SET status = 'failed',
       error = 'Agent worker lease expired after the retry limit. Review the run before restarting it.',
       completed_at = NOW(), updated_at = NOW()
