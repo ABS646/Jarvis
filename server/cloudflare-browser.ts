@@ -45,3 +45,91 @@ export async function extractPublicPageMarkdown(rawUrl: string) {
     browserMsUsed,
   };
 }
+
+
+export type PublicBrowserAction =
+  | { type: "click"; selector: string }
+  | { type: "fill"; selector: string; value: string }
+  | { type: "press"; selector?: string; key: "Enter" | "Tab" | "Escape" | "ArrowDown" | "ArrowUp" }
+  | { type: "wait"; milliseconds: number }
+  | { type: "navigate"; url: string };
+
+export async function runPublicBrowserActions(rawUrl: string, actions: PublicBrowserAction[]) {
+  if (!ENV.cloudflareAccountId || !ENV.cloudflareApiToken) {
+    throw new Error("Cloudflare Browser Run is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to the server environment.");
+  }
+  const url = validatePublicWebUrl(rawUrl);
+  const safeActions = actions.map(action => action.type === "navigate"
+    ? { ...action, url: validatePublicWebUrl(action.url) }
+    : action);
+  const config = JSON.stringify({ url, actions: safeActions });
+  const configLiteral = JSON.stringify(config);
+  const code = `async ({ page, browser }) => {
+    const config = JSON.parse(${configLiteral});
+    const blockedHost = host => {
+      const value = String(host || "").toLowerCase().replace(/^\\[|\\]$/g, "");
+      if (!value || value === "localhost" || value.endsWith(".localhost") || value.endsWith(".local") || value.endsWith(".internal")) return true;
+      if (/^[0-9.]+$/.test(value) || value.includes(":")) return true;
+      const parts = value.split(".").map(Number);
+      if (parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+        return parts[0] === 10 || parts[0] === 127 || parts[0] === 0 ||
+          (parts[0] === 169 && parts[1] === 254) ||
+          (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+          (parts[0] === 192 && parts[1] === 168;
+      }
+      return false;
+    };
+    await page.route("**/*", async route => {
+      try {
+        const target = new URL(route.request().url());
+        if ((target.protocol !== "https:" && target.protocol !== "http:") || blockedHost(target.hostname)) return route.abort();
+        return route.continue();
+      } catch { return route.abort(); }
+    });
+    const results = [];
+    try {
+      await page.goto(config.url, { waitUntil: "domcontentloaded", timeout: 12000 });
+      for (const action of config.actions) {
+        if (action.type === "navigate") {
+          await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: 12000 });
+          results.push({ type: action.type, success: true, url: page.url() });
+        } else if (action.type === "click") {
+          await page.locator(action.selector).first().click({ timeout: 5000 });
+          results.push({ type: action.type, success: true, selector: action.selector });
+        } else if (action.type === "fill") {
+          await page.locator(action.selector).first().fill(action.value, { timeout: 5000 });
+          results.push({ type: action.type, success: true, selector: action.selector });
+        } else if (action.type === "press") {
+          if (action.selector) await page.locator(action.selector).first().press(action.key, { timeout: 5000 });
+          else await page.keyboard.press(action.key);
+          results.push({ type: action.type, success: true, key: action.key });
+        } else if (action.type === "wait") {
+          await page.waitForTimeout(action.milliseconds);
+          results.push({ type: action.type, success: true });
+        }
+      }
+      const finalUrl = page.url();
+      const title = await page.title().catch(() => "");
+      const text = await page.locator("body").innerText({ timeout: 4000 }).catch(() => "");
+      return { url: finalUrl, title, text: String(text).slice(0, 8000), actions: results };
+    } finally {
+      await browser.close().catch(() => {});
+    }
+  }`;
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(ENV.cloudflareAccountId)}/browser-run/script?keep_alive=10000`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ENV.cloudflareApiToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ code, library: "playwright", timeout: 20000 }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const browserMsHeader = response.headers.get("X-Browser-Ms-Used");
+  const browserMsUsed = browserMsHeader && /^\\d+$/.test(browserMsHeader) ? Number(browserMsHeader) : null;
+  const payload = await response.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: Array<{ message?: string }> } | null;
+  if (!response.ok || payload?.success !== true || !payload.result || typeof payload.result !== "object") {
+    const detail = payload?.errors?.map(error => error.message).filter(Boolean).join("; ");
+    if (response.status === 429) throw new Error("Cloudflare's free browser allowance or session limit has been reached. Wait for the quota reset before retrying.");
+    throw new Error(detail || `Cloudflare Browser Run interaction failed (HTTP ${response.status}).`);
+  }
+  return { ...(payload.result as Record<string, unknown>), browserMsUsed };
+}
