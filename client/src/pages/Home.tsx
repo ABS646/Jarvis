@@ -63,7 +63,7 @@ import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
+type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -231,6 +231,7 @@ const chatMessageText = (content: ChatMessage["content"]) => typeof content === 
 const workspaceRoutes: Record<View, string> = {
   "Overview": "/dashboard",
   "AI Assistant": "/assistant",
+  "Agent Runs": "/agents",
   "Tasks & Workflows": "/tasks",
   "Leads & Outreach": "/leads",
   "Integrations": "/integrations",
@@ -244,10 +245,11 @@ const workspaceRoutes: Record<View, string> = {
 const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | "Operations" | "System" }> = [
   { label: "Overview", icon: Command, group: "Workspace" },
   { label: "AI Assistant", icon: Bot, group: "Workspace" },
+  { label: "Agent Runs", icon: Network, group: "Workspace" },
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
