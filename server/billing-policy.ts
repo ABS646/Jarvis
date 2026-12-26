@@ -14,6 +14,15 @@ export type VideoModelKey = keyof typeof VIDEO_MODEL_RATES;
 const DEFAULT_USD_NGN = 1500;
 const AI_COST_SHARE = 0.30;
 const COST_CONTINGENCY = 0.20;
+export const VIDEO_PROVIDER_RESERVATION_BUFFER = 1.25;
+
+/** Reserve 25% above the live catalogue estimate because OpenRouter's Video API does not support provider.max_price. */
+export function reserveVideoProviderCost(estimatedUsd: number) {
+  if (!Number.isFinite(estimatedUsd) || estimatedUsd <= 0 || estimatedUsd > 80) {
+    throw new Error("Video provider estimate is outside the supported reservation range.");
+  }
+  return Math.ceil(estimatedUsd * VIDEO_PROVIDER_RESERVATION_BUFFER * 1_000_000) / 1_000_000;
+}
 
 function getUsdNgnRate() {
   const configured = Number(process.env.BILLING_USD_NGN_RATE);
