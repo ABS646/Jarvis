@@ -41,7 +41,7 @@ export default function AgentRuns() {
     onSuccess: async run => {
       setSelectedRunId(run.id);
       setGoal("");
-      setNotice("Agent run queued. The worker checks on a 15-minute schedule; Gmail sending and internal task creation pause for your approval.");
+      setNotice("Agent run queued. The worker checks on a 15-minute schedule; Gmail sending, GitHub issue creation, browser interactions and internal task creation pause for your approval.");
       await runsQuery.refetch();
     },
     onError: error => setNotice(error.message),
