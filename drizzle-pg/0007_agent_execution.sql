@@ -14,8 +14,11 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   started_at TIMESTAMP,
   completed_at TIMESTAMP
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS agent_runs_user_created_idx ON agent_runs (user_id, created_at DESC);
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS agent_runs_status_created_idx ON agent_runs (status, created_at);
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS agent_run_steps (
   id SERIAL PRIMARY KEY,
   run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
@@ -37,6 +40,7 @@ CREATE TABLE IF NOT EXISTS agent_run_steps (
   completed_at TIMESTAMP,
   UNIQUE (run_id, step_index)
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS agent_run_steps_run_idx ON agent_run_steps (run_id, step_index);
 --> statement-breakpoint
 ALTER TABLE "workflow_tasks"
