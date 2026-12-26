@@ -527,6 +527,22 @@ export async function updateAgentRun(id: number, userId: number, values: {
   `);
 }
 
+export async function createWorkflowTaskFromAgentStep(values: {
+  userId: number; agentRunStepId: number; title: string; detail: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    INSERT INTO workflow_tasks ("userId", "title", "detail", "agentRunStepId")
+    VALUES (${values.userId}, ${values.title}, ${values.detail}, ${values.agentRunStepId})
+    ON CONFLICT ("agentRunStepId") WHERE "agentRunStepId" IS NOT NULL
+    DO UPDATE SET "agentRunStepId" = EXCLUDED."agentRunStepId"
+    RETURNING id, "userId", title, detail, status, progress, "approvalRequired", error,
+      "createdAt", "updatedAt", "agentRunStepId"
+  `);
+  return (result.rows ?? [])[0];
+}
+
 export async function listActivityEvents(userId: number, limit = 50) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
