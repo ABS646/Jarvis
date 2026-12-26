@@ -561,12 +561,14 @@ CAPABILITY AND RELIABILITY
         if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
-        const settleCustomerCredits = async (actualUsd: number) => {
+        const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          if (ctx.user.role === "admin" || reservedCredits === 0) return true;
           const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
           if (actualCredits > reservedCredits) {
-            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Actual provider cost exceeded the reserved customer credits. Billing is held for owner review; do not retry this video job." });
+            // Keep the customer reservation intact and report review_required, but still
+            // settle the provider ledger with its true cost so the shared cap stays accurate.
+            return false;
           }
           const refund = reservedCredits - actualCredits;
           if (refund > 0) await grantCredits({
@@ -574,6 +576,7 @@ CAPABILITY AND RELIABILITY
             description: "Refunded unused video-generation credit reservation",
             idempotencyKey: `video-refund:${metadata.usageId}`,
           });
+          return true;
         };
         const releaseCustomerCredits = async () => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
@@ -585,15 +588,13 @@ CAPABILITY AND RELIABILITY
           });
         };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (result.status === "completed") {
           billingStatus = "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && Number.isFinite(result.usage?.cost)) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && result.usage?.cost === 0) {
           await releaseCustomerCredits();
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
