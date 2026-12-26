@@ -1,12 +1,13 @@
 import { z } from "zod";
 import {
+  createApprovalRequest,
   getAgentRun,
   listAgentRunSteps,
   setAgentRunPlan,
   updateAgentRun,
   updateAgentRunStep,
 } from "./db";
-import { executeAgentTool } from "./agent-tools";
+import { agentToolRequiresApproval, executeAgentTool } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
 
 const planSchema = z.object({
@@ -63,7 +64,7 @@ async function createPlan(userId: number, goal: string) {
     description: step.description,
     toolName: step.tool,
     inputJson: JSON.stringify(step.input),
-    requiresApproval: false,
+    requiresApproval: agentToolRequiresApproval(step.tool),
   }));
 }
 
@@ -93,6 +94,50 @@ export async function processAgentRun(runId: number, userId: number) {
     run = await getAgentRun(runId, userId);
     if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
     if (step.status === "completed") continue;
+    if (step.status === "waiting_approval") {
+      await updateAgentRun(runId, userId, { status: "waiting_approval", currentStep: step.stepIndex + 1 });
+      return { status: "waiting_approval" as const, runId, stepId: step.id };
+    }
+
+    if (step.requiresApproval) {
+      let approvalProof: { approvalApproved?: boolean; approvalId?: number } = {};
+      if (step.outputJson) {
+        try { approvalProof = JSON.parse(step.outputJson) as typeof approvalProof; } catch { approvalProof = {}; }
+      }
+      if (approvalProof.approvalApproved !== true) {
+        const approval = await createApprovalRequest({
+          userId,
+          action: `Approve agent action: ${step.title}`,
+          detail: JSON.stringify({
+            kind: "agent_tool",
+            runId,
+            stepId: step.id,
+            toolName: step.toolName,
+            input: parseInput(step),
+            description: step.description,
+          }),
+          tag: "agent_tool",
+          risk: "review",
+          idempotencyKey: `agent-step-approval:${step.id}`,
+        });
+        if (approval.status === "rejected") {
+          await updateAgentRunStep(step.id, userId, { status: "failed", error: "The required action was rejected." });
+          await updateAgentRun(runId, userId, { status: "failed", error: "An agent action was rejected during approval." });
+          return { status: "failed" as const, runId };
+        }
+        if (approval.status !== "approved") {
+          await updateAgentRunStep(step.id, userId, { status: "waiting_approval", approvalRequestId: approval.id });
+          await updateAgentRun(runId, userId, { status: "waiting_approval", currentStep: step.stepIndex + 1 });
+          return { status: "waiting_approval" as const, runId, stepId: step.id, approvalId: approval.id };
+        }
+        await updateAgentRunStep(step.id, userId, {
+          status: "pending",
+          approvalRequestId: approval.id,
+          outputJson: JSON.stringify({ approvalApproved: true, approvalId: approval.id }),
+        });
+      }
+    }
+
     await updateAgentRunStep(step.id, userId, { status: "running", incrementAttempts: true, error: null });
     try {
       const output = await executeAgentTool(step.toolName, parseInput(step), { userId, stepId: step.id });
