@@ -43,7 +43,7 @@ describe("OpenRouter-only AI routing", () => {
     expect(reserveMock).toHaveBeenCalledWith(expect.objectContaining({ userId: 7, model: "deepseek/deepseek-v3.2", outputTokens: 2048 }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const sentPayload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(sentPayload.provider.max_price).toEqual({ prompt: 2, completion: 5, image: 0.01 });
+    expect(sentPayload.provider.max_price).toEqual({ prompt: 2, completion: 5, image: 0.01, request: 0 });
     expect(sentPayload.provider.sort).toBe("price");
     expect(settleMock).toHaveBeenCalledWith(42, 0.003, "succeeded", 15);
   });
