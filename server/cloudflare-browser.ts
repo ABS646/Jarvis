@@ -91,7 +91,16 @@ export async function runPublicBrowserActions(rawUrl: string, actions: PublicBro
           await page.locator(action.selector).first().click({ timeout: 5000 });
           results.push({ type: action.type, success: true, selector: action.selector });
         } else if (action.type === "fill") {
-          await page.locator(action.selector).first().fill(action.value, { timeout: 5000 });
+          const field = page.locator(action.selector).first();
+          const metadata = await field.evaluate(element => ({
+            type: String(element.getAttribute("type") || "").toLowerCase(),
+            name: String(element.getAttribute("name") || "").toLowerCase(),
+            autocomplete: String(element.getAttribute("autocomplete") || "").toLowerCase(),
+            label: String(element.getAttribute("aria-label") || element.getAttribute("placeholder") || "").toLowerCase()
+          }));
+          const sensitive = metadata.type === "password" || /password|passwd|passcode|credit.?card|card.?number|cvv|cvc|security.?code|bank.?account|routing.?number|one.?time.?code|otp|social.?security/.test([metadata.name, metadata.autocomplete, metadata.label].join(" "));
+          if (sensitive) throw new Error("For safety, J.A.R.V.I.S will not enter passwords, payment details, verification codes, or sensitive identity information.");
+          await field.fill(action.value, { timeout: 5000 });
           results.push({ type: action.type, success: true, selector: action.selector });
         } else if (action.type === "press") {
           if (action.selector) await page.locator(action.selector).first().press(action.key, { timeout: 5000 });
