@@ -47,7 +47,7 @@ export const agentToolRegistry = {
   },
   "workflow.create_task": {
     description: "Create an internal task in the authenticated user's private workspace. Input: {title:string,detail:string}. Idempotent per agent step.",
-    approval: "not_required",
+    approval: "required",
     validate: (input: unknown) => createTaskInput.parse(input),
     execute: async (input: Record<string, unknown>, context: AgentToolContext) =>
       createWorkflowTaskFromAgentStep({
@@ -60,14 +60,16 @@ export const agentToolRegistry = {
 } satisfies Record<string, AgentToolDefinition>;
 
 export type AgentToolName = keyof typeof agentToolRegistry;
+export function agentToolRequiresApproval(name: string) {
+  const tool = agentToolRegistry[name as AgentToolName];
+  if (!tool) throw new Error("Tool is not registered: " + name);
+  return tool.approval === "required";
+}
 export const agentToolNames = Object.keys(agentToolRegistry) as AgentToolName[];
 
 export async function executeAgentTool(name: string, input: unknown, context: AgentToolContext) {
   const tool = agentToolRegistry[name as AgentToolName];
   if (!tool) throw new Error("Tool is not registered: " + name);
-  if (tool.approval === "required") {
-    throw new Error("This tool requires an approval workflow and cannot execute directly.");
-  }
   const validatedInput = tool.validate(input);
   return tool.execute(validatedInput, context);
 }
