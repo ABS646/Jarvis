@@ -1,6 +1,7 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
+import { processAgentRun } from "./agent-runner";
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -41,6 +42,12 @@ export async function processNextBackgroundJob() {
       if (!connection?.encryptedAccessToken) throw new Error("Connection token is missing");
       const identity = await fetchProviderIdentity(payload.provider, decryptSecret(connection.encryptedAccessToken));
       await updateServiceConnectionIdentity(connection.id, job.userId, identity);
+    } else if (job.kind === "agent_run") {
+      const payload = JSON.parse(job.payload) as { runId?: number };
+      if (!Number.isSafeInteger(payload.runId) || !payload.runId || payload.runId < 1) throw new Error("Agent run job payload is invalid.");
+      const result = await processAgentRun(payload.runId, job.userId);
+      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify(result));
+      return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result };
     } else if (job.kind === "n8n_webhook") {
       await dispatchN8nWebhook(job);
       return { status: "waiting_callback" as const, jobId: job.id, kind: job.kind };
@@ -53,12 +60,18 @@ export async function processNextBackgroundJob() {
     const message = error instanceof Error ? error.message : "Background job failed";
     // Only replay idempotent internal work. Never automatically replay an external
     // webhook after an ambiguous response because the remote side may have acted.
-    const retryable = job.kind === "sync_connection" || job.kind === "health_check";
+    const retryable = job.kind === "sync_connection" || job.kind === "health_check" || job.kind === "agent_run";
     if (retryable && job.attempts < MAX_BACKGROUND_JOB_ATTEMPTS) {
       const delayMs = backgroundRetryDelayMs(job.attempts);
       const retryAt = new Date(Date.now() + delayMs);
       await retryBackgroundJob(job.id, retryAt, message);
       return { status: "retry_scheduled" as const, jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt: retryAt.toISOString() };
+    }
+    if (job.kind === "agent_run") {
+      const payload = JSON.parse(job.payload) as { runId?: number };
+      if (Number.isSafeInteger(payload.runId) && payload.runId && payload.runId > 0) {
+        await updateAgentRun(payload.runId, job.userId, { status: "failed", error: message.slice(0, 4000) });
+      }
     }
     await finishBackgroundJob(job.id, "failed", message);
     return { status: "failed" as const, jobId: job.id, error: message, manualReconciliationRequired: job.kind === "n8n_webhook" };
