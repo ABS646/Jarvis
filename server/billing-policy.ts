@@ -53,3 +53,22 @@ export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds
     liveGenerationEnabled: false as const,
   };
 }
+
+
+/** Convert a provider's live USD maximum/actual cost into customer credits.
+ * One credit represents one NGN. A 20% safety buffer and 30% variable-cost
+ * target are applied so the customer price covers provider spend and margin.
+ */
+export function quoteProviderCostCredits(providerCostUsd: number) {
+  if (!Number.isFinite(providerCostUsd) || providerCostUsd <= 0 || providerCostUsd > 100) {
+    throw new Error("Provider cost is outside the supported billing range.");
+  }
+  const configured = Number(process.env.BILLING_USD_NGN_RATE);
+  const fxRateNgnPerUsd = Number.isFinite(configured) && configured >= 500 && configured <= 5000
+    ? configured : 1500;
+  const estimatedCredits = Math.ceil(providerCostUsd * fxRateNgnPerUsd * 1.2 / 0.3);
+  if (!Number.isSafeInteger(estimatedCredits) || estimatedCredits <= 0) {
+    throw new Error("The customer video price could not be calculated safely.");
+  }
+  return { estimatedCredits, fxRateNgnPerUsd, providerCostUsd };
+}
