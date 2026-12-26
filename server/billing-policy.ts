@@ -60,12 +60,13 @@ export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds
  * target are applied so the customer price covers provider spend and margin.
  */
 export function quoteProviderCostCredits(providerCostUsd: number) {
-  if (!Number.isFinite(providerCostUsd) || providerCostUsd <= 0 || providerCostUsd > 100) {
+  if (!Number.isFinite(providerCostUsd) || providerCostUsd < 0 || providerCostUsd > 100) {
     throw new Error("Provider cost is outside the supported billing range.");
   }
   const configured = Number(process.env.BILLING_USD_NGN_RATE);
   const fxRateNgnPerUsd = Number.isFinite(configured) && configured >= 500 && configured <= 5000
     ? configured : 1500;
+  if (providerCostUsd === 0) return { estimatedCredits: 0, fxRateNgnPerUsd, providerCostUsd };
   const estimatedCredits = Math.ceil(providerCostUsd * fxRateNgnPerUsd * 1.2 / 0.3);
   if (!Number.isSafeInteger(estimatedCredits) || estimatedCredits <= 0) {
     throw new Error("The customer video price could not be calculated safely.");
