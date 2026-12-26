@@ -15,6 +15,7 @@ const searchInput = z.object({ query: z.string().trim().min(2).max(500) }).stric
 const listTasksInput = z.object({}).strict();
 const githubSearchInput = z.object({ query: z.string().trim().min(2).max(200) }).strict();
 const githubRepositoryInput = z.object({ owner: z.string().trim().min(1).max(100), repo: z.string().trim().min(1).max(100) }).strict();
+const githubCreateIssueInput = z.object({ owner: z.string().trim().min(1).max(100), repo: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(200), body: z.string().trim().max(12000).default("") }).strict();
 const gmailSearchInput = z.object({ query: z.string().trim().min(1).max(500), maxResults: z.number().int().min(1).max(10).default(5) }).strict();
 const gmailMessageInput = z.object({ messageId: z.string().trim().min(1).max(200) }).strict();
 const gmailSendInput = z.object({ to: z.string().trim().email().max(320), subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(12000) }).strict();
@@ -91,6 +92,25 @@ export const agentToolRegistry = {
       if (!response.ok) throw new Error("GitHub repository lookup failed (HTTP " + response.status + ").");
       const data = await response.json() as Record<string, unknown>;
       return { name: data.full_name, description: data.description, url: data.html_url, defaultBranch: data.default_branch, private: data.private, archived: data.archived, stars: data.stargazers_count, updatedAt: data.updated_at };
+    },
+  },
+
+  "github.create_issue": {
+    description: "Create an issue in a GitHub repository where the connected account has write access. Input: {owner:string,repo:string,title:string,body?:string}. Always requires explicit approval.",
+    approval: "required",
+    validate: (input: unknown) => githubCreateIssueInput.parse(input),
+    execute: async (input: Record<string, unknown>, context: AgentToolContext) => {
+      const token = await connectedAccessToken("github", context.userId);
+      const url = "https://api.github.com/repos/" + encodeURIComponent(String(input.owner)) + "/" + encodeURIComponent(String(input.repo)) + "/issues";
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "JARVIS", "Content-Type": "application/json" },
+        body: JSON.stringify({ title: input.title, body: input.body ?? "" }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error("GitHub issue creation failed (HTTP " + response.status + ").");
+      const result = await response.json() as { number?: number; html_url?: string; title?: string };
+      return { created: true, number: result.number, url: result.html_url, title: result.title };
     },
   },
   "gmail.search_messages": {
