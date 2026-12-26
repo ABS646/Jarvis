@@ -57,16 +57,20 @@ export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds
 
 /** Convert a provider's live USD maximum/actual cost into customer credits.
  * One credit represents one NGN. A 20% safety buffer and 30% variable-cost
- * target are applied so the customer price covers provider spend and margin.
+ * target are applied. Paid billing fails closed if the owner has not configured FX.
  */
 export function quoteProviderCostCredits(providerCostUsd: number) {
   if (!Number.isFinite(providerCostUsd) || providerCostUsd < 0 || providerCostUsd > 100) {
     throw new Error("Provider cost is outside the supported billing range.");
   }
+  if (providerCostUsd === 0) {
+    return { estimatedCredits: 0, fxRateNgnPerUsd: null, providerCostUsd };
+  }
   const configured = Number(process.env.BILLING_USD_NGN_RATE);
-  const fxRateNgnPerUsd = Number.isFinite(configured) && configured >= 500 && configured <= 5000
-    ? configured : 1500;
-  if (providerCostUsd === 0) return { estimatedCredits: 0, fxRateNgnPerUsd, providerCostUsd };
+  if (!Number.isFinite(configured) || configured < 500 || configured > 5000) {
+    throw new Error("BILLING_USD_NGN_RATE must be configured with a current NGN-per-USD rate before paid video generation.");
+  }
+  const fxRateNgnPerUsd = configured;
   const estimatedCredits = Math.ceil(providerCostUsd * fxRateNgnPerUsd * 1.2 / 0.3);
   if (!Number.isSafeInteger(estimatedCredits) || estimatedCredits <= 0) {
     throw new Error("The customer video price could not be calculated safely.");
