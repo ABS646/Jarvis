@@ -4,8 +4,9 @@ import { ENV } from "./_core/env";
 
 export const MAX_PROVIDER_INPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_PROVIDER_OUTPUT_TOKENS = 2048;
-export const MAX_PROMPT_PRICE_USD_PER_MILLION = 2;
-export const MAX_COMPLETION_PRICE_USD_PER_MILLION = 5;
+export const MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION = 2;
+export const MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION = 5;
+export const MAX_PROVIDER_IMAGE_PRICE_USD = 0.01;
 
 export type SpendReservation = { id: number; reservedUsd: number };
 
@@ -21,10 +22,10 @@ export function estimateMaximumRequestCost(inputBytes: number, outputTokens: num
   // covers base64 image, PDF, audio and video payloads in the unified chat request.
   // OpenRouter provider.max_price then bounds the per-token rate for both directions.
   const maximum = (
-    inputBytes * MAX_PROMPT_PRICE_USD_PER_MILLION +
-    boundedOutput * MAX_COMPLETION_PRICE_USD_PER_MILLION
-  ) / 1_000_000;
-  return Math.max(maximum, 0.000001);
+    inputBytes * MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION +
+    boundedOutput * MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION
+  ) / 1_000_000 + imageCount * MAX_PROVIDER_IMAGE_PRICE_USD;
+  return Math.ceil(Math.max(maximum, 0.000001) * 1_000_000) / 1_000_000;
 }
 
 export async function reserveProviderSpend(input: {
