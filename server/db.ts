@@ -336,18 +336,20 @@ export async function recoverStaleBackgroundJobs() {
   }).where(and(
     eq(backgroundJobs.status, "running"),
     lt(backgroundJobs.lockedAt, cutoff),
-    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check')`
+    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check')`,
+    sql`${backgroundJobs.attempts} < 4`
   )).returning({ id: backgroundJobs.id });
 
+  // Exhausted internal jobs and ambiguous external webhooks require operator review.
   await db.update(backgroundJobs).set({
     status: "failed",
     lockedAt: null,
-    lastError: "Worker lease expired while an external webhook may have been in flight. Manual reconciliation is required before retrying to avoid duplicate external actions.",
+    lastError: "Worker lease expired and automatic retries are exhausted or unsafe. Review the job before manually retrying it.",
     updatedAt: new Date(),
   }).where(and(
     eq(backgroundJobs.status, "running"),
     lt(backgroundJobs.lockedAt, cutoff),
-    eq(backgroundJobs.kind, "n8n_webhook")
+    sql`(${backgroundJobs.kind} = 'n8n_webhook' OR ${backgroundJobs.attempts} >= 4)`
   ));
   return { recovered: recoverable.length };
 }
