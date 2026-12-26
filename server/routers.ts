@@ -6,16 +6,16 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
+import { createActivityEvent, debitCredits, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
-import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
+import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
-import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
+import { quoteProviderCostCredits, quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -480,9 +480,31 @@ CAPABILITY AND RELIABILITY
         if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
+        // Calculate customer pricing before reserving provider budget so a missing/invalid
+        // FX configuration cannot strand a provider-budget reservation.
+        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(estimateUsd).estimatedCredits;
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        try {
+          if (creditsReserved > 0) {
+            await debitCredits({
+              userId: ctx.user.id,
+              amount: creditsReserved,
+              description: `Reserved maximum customer charge for ${input.model} video generation`,
+              idempotencyKey: `video-reserve:${reservation.id}`,
+            });
+          }
+        } catch (error) {
+          await settleProviderSpend(reservation.id, 0, "failed", 0);
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "Insufficient customer credits. No video was submitted." });
+        }
         const idempotencyKey = randomUUID();
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd }) });
+        try {
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, creditsReserved }) });
+        } catch (error) {
+          if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
+          await settleProviderSpend(reservation.id, 0, "failed", 0);
+          throw error;
+        }
         let response: Response;
         try {
           response = await fetch("https://openrouter.ai/api/v1/videos", {
@@ -497,7 +519,10 @@ CAPABILITY AND RELIABILITY
         }
         const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string; polling_url?: string };
         if (!response.ok || !result.id) {
-          if (response.status >= 400 && response.status < 500) await settleProviderSpend(reservation.id, 0, "failed", 0);
+          if (response.status >= 400 && response.status < 500) {
+            await settleProviderSpend(reservation.id, 0, "failed", 0);
+            if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Refunded video credits because the provider rejected the request", idempotencyKey: `video-release:${reservation.id}` });
+          }
           if (response.status >= 500) {
             throw new TRPCError({ code: "BAD_GATEWAY", message: "The provider returned a server error and may have accepted the job. The reservation remains held; do not submit again until reconciled." });
           }
@@ -506,7 +531,7 @@ CAPABILITY AND RELIABILITY
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, idempotencyKey }) });
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, creditsReserved, idempotencyKey }) });
         return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
       }),
     status: protectedProcedure
@@ -518,7 +543,7 @@ CAPABILITY AND RELIABILITY
           try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
-        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null };
+        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number };
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
         const pollingUrl = metadata.pollingUrl || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`;
@@ -531,15 +556,48 @@ CAPABILITY AND RELIABILITY
         if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
+        const settleCustomerCredits = async (actualUsd: number) => {
+          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
+          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
+          if (actualCredits > reservedCredits) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Actual provider cost exceeded the reserved customer credits. Billing is held for owner review; do not retry this video job." });
+          }
+          const refund = reservedCredits - actualCredits;
+          if (refund > 0) await grantCredits({
+            userId: ctx.user.id, amount: refund,
+            description: "Refunded unused video-generation credit reservation",
+            idempotencyKey: `video-refund:${metadata.usageId}`,
+          });
+        };
+        const releaseCustomerCredits = async () => {
+          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
+          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          await grantCredits({
+            userId: ctx.user.id, amount: reservedCredits,
+            description: "Refunded video credits because the provider cancelled or expired the job",
+            idempotencyKey: `video-release:${metadata.usageId}`,
+          });
+        };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
           billingStatus = "settled";
         } else if (result.status === "completed") {
           billingStatus = "review_required";
-        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId) {
+        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && Number.isFinite(result.usage?.cost)) {
+          await settleCustomerCredits(Number(result.usage?.cost));
+          await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
+          billingStatus = "settled";
+        } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && result.usage?.cost === 0) {
+          await releaseCustomerCredits();
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
           billingStatus = "released";
+        } else if (["cancelled", "expired"].includes(result.status ?? "")) {
+          // No final provider cost: keep both reservations until owner reconciliation.
+          billingStatus = "review_required";
         } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
           billingStatus = "settled";
         } else if (result.status === "failed") {
@@ -574,7 +632,7 @@ CAPABILITY AND RELIABILITY
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+        if (process.env.JARVIS_VIDEO_ASSEMBLY_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid Shotstack assembly is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
         try {
@@ -692,7 +750,7 @@ CAPABILITY AND RELIABILITY
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
-        if (process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
+        if (process.env.JARVIS_VIDEO_NARRATION_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid ElevenLabs narration is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
         await createActivityEvent({
@@ -848,13 +906,60 @@ CAPABILITY AND RELIABILITY
         return { found: candidates.length, saved, location: geo[0].display_name ?? `${input.city}, ${input.country}`, source: "OpenStreetMap", attribution: "© OpenStreetMap contributors" };
       }),
     updateStatus: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contacted", "interested", "not_interested", "converted"]) }))
+      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contact_pending", "contacted", "interested", "not_interested", "converted"]) }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
         const result = await db.execute(sql`UPDATE lead_prospects SET status = ${input.status}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id} RETURNING id, status`);
         if (!(result.rows ?? []).length) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
         return result.rows[0];
+      }),
+    sendEmail: adminProcedure
+      .input(z.object({
+        id: z.number().int().positive(),
+        subject: z.string().trim().min(3).max(180),
+        body: z.string().trim().min(20).max(5000),
+        confirmed: z.literal(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const selected = await db.execute(sql`SELECT id, name, email, status FROM lead_prospects WHERE id = ${input.id} AND user_id = ${ctx.user.id} LIMIT 1`);
+        const lead = (selected.rows ?? [])[0] as { id: number; name: string; email: string | null; status: string } | undefined;
+        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
+        if (!lead.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no valid public email address." });
+        }
+        if (["contact_pending", "contacted", "interested", "not_interested", "converted"].includes(lead.status)) {
+          throw new TRPCError({ code: "CONFLICT", message: "This prospect already has an outreach attempt or a later pipeline status. Check the Sent folder before taking further action." });
+        }
+        if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email address is opted out. J.A.R.V.I.S will not contact it." });
+        }
+        const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+        if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail before sending approved lead outreach." });
+        let accessToken = decryptSecret(connection.encryptedAccessToken);
+        if (!connection.expiresAt || connection.expiresAt.getTime() < Date.now() + 60_000) {
+          if (!connection.encryptedRefreshToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail needs to be reconnected before sending." });
+          const refreshed = await refreshGmailAccessToken(decryptSecret(connection.encryptedRefreshToken));
+          accessToken = refreshed.accessToken;
+          await updateServiceConnectionTokens(connection.id, ctx.user.id, { encryptedAccessToken: encryptSecret(accessToken), expiresAt: refreshed.expiresAt ?? null });
+        }
+        // Claim this prospect before calling Gmail. If the network outcome is uncertain,
+        // contact_pending prevents accidental duplicate sends until the Sent folder is checked.
+        const claimed = await db.execute(sql`UPDATE lead_prospects SET status = 'contact_pending', updated_at = now()
+          WHERE id = ${input.id} AND user_id = ${ctx.user.id} AND status IN ('new', 'reviewed')
+          RETURNING id`);
+        if (!(claimed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "This prospect is already being contacted or has moved to a later stage." });
+        try {
+          const sent = await sendGmailMessage(accessToken, { to: lead.email, subject: input.subject, body: input.body });
+          await db.execute(sql`UPDATE lead_prospects SET status = 'contacted', notes = COALESCE(notes || E'\n', '') || ${"Outreach sent via connected Gmail. Message ID: "} || ${sent.id}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id}`);
+          await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Approved lead outreach sent to ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, messageId: sent.id, threadId: sent.threadId }) });
+          return { sent: true, messageId: sent.id };
+        } catch (error) {
+          await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Lead outreach result needs checking for ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, reason: error instanceof Error ? error.message : "Unknown Gmail error" }) });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "Gmail did not confirm the send. This lead is marked Contact pending to prevent duplicates; check Gmail Sent before retrying." });
+        }
       }),
   }),
 
