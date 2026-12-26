@@ -391,6 +391,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       prompt: MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION,
       completion: MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION,
       image: MAX_PROVIDER_IMAGE_PRICE_USD,
+      request: 0,
     },
   };
 
