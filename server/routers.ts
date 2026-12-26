@@ -15,7 +15,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
-import { quoteProviderCostCredits, quoteVideoCredits, type VideoModelKey } from "./billing-policy";
+import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -370,6 +370,7 @@ CAPABILITY AND RELIABILITY
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Billing database is unavailable." });
       await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
         VALUES (1, ${ENV.jarvisProviderBudgetUsd}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+      await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${ENV.jarvisProviderBudgetUsd}), updated_at = NOW() WHERE id = 1`);
       const budgetResult = await db.execute(sql`SELECT budget_usd, spent_usd, reserved_usd, updated_at FROM provider_budget WHERE id = 1`);
       const budgetRows = (budgetResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
       const row = budgetRows[0];
@@ -480,10 +481,13 @@ CAPABILITY AND RELIABILITY
         if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
+        // The OpenRouter Video API does not support provider.max_price. Reserve a 25% buffer
+        // above the current catalogue estimate and refund unused customer credits after settlement.
+        const reservedUsd = reserveVideoProviderCost(estimateUsd);
         // Calculate customer pricing before reserving provider budget so a missing/invalid
         // FX configuration cannot strand a provider-budget reservation.
-        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(estimateUsd).estimatedCredits;
-        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
         try {
           if (creditsReserved > 0) {
             await debitCredits({
@@ -499,7 +503,7 @@ CAPABILITY AND RELIABILITY
         }
         const idempotencyKey = randomUUID();
         try {
-          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, creditsReserved }) });
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved }) });
         } catch (error) {
           if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
@@ -531,8 +535,8 @@ CAPABILITY AND RELIABILITY
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, creditsReserved, idempotencyKey }) });
-        return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, idempotencyKey }) });
+        return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd, reservedUsd };
       }),
     status: protectedProcedure
       .input(z.object({ jobId: z.string().trim().min(6).max(191) }))
