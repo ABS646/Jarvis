@@ -6,7 +6,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
+import { createActivityEvent, debitCredits, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
@@ -15,7 +15,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
-import { quoteVideoCredits, type VideoModelKey } from "./billing-policy";
+import { quoteProviderCostCredits, quoteVideoCredits, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -481,8 +481,28 @@ CAPABILITY AND RELIABILITY
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(estimateUsd).estimatedCredits;
+        try {
+          if (creditsReserved > 0) {
+            await debitCredits({
+              userId: ctx.user.id,
+              amount: creditsReserved,
+              description: `Reserved maximum customer charge for ${input.model} video generation`,
+              idempotencyKey: `video-reserve:${reservation.id}`,
+            });
+          }
+        } catch (error) {
+          await settleProviderSpend(reservation.id, 0, "failed", 0);
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "Insufficient customer credits. No video was submitted." });
+        }
         const idempotencyKey = randomUUID();
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd }) });
+        try {
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, creditsReserved }) });
+        } catch (error) {
+          if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
+          await settleProviderSpend(reservation.id, 0, "failed", 0);
+          throw error;
+        }
         let response: Response;
         try {
           response = await fetch("https://openrouter.ai/api/v1/videos", {
@@ -497,7 +517,10 @@ CAPABILITY AND RELIABILITY
         }
         const result = await response.json().catch(() => ({})) as { id?: string; status?: string; error?: string; polling_url?: string };
         if (!response.ok || !result.id) {
-          if (response.status >= 400 && response.status < 500) await settleProviderSpend(reservation.id, 0, "failed", 0);
+          if (response.status >= 400 && response.status < 500) {
+            await settleProviderSpend(reservation.id, 0, "failed", 0);
+            if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Refunded video credits because the provider rejected the request", idempotencyKey: `video-release:${reservation.id}` });
+          }
           if (response.status >= 500) {
             throw new TRPCError({ code: "BAD_GATEWAY", message: "The provider returned a server error and may have accepted the job. The reservation remains held; do not submit again until reconciled." });
           }
@@ -518,7 +541,7 @@ CAPABILITY AND RELIABILITY
           try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
-        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null };
+        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number };
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
         const pollingUrl = metadata.pollingUrl || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`;
@@ -531,15 +554,41 @@ CAPABILITY AND RELIABILITY
         if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
+        const settleCustomerCredits = async (actualUsd: number) => {
+          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
+          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
+          if (actualCredits > reservedCredits) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Actual provider cost exceeded the reserved customer credits. Billing is held for owner review; do not retry this video job." });
+          }
+          const refund = reservedCredits - actualCredits;
+          if (refund > 0) await grantCredits({
+            userId: ctx.user.id, amount: refund,
+            description: "Refunded unused video-generation credit reservation",
+            idempotencyKey: `video-refund:${metadata.usageId}`,
+          });
+        };
+        const releaseCustomerCredits = async () => {
+          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
+          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          await grantCredits({
+            userId: ctx.user.id, amount: reservedCredits,
+            description: "Refunded video credits because the provider cancelled or expired the job",
+            idempotencyKey: `video-release:${metadata.usageId}`,
+          });
+        };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
           billingStatus = "settled";
         } else if (result.status === "completed") {
           billingStatus = "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId) {
+          await releaseCustomerCredits();
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
           billingStatus = "released";
         } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
+          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
           billingStatus = "settled";
         } else if (result.status === "failed") {
