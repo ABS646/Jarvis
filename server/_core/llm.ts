@@ -1,5 +1,5 @@
 import { ENV } from "./env";
-import { MAX_PROVIDER_OUTPUT_TOKENS, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
+import { MAX_PROVIDER_OUTPUT_TOKENS, MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION, MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION, MAX_PROVIDER_IMAGE_PRICE_USD, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -384,6 +384,15 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   if (!selectedModel) throw new Error("No OpenRouter model is configured for this request.");
   payload.model = selectedModel;
   if (model) payload.model = model;
+  // OpenRouter enforces these per-request provider price ceilings for chat completions.
+  payload.provider = {
+    sort: "price",
+    max_price: {
+      prompt: MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION,
+      completion: MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION,
+      image: MAX_PROVIDER_IMAGE_PRICE_USD,
+    },
+  };
 
   if (tools && tools.length > 0) {
     payload.tools = tools;
@@ -421,6 +430,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
+  const imageCount = messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
   const reservationStartedAt = Date.now();
   const reservation = typeof billingUserId === "number" && Number.isSafeInteger(billingUserId) && billingUserId > 0
     ? await reserveProviderSpend({
@@ -428,6 +438,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
         model: selectedModel,
         inputBytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
         outputTokens: resolvedMaxTokens,
+        imageCount,
       })
     : null;
 
