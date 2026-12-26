@@ -15,7 +15,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
-import { quoteProviderCostCredits, quoteVideoCredits, type VideoModelKey } from "./billing-policy";
+import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -94,6 +94,7 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
   const inputBytes = Math.floor(rawBase64.length * 3 / 4);
   if (inputBytes > 2.5 * 1024 * 1024) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Audio files must be 2.5 MiB or smaller." });
   if (!ENV.openRouterApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription requires the configured OpenRouter provider." });
+  if (process.env.JARVIS_AUDIO_TRANSCRIPTION_BILLING_READY !== "true") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid audio transcription is temporarily paused until duration-based provider pricing and a request-level spending ceiling are verified." });
   const reservation = await reserveProviderSpend({ userId, model: "openai/whisper-large-v3", inputBytes, outputTokens: 600 });
   try {
     const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
@@ -370,6 +371,7 @@ CAPABILITY AND RELIABILITY
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Billing database is unavailable." });
       await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
         VALUES (1, ${ENV.jarvisProviderBudgetUsd}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+      await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${ENV.jarvisProviderBudgetUsd}), updated_at = NOW() WHERE id = 1`);
       const budgetResult = await db.execute(sql`SELECT budget_usd, spent_usd, reserved_usd, updated_at FROM provider_budget WHERE id = 1`);
       const budgetRows = (budgetResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
       const row = budgetRows[0];
@@ -480,10 +482,13 @@ CAPABILITY AND RELIABILITY
         if (resolutions.length && !resolutions.includes(input.resolution)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected resolution." });
         if (ratios.length && !ratios.includes(input.aspectRatio)) throw new TRPCError({ code: "BAD_REQUEST", message: "This model does not support the selected aspect ratio." });
         const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
+        // The OpenRouter Video API does not support provider.max_price. Reserve a 25% buffer
+        // above the current catalogue estimate and refund unused customer credits after settlement.
+        const reservedUsd = reserveVideoProviderCost(estimateUsd);
         // Calculate customer pricing before reserving provider budget so a missing/invalid
         // FX configuration cannot strand a provider-budget reservation.
-        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(estimateUsd).estimatedCredits;
-        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: estimateUsd });
+        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
         try {
           if (creditsReserved > 0) {
             await debitCredits({
@@ -499,7 +504,7 @@ CAPABILITY AND RELIABILITY
         }
         const idempotencyKey = randomUUID();
         try {
-          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, creditsReserved }) });
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved }) });
         } catch (error) {
           if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
@@ -531,8 +536,8 @@ CAPABILITY AND RELIABILITY
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, creditsReserved, idempotencyKey }) });
-        return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd };
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, idempotencyKey }) });
+        return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd, reservedUsd };
       }),
     status: protectedProcedure
       .input(z.object({ jobId: z.string().trim().min(6).max(191) }))
@@ -556,12 +561,14 @@ CAPABILITY AND RELIABILITY
         if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Could not retrieve the video status. The existing job remains reserved." });
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
-        const settleCustomerCredits = async (actualUsd: number) => {
+        const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          if (ctx.user.role === "admin" || reservedCredits === 0) return true;
           const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
           if (actualCredits > reservedCredits) {
-            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Actual provider cost exceeded the reserved customer credits. Billing is held for owner review; do not retry this video job." });
+            // Keep the customer reservation intact and report review_required, but still
+            // settle the provider ledger with its true cost so the shared cap stays accurate.
+            return false;
           }
           const refund = reservedCredits - actualCredits;
           if (refund > 0) await grantCredits({
@@ -569,6 +576,7 @@ CAPABILITY AND RELIABILITY
             description: "Refunded unused video-generation credit reservation",
             idempotencyKey: `video-refund:${metadata.usageId}`,
           });
+          return true;
         };
         const releaseCustomerCredits = async () => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
@@ -580,15 +588,13 @@ CAPABILITY AND RELIABILITY
           });
         };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (result.status === "completed") {
           billingStatus = "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && Number.isFinite(result.usage?.cost)) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (["cancelled", "expired"].includes(result.status ?? "") && metadata.usageId && result.usage?.cost === 0) {
           await releaseCustomerCredits();
           await settleProviderSpend(metadata.usageId, 0, "failed", 0);
@@ -597,9 +603,8 @@ CAPABILITY AND RELIABILITY
           // No final provider cost: keep both reservations until owner reconciliation.
           billingStatus = "review_required";
         } else if (result.status === "failed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
-          await settleCustomerCredits(Number(result.usage?.cost));
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "failed", 0);
-          billingStatus = "settled";
+          billingStatus = await settleCustomerCredits(Number(result.usage?.cost)) ? "settled" : "review_required";
         } else if (result.status === "failed") {
           billingStatus = "review_required";
         }
