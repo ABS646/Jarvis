@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { quoteProviderCostCredits } from "./billing-policy";
+import { quoteProviderCostCredits, reserveVideoProviderCost, VIDEO_PROVIDER_RESERVATION_BUFFER } from "./billing-policy";
 
 const previousRate = process.env.BILLING_USD_NGN_RATE;
 afterEach(() => {
@@ -8,6 +8,16 @@ afterEach(() => {
 });
 
 describe("live provider cost credit pricing", () => {
+  it("reserves a 25% contingency above catalogue video cost", () => {
+    expect(reserveVideoProviderCost(1)).toBe(1.25);
+    expect(reserveVideoProviderCost(0.123456)).toBe(0.15432);
+    expect(VIDEO_PROVIDER_RESERVATION_BUFFER).toBe(1.25);
+  });
+
+  it("rejects estimates that cannot fit within the maximum video reservation", () => {
+    expect(() => reserveVideoProviderCost(0)).toThrow("reservation range");
+    expect(() => reserveVideoProviderCost(80.01)).toThrow("reservation range");
+  });
   it("converts USD provider cost using configured FX, contingency and target cost share", () => {
     process.env.BILLING_USD_NGN_RATE = "1500";
     expect(quoteProviderCostCredits(1).estimatedCredits).toBe(6000);
