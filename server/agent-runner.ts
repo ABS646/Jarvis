@@ -1,14 +1,12 @@
 import { z } from "zod";
 import {
-  createWorkflowTaskFromAgentStep,
   getAgentRun,
   listAgentRunSteps,
-  listWorkflowTasks,
-  searchKnowledgeChunks,
   setAgentRunPlan,
   updateAgentRun,
   updateAgentRunStep,
 } from "./db";
+import { executeAgentTool, type AgentToolName } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
 
 const planSchema = z.object({
@@ -19,8 +17,6 @@ const planSchema = z.object({
     input: z.record(z.string(), z.unknown()),
   })).max(5),
 });
-
-type AgentToolName = z.infer<typeof planSchema>["steps"][number]["tool"];
 
 function parseModelJson(content: unknown) {
   if (typeof content !== "string") throw new Error("The planning model returned no structured content.");
@@ -68,35 +64,6 @@ function parseInput(step: { toolName: string; inputJson: string }) {
   return value as Record<string, unknown>;
 }
 
-async function executeTool(
-  tool: AgentToolName,
-  input: Record<string, unknown>,
-  userId: number,
-  stepId: number,
-) {
-  if (tool === "knowledge.search") {
-    const query = z.string().trim().min(2).max(500).parse(input.query);
-    const matches = await searchKnowledgeChunks(userId, query);
-    return {
-      count: matches.length,
-      sources: matches.map(match => ({ title: match.title, content: match.content.slice(0, 5000) })),
-    };
-  }
-  if (tool === "workflow.list_tasks") {
-    const tasks = await listWorkflowTasks(userId);
-    return tasks.map(task => ({
-      id: task.id, title: task.title, detail: task.detail.slice(0, 1200),
-      status: task.status, progress: task.progress, updatedAt: task.updatedAt,
-    }));
-  }
-  if (tool === "workflow.create_task") {
-    const title = z.string().trim().min(1).max(191).parse(input.title);
-    const detail = z.string().trim().min(1).max(12000).parse(input.detail);
-    return createWorkflowTaskFromAgentStep({ userId, agentRunStepId: stepId, title, detail });
-  }
-  throw new Error("Tool is not registered: " + tool);
-}
-
 export async function processAgentRun(runId: number, userId: number) {
   let run = await getAgentRun(runId, userId);
   if (!run) throw new Error("Agent run not found.");
@@ -119,7 +86,7 @@ export async function processAgentRun(runId: number, userId: number) {
     if (step.status === "completed") continue;
     await updateAgentRunStep(step.id, userId, { status: "running", incrementAttempts: true, error: null });
     try {
-      const output = await executeTool(step.toolName as AgentToolName, parseInput(step), userId, step.id);
+      const output = await executeAgentTool(step.toolName, parseInput(step), { userId, stepId: step.id });
       const outputJson = JSON.stringify(output);
       await updateAgentRunStep(step.id, userId, { status: "completed", outputJson });
     } catch (error) {
