@@ -6,7 +6,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession } from "./db";
+import { createActivityEvent, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
@@ -914,7 +914,22 @@ CAPABILITY AND RELIABILITY
           });
           if (alreadyAnswered) { await markGmailMessageRead(accessToken, message.id); skipped++; continue; }
           const sender = message.from.match(/<([^>]+)>/)?.[1] ?? message.from.trim();
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender) || sender.toLowerCase() === ownEmail) { skipped++; continue; }
+          const normalizedSender = sender.trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedSender) || normalizedSender === ownEmail) { skipped++; continue; }
+          // Honor prior opt-outs and standard unsubscribe requests; never auto-reply to these senders.
+          let optedOut = false;
+          try { optedOut = await isEmailOptedOut(ctx.user.id, normalizedSender); } catch { optedOut = true; }
+          const bodyLower = message.body.slice(0, 4000).toLowerCase();
+          const unsubscribeSignal = /unsubscribe|opt[ -]?out|remove me|stop emailing|do not email/.test(bodyLower);
+          if (optedOut || unsubscribeSignal) {
+            if (unsubscribeSignal && !optedOut) {
+              try { await addEmailOptOut(ctx.user.id, normalizedSender); } catch { /* Reply remains suppressed even if recording fails. */ }
+            }
+            await markGmailMessageRead(accessToken, message.id);
+            await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Skipped auto-reply: ${normalizedSender} asked not to be emailed or is opted out.`, metadata: JSON.stringify({ messageId: message.id, sender: normalizedSender }) });
+            skipped++;
+            continue;
+          }
           const result = await invokeLLM({
             messages: [
               { role: "system", content: "You are J.A.R.V.I.S handling ordinary business email correspondence. Classify the incoming email. Only routine, low-risk conversation may receive an automatic reply: greetings, thanks, simple acknowledgements, and non-committal requests for general information. Escalate anything involving price, discounts, proposals, quotations, invoices, payment, bank details, contracts, legal matters, complaints, refunds, deadlines, delivery promises, accepting/rejecting a deal, personal or sensitive data, security, or uncertainty. Never make commitments, quote prices, claim work is complete, or disclose private information. Return JSON only: {\"classification\":\"routine\"|\"important\",\"confidence\":number,\"reply\":string,\"reason\":string}. If uncertain classify important." },
@@ -939,6 +954,17 @@ CAPABILITY AND RELIABILITY
           sent++;
         }
         return { checked: (batch.messages ?? []).length, sent, escalated, skipped };
+      }),
+  }),
+
+  emailOptOuts: router({
+    list: adminProcedure.query(({ ctx }) => listEmailOptOuts(ctx.user.id)),
+    add: adminProcedure
+      .input(z.object({ email: z.string().trim().toLowerCase().email().max(191) }))
+      .mutation(async ({ ctx, input }) => {
+        await addEmailOptOut(ctx.user.id, input.email);
+        await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Email opt-out added: ${input.email}` });
+        return { success: true as const };
       }),
   }),
 

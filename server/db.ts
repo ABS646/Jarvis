@@ -769,3 +769,24 @@ export async function deleteInactiveChatSessions(ownerEmail: string) {
   `);
   return { deleted: Number((result as any).rowCount ?? 0) };
 }
+
+
+export async function isEmailOptedOut(userId: number, email: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return true; // Fail closed: never auto-reply when the database is unavailable.
+  const result = await db.execute(sql`SELECT 1 FROM email_opt_outs WHERE user_id = ${userId} AND email = ${email.trim().toLowerCase()} LIMIT 1`);
+  return ((result as unknown as { rows?: unknown[] }).rows ?? []).length > 0;
+}
+
+export async function addEmailOptOut(userId: number, email: string): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.execute(sql`INSERT INTO email_opt_outs (user_id, email) VALUES (${userId}, ${email.trim().toLowerCase()}) ON CONFLICT (user_id, email) DO NOTHING`);
+}
+
+export async function listEmailOptOuts(userId: number): Promise<Array<{ id: number; email: string; createdAt: Date }>> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`SELECT id, email, created_at AS "createdAt" FROM email_opt_outs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 200`);
+  return ((result as unknown as { rows?: Array<{ id: number; email: string; createdAt: Date }> }).rows ?? []);
+}
