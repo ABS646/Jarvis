@@ -50,6 +50,13 @@
       "when": 1798972800000,
       "tag": "0006_email_opt_outs",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798315200000,
+      "tag": "0007_agent_execution",
+      "breakpoints": true
     }
   ]
 }
