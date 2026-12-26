@@ -860,7 +860,15 @@ export default function Home() {
     const mappedApprovals = approvalsQuery.data.map(item => ({
       id: String(item.id),
       action: item.action,
-      detail: item.detail,
+      detail: (() => {
+        if (item.tag !== "agent_tool") return item.detail;
+        try {
+          const payload = JSON.parse(item.detail) as { input?: { title?: string; detail?: string }; description?: string };
+          const title = payload.input?.title ? `Task title: ${payload.input.title}` : "Internal workspace task";
+          const detail = payload.input?.detail ? `\nDetails: ${payload.input.detail}` : "";
+          return `J.A.R.V.I.S is requesting permission to create an internal task. ${title}${detail}`;
+        } catch { return "J.A.R.V.I.S is requesting permission for an internal workspace action."; }
+      })(),
       tag: item.tag,
       risk: item.risk === "sensitive" ? "Sensitive" as const : "Review" as const,
       status: item.status,
@@ -1395,7 +1403,9 @@ export default function Home() {
   const resolveApproval = async (item: ApprovalItem, approved: boolean) => {
     try {
       await approvalDecide.mutateAsync({ id: Number(item.id), status: approved ? "approved" : "rejected" });
-      flash(approved ? "Approval recorded" : "Action rejected", approved ? `${item.action} is approved, but execution is tracked separately and has not been claimed complete.` : "The workflow remains paused and no action was sent.");
+      flash(approved ? "Approval recorded" : "Action rejected", approved
+        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : `${item.action} is approved, but execution is tracked separately.`
+        : item.tag === "agent_tool" ? "The agent run has been stopped. The rejected action will not execute." : "The workflow remains paused and no action was sent.");
     } catch (error) {
       flash("Approval could not be saved", error instanceof Error ? error.message : "The approval service is unavailable.");
     }
