@@ -336,11 +336,22 @@ export async function recoverStaleBackgroundJobs() {
   }).where(and(
     eq(backgroundJobs.status, "running"),
     lt(backgroundJobs.lockedAt, cutoff),
-    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check')`,
+    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check', 'agent_run')`,
     sql`${backgroundJobs.attempts} < 4`
   )).returning({ id: backgroundJobs.id });
 
   // Exhausted internal jobs and ambiguous external webhooks require operator review.
+  const exhaustedAgentRuns = await db.execute(sql`
+    UPDATE agent_runs SET status = 'failed',
+      error = 'Agent worker lease expired after the retry limit. Review the run before restarting it.',
+      completed_at = NOW(), updated_at = NOW()
+    WHERE id IN (
+      SELECT (payload::jsonb ->> 'runId')::integer FROM background_jobs
+      WHERE status = 'running' AND locked_at < ${cutoff}
+        AND kind = 'agent_run' AND attempts >= 4
+        AND payload::jsonb ? 'runId'
+    )
+  `);
   await db.update(backgroundJobs).set({
     status: "failed",
     lockedAt: null,
