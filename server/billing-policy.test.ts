@@ -13,6 +13,12 @@ describe("live provider cost credit pricing", () => {
     expect(quoteProviderCostCredits(1).estimatedCredits).toBe(6000);
   });
 
+
+  it("fails closed when live FX is not configured for a paid request", () => {
+    delete process.env.BILLING_USD_NGN_RATE;
+    expect(() => quoteProviderCostCredits(1)).toThrow(/BILLING_USD_NGN_RATE/);
+  });
+
   it("allows a zero-cost provider settlement to refund the complete reservation", () => {
     expect(quoteProviderCostCredits(0).estimatedCredits).toBe(0);
   });
