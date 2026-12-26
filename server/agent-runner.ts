@@ -1,0 +1,158 @@
+import { z } from "zod";
+import {
+  createWorkflowTaskFromAgentStep,
+  getAgentRun,
+  listAgentRunSteps,
+  listWorkflowTasks,
+  searchKnowledgeChunks,
+  setAgentRunPlan,
+  updateAgentRun,
+  updateAgentRunStep,
+} from "./db";
+import { invokeLLM } from "./_core/llm";
+
+const planSchema = z.object({
+  steps: z.array(z.object({
+    title: z.string().trim().min(1).max(191),
+    description: z.string().trim().min(1).max(2000),
+    tool: z.enum(["knowledge.search", "workflow.list_tasks", "workflow.create_task"]),
+    input: z.record(z.string(), z.unknown()),
+  })).min(1).max(5),
+});
+
+type AgentToolName = z.infer<typeof planSchema>["steps"][number]["tool"];
+
+function parseModelJson(content: unknown) {
+  if (typeof content !== "string") throw new Error("The planning model returned no structured content.");
+  const cleaned = content.trim().replace(/^\u0060\u0060\u0060(?:json)?\s*/i, "").replace(/\s*\u0060\u0060\u0060$/, "");
+  return JSON.parse(cleaned) as unknown;
+}
+
+async function createPlan(userId: number, goal: string) {
+  const result = await invokeLLM({
+    billingUserId: userId,
+    maxTokens: 1400,
+    responseFormat: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content: [
+          "You are the planning component of J.A.R.V.I.S, an agent operating inside a real user's private workspace.",
+          "Create a short executable plan using ONLY these tools:",
+          "knowledge.search: input {query:string}; searches this user's private knowledge base.",
+          "workflow.list_tasks: input {}; lists this user's existing workspace tasks.",
+          "workflow.create_task: input {title:string,detail:string}; creates an internal task in this user's workspace.",
+          "Never invent tools, claim web access, send messages, contact people, publish, deploy, spend money, or modify external accounts.",
+          "Use workflow.create_task only when the user's goal explicitly asks to create, organize, or track actionable work.",
+          "Use knowledge.search only when private knowledge is relevant. Use list_tasks only when the goal asks about existing tasks.",
+          "If the goal is primarily a question that can be answered directly without tools, make one knowledge.search step only if it is genuinely relevant; otherwise create a minimal plan that uses workflow.list_tasks only when appropriate.",
+          "Return strict JSON: {steps:[{title,description,tool,input}]}. Maximum 5 steps. Do not include markdown."
+        ].join("\n"),
+      },
+      { role: "user", content: goal },
+    ],
+  });
+  const parsed = planSchema.parse(parseModelJson(result.choices?.[0]?.message?.content));
+  return parsed.steps.map(step => ({
+    title: step.title,
+    description: step.description,
+    toolName: step.tool,
+    inputJson: JSON.stringify(step.input),
+    requiresApproval: false,
+  }));
+}
+
+function parseInput(step: { toolName: string; inputJson: string }) {
+  const value = JSON.parse(step.inputJson) as unknown;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Agent tool input must be a JSON object.");
+  return value as Record<string, unknown>;
+}
+
+async function executeTool(
+  tool: AgentToolName,
+  input: Record<string, unknown>,
+  userId: number,
+  runId: number,
+  stepId: number,
+) {
+  if (tool === "knowledge.search") {
+    const query = z.string().trim().min(2).max(500).parse(input.query);
+    const matches = await searchKnowledgeChunks(userId, query);
+    return {
+      count: matches.length,
+      sources: matches.map(match => ({ title: match.title, content: match.content.slice(0, 5000) })),
+    };
+  }
+  if (tool === "workflow.list_tasks") {
+    const tasks = await listWorkflowTasks(userId);
+    return tasks.map(task => ({
+      id: task.id, title: task.title, detail: task.detail.slice(0, 1200),
+      status: task.status, progress: task.progress, updatedAt: task.updatedAt,
+    }));
+  }
+  if (tool === "workflow.create_task") {
+    const title = z.string().trim().min(1).max(191).parse(input.title);
+    const detail = z.string().trim().min(1).max(12000).parse(input.detail);
+    return createWorkflowTaskFromAgentStep({ userId, agentRunStepId: stepId, title, detail });
+  }
+  throw new Error("Tool is not registered: " + tool);
+}
+
+export async function processAgentRun(runId: number, userId: number) {
+  let run = await getAgentRun(runId, userId);
+  if (!run) throw new Error("Agent run not found.");
+  if (run.status === "cancelled") return { status: "cancelled" as const, runId };
+  if (run.status === "completed") return { status: "completed" as const, runId };
+
+  if (!run.planJson) {
+    await updateAgentRun(runId, userId, { status: "planning", error: null });
+    const plannedSteps = await createPlan(userId, run.goal);
+    const planJson = JSON.stringify({ version: 1, steps: plannedSteps.map(({ title, description, toolName, inputJson }) => ({
+      title, description, tool: toolName, input: JSON.parse(inputJson),
+    })) });
+    await setAgentRunPlan(runId, userId, planJson, plannedSteps);
+  }
+
+  const steps = await listAgentRunSteps(runId, userId);
+  if (!steps.length) throw new Error("The agent plan contains no executable steps.");
+  for (const step of steps) {
+    run = await getAgentRun(runId, userId);
+    if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
+    if (step.status === "completed") continue;
+    await updateAgentRunStep(step.id, userId, { status: "running", incrementAttempts: true, error: null });
+    try {
+      const output = await executeTool(step.toolName as AgentToolName, parseInput(step), userId, runId, step.id);
+      const outputJson = JSON.stringify(output);
+      await updateAgentRunStep(step.id, userId, { status: "completed", outputJson });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Agent tool execution failed.";
+      await updateAgentRunStep(step.id, userId, { status: "failed", error: message.slice(0, 4000) });
+      throw error;
+    }
+    const completed = (await listAgentRunSteps(runId, userId)).filter(item => item.status === "completed").length;
+    await updateAgentRun(runId, userId, { status: "running", progress: Math.round(completed / steps.length * 90), currentStep: step.stepIndex + 1 });
+  }
+
+  const completedSteps = await listAgentRunSteps(runId, userId);
+  const evidence = completedSteps.map(step => ({
+    title: step.title,
+    tool: step.toolName,
+    output: step.outputJson ? JSON.parse(step.outputJson) : null,
+  }));
+  const finalResult = await invokeLLM({
+    billingUserId: userId,
+    maxTokens: 1200,
+    messages: [
+      {
+        role: "system",
+        content: "You are J.A.R.V.I.S. Summarize the actual execution evidence for the user's goal. Do not claim actions that are not shown in the evidence. Clearly identify missing information or incomplete outcomes. Keep the answer useful and concise.",
+      },
+      { role: "user", content: JSON.stringify({ goal: run.goal, executionEvidence: evidence }) },
+    ],
+  });
+  const summary = finalResult.choices?.[0]?.message?.content;
+  if (typeof summary !== "string" || !summary.trim()) throw new Error("The agent could not produce a verified completion summary.");
+  const resultJson = JSON.stringify({ summary: summary.trim(), completedSteps: evidence.length, evidence });
+  await updateAgentRun(runId, userId, { status: "completed", progress: 100, currentStep: steps.length, resultJson, error: null });
+  return { status: "completed" as const, runId, summary: summary.trim() };
+}
