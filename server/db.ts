@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import {
@@ -309,6 +309,49 @@ export async function claimNextBackgroundJob() {
   }
   return undefined;
 }
+export async function retryBackgroundJob(id: number, runAfter: Date, lastError: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(backgroundJobs).set({
+    status: "queued",
+    runAfter,
+    lockedAt: null,
+    lastError: lastError.slice(0, 8000),
+    updatedAt: new Date(),
+  }).where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, "running")));
+}
+
+export async function recoverStaleBackgroundJobs() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000);
+  // Only replay idempotent internal jobs. A webhook may have completed remotely
+  // even if this worker died before recording its acknowledgement.
+  const recoverable = await db.update(backgroundJobs).set({
+    status: "queued",
+    runAfter: new Date(),
+    lockedAt: null,
+    lastError: "Recovered after a stale worker lock; safe internal job will be retried.",
+    updatedAt: new Date(),
+  }).where(and(
+    eq(backgroundJobs.status, "running"),
+    lt(backgroundJobs.lockedAt, cutoff),
+    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check')`
+  )).returning({ id: backgroundJobs.id });
+
+  await db.update(backgroundJobs).set({
+    status: "failed",
+    lockedAt: null,
+    lastError: "Worker lease expired while an external webhook may have been in flight. Manual reconciliation is required before retrying to avoid duplicate external actions.",
+    updatedAt: new Date(),
+  }).where(and(
+    eq(backgroundJobs.status, "running"),
+    lt(backgroundJobs.lockedAt, cutoff),
+    eq(backgroundJobs.kind, "n8n_webhook")
+  ));
+  return { recovered: recoverable.length };
+}
+
 export async function getBackgroundJobByIdempotencyKey(idempotencyKey: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
