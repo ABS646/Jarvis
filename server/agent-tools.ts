@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createWorkflowTaskFromAgentStep, getServiceConnectionByProvider, listWorkflowTasks, searchKnowledgeChunks, updateServiceConnectionTokens } from "./db";
 import { decryptSecret, encryptSecret } from "./connectors";
-import { getGmailMessage, listGmailMessages, refreshGmailAccessToken, sendGmailMessage } from "./gmail";
+import { getGmailMessage, listGmailMessages, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 
 export type AgentToolContext = { userId: number; stepId: number };
 type AgentToolDefinition = {
@@ -18,6 +18,7 @@ const githubRepositoryInput = z.object({ owner: z.string().trim().min(1).max(100
 const githubCreateIssueInput = z.object({ owner: z.string().trim().min(1).max(100), repo: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(200), body: z.string().trim().max(12000).default("") }).strict();
 const gmailSearchInput = z.object({ query: z.string().trim().min(1).max(500), maxResults: z.number().int().min(1).max(10).default(5) }).strict();
 const gmailMessageInput = z.object({ messageId: z.string().trim().min(1).max(200) }).strict();
+const gmailReplyInput = z.object({ messageId: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(12000) }).strict();
 const gmailSendInput = z.object({ to: z.string().trim().email().max(320), subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(12000) }).strict();
 
 async function connectedAccessToken(provider: "github" | "gmail", userId: number) {
@@ -132,6 +133,29 @@ export const agentToolRegistry = {
       const token = await connectedAccessToken("gmail", context.userId);
       const message = await getGmailMessage(token, String(input.messageId));
       return { id: message.id, threadId: message.threadId, from: message.from, to: message.to, subject: message.subject, date: message.date, body: message.body.slice(0, 12000) };
+    },
+  },
+
+  "gmail.reply_message": {
+    description: "Reply to an existing Gmail message in its original thread. Input: {messageId:string,body:string}. Always requires explicit approval.",
+    approval: "required",
+    validate: (input: unknown) => gmailReplyInput.parse(input),
+    execute: async (input: Record<string, unknown>, context: AgentToolContext) => {
+      const token = await connectedAccessToken("gmail", context.userId);
+      const original = await getGmailMessage(token, String(input.messageId));
+      const address = /<([^<>\s]+@[^<>\s]+)>/.exec(original.from)?.[1] ?? original.from.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || !original.threadId) {
+        throw new Error("The original Gmail message does not contain a valid reply address or thread.");
+      }
+      const result = await sendGmailReply(token, {
+        to: address,
+        subject: original.subject,
+        body: String(input.body),
+        threadId: original.threadId,
+        inReplyTo: original.messageId || undefined,
+        references: original.references || undefined,
+      });
+      return { sent: true, messageId: result.id, threadId: result.threadId, recipient: address, subject: original.subject };
     },
   },
   "gmail.send_message": {
