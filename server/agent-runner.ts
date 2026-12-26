@@ -6,7 +6,7 @@ import {
   updateAgentRun,
   updateAgentRunStep,
 } from "./db";
-import { executeAgentTool, type AgentToolName } from "./agent-tools";
+import { executeAgentTool } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
 
 const planSchema = z.object({
@@ -18,9 +18,18 @@ const planSchema = z.object({
   })).max(5),
 });
 
+function modelText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map(part => part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "").join("\\n");
+  }
+  return "";
+}
+
 function parseModelJson(content: unknown) {
-  if (typeof content !== "string") throw new Error("The planning model returned no structured content.");
-  const cleaned = content.trim().replace(/^\u0060\u0060\u0060(?:json)?\s*/i, "").replace(/\s*\u0060\u0060\u0060$/, "");
+  const text = modelText(content);
+  if (!text.trim()) throw new Error("The planning model returned no structured content.");
+  const cleaned = text.trim().replace(/^\u0060\u0060\u0060(?:json)?\s*/i, "").replace(/\s*\u0060\u0060\u0060$/, "");
   return JSON.parse(cleaned) as unknown;
 }
 
@@ -115,8 +124,8 @@ export async function processAgentRun(runId: number, userId: number) {
       { role: "user", content: JSON.stringify({ goal: run.goal, executionEvidence: evidence }) },
     ],
   });
-  const summary = finalResult.choices?.[0]?.message?.content;
-  if (typeof summary !== "string" || !summary.trim()) throw new Error("The agent could not produce a verified completion summary.");
+  const summary = modelText(finalResult.choices?.[0]?.message?.content);
+  if (!summary.trim()) throw new Error("The agent could not produce a verified completion summary.");
   const resultJson = JSON.stringify({ summary: summary.trim(), completedSteps: evidence.length, evidence });
   await updateAgentRun(runId, userId, { status: "completed", progress: 100, currentStep: steps.length, resultJson, error: null });
   return { status: "completed" as const, runId, summary: summary.trim() };
