@@ -863,7 +863,41 @@ CAPABILITY AND RELIABILITY
         .input(z.object({ id: z.number().int().positive(), status: z.enum(["approved", "rejected"]) }))
         .mutation(async ({ ctx, input }) => {
           const result = await decideApprovalRequest(input.id, ctx.user.id, input.status);
-          if (input.status === "approved" && result.tag === "n8n") {
+          if (result.tag === "agent_tool") {
+            let payload: { kind?: string; runId?: number; stepId?: number; toolName?: string; input?: Record<string, unknown> };
+            try { payload = JSON.parse(result.detail) as typeof payload; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "This agent approval request is malformed." }); }
+            if (payload.kind !== "agent_tool" || !Number.isInteger(payload.runId) || !Number.isInteger(payload.stepId)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "This agent approval request is invalid." });
+            }
+            const run = await getAgentRun(payload.runId!, ctx.user.id);
+            const steps = run ? await listAgentRunSteps(run.id, ctx.user.id) : [];
+            const step = steps.find(item => item.id === payload.stepId);
+            if (!run || !step || step.approvalRequestId !== result.id) {
+              throw new TRPCError({ code: "NOT_FOUND", message: "The agent run or approval step no longer exists." });
+            }
+            if (result.status === "approved") {
+              await updateAgentRunStep(step.id, ctx.user.id, {
+                status: "pending",
+                outputJson: JSON.stringify({ approvalApproved: true, approvalId: result.id }),
+                error: null,
+              });
+              await updateAgentRun(run.id, ctx.user.id, { status: "queued", error: null });
+              await queueBackgroundJob({
+                userId: ctx.user.id,
+                kind: "agent_run",
+                status: "queued",
+                payload: JSON.stringify({ runId: run.id }),
+                idempotencyKey: `agent-run-resume:${run.id}:${result.id}`,
+                runAfter: new Date(),
+                attempts: 0,
+              });
+            } else if (result.status === "rejected") {
+              await updateAgentRunStep(step.id, ctx.user.id, { status: "failed", error: "The required action was rejected." });
+              await updateAgentRun(run.id, ctx.user.id, { status: "failed", error: "An agent action was rejected during approval." });
+            }
+          }
+          if (result.status === "approved" && result.tag === "n8n") {
             const request = JSON.parse(result.detail) as { payload: Record<string, unknown> };
             await queueBackgroundJob({ userId: ctx.user.id, kind: "n8n_webhook", status: "queued", payload: JSON.stringify({ workflowPayload: request.payload }), idempotencyKey: result.idempotencyKey, runAfter: new Date(), attempts: 0 });
           }
