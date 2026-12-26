@@ -9,7 +9,7 @@ import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_co
 import { createActivityEvent, debitCredits, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
-import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
+import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -897,13 +897,60 @@ CAPABILITY AND RELIABILITY
         return { found: candidates.length, saved, location: geo[0].display_name ?? `${input.city}, ${input.country}`, source: "OpenStreetMap", attribution: "© OpenStreetMap contributors" };
       }),
     updateStatus: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contacted", "interested", "not_interested", "converted"]) }))
+      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contact_pending", "contacted", "interested", "not_interested", "converted"]) }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
         const result = await db.execute(sql`UPDATE lead_prospects SET status = ${input.status}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id} RETURNING id, status`);
         if (!(result.rows ?? []).length) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
         return result.rows[0];
+      }),
+    sendEmail: adminProcedure
+      .input(z.object({
+        id: z.number().int().positive(),
+        subject: z.string().trim().min(3).max(180),
+        body: z.string().trim().min(20).max(5000),
+        confirmed: z.literal(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const selected = await db.execute(sql`SELECT id, name, email, status FROM lead_prospects WHERE id = ${input.id} AND user_id = ${ctx.user.id} LIMIT 1`);
+        const lead = (selected.rows ?? [])[0] as { id: number; name: string; email: string | null; status: string } | undefined;
+        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
+        if (!lead.email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lead.email)) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no valid public email address." });
+        }
+        if (["contact_pending", "contacted", "interested", "not_interested", "converted"].includes(lead.status)) {
+          throw new TRPCError({ code: "CONFLICT", message: "This prospect already has an outreach attempt or a later pipeline status. Check the Sent folder before taking further action." });
+        }
+        if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email address is opted out. J.A.R.V.I.S will not contact it." });
+        }
+        const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+        if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail before sending approved lead outreach." });
+        let accessToken = decryptSecret(connection.encryptedAccessToken);
+        if (!connection.expiresAt || connection.expiresAt.getTime() < Date.now() + 60_000) {
+          if (!connection.encryptedRefreshToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail needs to be reconnected before sending." });
+          const refreshed = await refreshGmailAccessToken(decryptSecret(connection.encryptedRefreshToken));
+          accessToken = refreshed.accessToken;
+          await updateServiceConnectionTokens(connection.id, ctx.user.id, { encryptedAccessToken: encryptSecret(accessToken), expiresAt: refreshed.expiresAt ?? null });
+        }
+        // Claim this prospect before calling Gmail. If the network outcome is uncertain,
+        // contact_pending prevents accidental duplicate sends until the Sent folder is checked.
+        const claimed = await db.execute(sql`UPDATE lead_prospects SET status = 'contact_pending', updated_at = now()
+          WHERE id = ${input.id} AND user_id = ${ctx.user.id} AND status IN ('new', 'reviewed')
+          RETURNING id`);
+        if (!(claimed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "This prospect is already being contacted or has moved to a later stage." });
+        try {
+          const sent = await sendGmailMessage(accessToken, { to: lead.email, subject: input.subject, body: input.body });
+          await db.execute(sql`UPDATE lead_prospects SET status = 'contacted', notes = COALESCE(notes || E'\\n', '') || ${"Outreach sent via connected Gmail. Message ID: " + ""} || ${sent.id}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id}`);
+          await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Approved lead outreach sent to ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, messageId: sent.id, threadId: sent.threadId }) });
+          return { sent: true, messageId: sent.id };
+        } catch (error) {
+          await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Lead outreach result needs checking for ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, reason: error instanceof Error ? error.message : "Unknown Gmail error" }) });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "Gmail did not confirm the send. This lead is marked Contact pending to prevent duplicates; check Gmail Sent before retrying." });
+        }
       }),
   }),
 
