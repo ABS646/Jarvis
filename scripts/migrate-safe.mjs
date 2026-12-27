@@ -1,5 +1,4 @@
 import { Pool } from "pg";
-import { parse } from "pg-connection-string";
 import { lookup } from "node:dns/promises";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -10,14 +9,25 @@ if (!process.env.DATABASE_URL) {
 
 // Vercel build workers in this region currently have no IPv6 route.
 // Resolve the database host to IPv4 while preserving TLS SNI and verification.
-const config = parse(process.env.DATABASE_URL);
-if (!config.host) throw new Error("DATABASE_URL must include a database host.");
-const ipv4 = await lookup(config.host, { family: 4 });
-const ssl = config.ssl === true
-  ? { servername: config.host }
-  : config.ssl && typeof config.ssl === "object"
-    ? { ...config.ssl, servername: config.host }
-    : config.ssl;
+const parsedUrl = new URL(process.env.DATABASE_URL);
+const host = parsedUrl.hostname;
+if (!host) throw new Error("DATABASE_URL must include a database host.");
+const ipv4 = await lookup(host, { family: 4 });
+const sslmode = parsedUrl.searchParams.get("sslmode");
+const ssl = sslmode === "disable"
+  ? false
+  : {
+      servername: host,
+      rejectUnauthorized: sslmode !== "no-verify",
+    };
+const config = {
+  host: ipv4.address,
+  port: Number(parsedUrl.port || 5432),
+  database: decodeURIComponent(parsedUrl.pathname.replace(/^\\//, "")),
+  user: decodeURIComponent(parsedUrl.username),
+  password: decodeURIComponent(parsedUrl.password),
+  ssl,
+};
 
 const pool = new Pool({
   ...config,
