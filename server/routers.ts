@@ -966,7 +966,7 @@ CAPABILITY AND RELIABILITY
         hasWebsite: z.enum(["any", "yes", "no"]).default("any"),
         minScore: z.number().int().min(0).max(100).optional(),
         limit: z.number().int().min(1).max(500).default(250),
-      }).default({}))
+      }).default({ hasWebsite: "any", limit: 250 }))
       .query(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
