@@ -1,4 +1,6 @@
 import { Pool } from "pg";
+import { parse } from "pg-connection-string";
+import { lookup } from "node:dns/promises";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 
@@ -6,8 +8,21 @@ if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL is required to run PostgreSQL migrations.");
 }
 
+// Vercel build workers in this region currently have no IPv6 route.
+// Resolve the database host to IPv4 while preserving TLS SNI and verification.
+const config = parse(process.env.DATABASE_URL);
+if (!config.host) throw new Error("DATABASE_URL must include a database host.");
+const ipv4 = await lookup(config.host, { family: 4 });
+const ssl = config.ssl === true
+  ? { servername: config.host }
+  : config.ssl && typeof config.ssl === "object"
+    ? { ...config.ssl, servername: config.host }
+    : config.ssl;
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  ...config,
+  host: ipv4.address,
+  ssl,
   connectionTimeoutMillis: 15000,
 });
 
