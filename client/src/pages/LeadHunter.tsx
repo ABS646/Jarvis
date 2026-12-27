@@ -32,6 +32,12 @@ const PIPELINE_STATUSES = [
   "not_interested", "opted_out", "new", "reviewed", "contacted",
 ] as const;
 
+const FILTER_STATUSES = [
+  "discovered", "qualified", "awaiting_review", "approved_outreach", "contact_pending",
+  "message_sent", "contacted", "replied", "interested", "negotiation", "payment_pending",
+  "converted", "not_interested", "opted_out", "new", "reviewed",
+] as const;
+
 const STATUS_LABELS: Record<string, string> = {
   discovered: "Discovered",
   qualified: "Qualified",
@@ -378,7 +384,7 @@ export default function LeadHunter() {
             <Filter size={14} />
             <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
               <option value="">All statuses</option>
-              {PIPELINE_STATUSES.map(s => (
+              {FILTER_STATUSES.map(s => (
                 <option key={s} value={s}>{STATUS_LABELS[s] ?? s}</option>
               ))}
             </select>
