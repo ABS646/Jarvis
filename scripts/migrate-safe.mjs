@@ -23,7 +23,7 @@ const ssl = sslmode === "disable"
 const config = {
   host: ipv4.address,
   port: Number(parsedUrl.port || 5432),
-  database: decodeURIComponent(parsedUrl.pathname.replace(/^\\//, "")),
+  database: decodeURIComponent(parsedUrl.pathname.slice(1)),
   user: decodeURIComponent(parsedUrl.username),
   password: decodeURIComponent(parsedUrl.password),
   ssl,
