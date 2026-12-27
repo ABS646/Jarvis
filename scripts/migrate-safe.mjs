@@ -16,16 +16,20 @@ try {
   console.log("[db:migrate] PostgreSQL migrations applied successfully.");
 } catch (error) {
   const e = error && typeof error === "object" ? error : {};
+  const cause = e.cause && typeof e.cause === "object" ? e.cause : {};
   console.error("[db:migrate] PostgreSQL migration failed:", {
     name: e.name,
     code: e.code,
     message: e.message,
-    detail: e.detail,
-    hint: e.hint,
-    schema: e.schema,
-    table: e.table,
-    column: e.column,
-    constraint: e.constraint,
+    causeName: cause.name,
+    causeCode: cause.code,
+    causeMessage: cause.message,
+    detail: cause.detail ?? e.detail,
+    hint: cause.hint ?? e.hint,
+    schema: cause.schema ?? e.schema,
+    table: cause.table ?? e.table,
+    column: cause.column ?? e.column,
+    constraint: cause.constraint ?? e.constraint,
   });
   process.exitCode = 1;
 } finally {
