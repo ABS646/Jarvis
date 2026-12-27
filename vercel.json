@@ -1,5 +1,5 @@
 {
-  "buildCommand": "pnpm check && pnpm test && pnpm build",
+  "buildCommand": "node scripts/migrate-safe.mjs && pnpm check && pnpm test && pnpm build",
   "outputDirectory": "dist/public",
   "functions": {
     "api/index.ts": {
