@@ -63,7 +63,7 @@ import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
+type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -231,6 +231,7 @@ const chatMessageText = (content: ChatMessage["content"]) => typeof content === 
 const workspaceRoutes: Record<View, string> = {
   "Overview": "/dashboard",
   "AI Assistant": "/assistant",
+  "Agent Runs": "/agents",
   "Tasks & Workflows": "/tasks",
   "Leads & Outreach": "/leads",
   "Integrations": "/integrations",
@@ -244,10 +245,11 @@ const workspaceRoutes: Record<View, string> = {
 const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | "Operations" | "System" }> = [
   { label: "Overview", icon: Command, group: "Workspace" },
   { label: "AI Assistant", icon: Bot, group: "Workspace" },
+  { label: "Agent Runs", icon: Network, group: "Workspace" },
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
@@ -858,11 +860,19 @@ export default function Home() {
     const mappedApprovals = approvalsQuery.data.map(item => ({
       id: String(item.id),
       action: item.action,
-      detail: item.detail,
+      detail: (() => {
+        if (item.tag !== "agent_tool") return item.detail;
+        try {
+          const payload = JSON.parse(item.detail) as { input?: { title?: string; detail?: string }; description?: string };
+          const title = payload.input?.title ? `Task title: ${payload.input.title}` : "Internal workspace task";
+          const detail = payload.input?.detail ? `\nDetails: ${payload.input.detail}` : "";
+          return `J.A.R.V.I.S is requesting permission to create an internal task. ${title}${detail}`;
+        } catch { return "J.A.R.V.I.S is requesting permission for an internal workspace action."; }
+      })(),
       tag: item.tag,
       risk: item.risk === "sensitive" ? "Sensitive" as const : "Review" as const,
       status: item.status,
-      icon: item.tag.toLowerCase().includes("content") ? Video : item.tag.toLowerCase().includes("deploy") ? Rocket : Mail,
+      icon: item.tag.toLowerCase().includes("agent") ? ListTodo : item.tag.toLowerCase().includes("content") ? Video : item.tag.toLowerCase().includes("deploy") ? Rocket : Mail,
     }));
     setApprovals(mappedApprovals.filter(item => item.status === "pending"));
     setApprovalHistory(mappedApprovals.filter(item => item.status !== "pending"));
@@ -1393,7 +1403,9 @@ export default function Home() {
   const resolveApproval = async (item: ApprovalItem, approved: boolean) => {
     try {
       await approvalDecide.mutateAsync({ id: Number(item.id), status: approved ? "approved" : "rejected" });
-      flash(approved ? "Approval recorded" : "Action rejected", approved ? `${item.action} is approved, but execution is tracked separately and has not been claimed complete.` : "The workflow remains paused and no action was sent.");
+      flash(approved ? "Approval recorded" : "Action rejected", approved
+        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : `${item.action} is approved, but execution is tracked separately.`
+        : item.tag === "agent_tool" ? "The agent run has been stopped. The rejected action will not execute." : "The workflow remains paused and no action was sent.");
     } catch (error) {
       flash("Approval could not be saved", error instanceof Error ? error.message : "The approval service is unavailable.");
     }
@@ -1524,7 +1536,7 @@ export default function Home() {
   );
 
   const renderApprovals = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">APPROVAL CENTER</span><h1>Your decision, <em>always.</em></h1><p>Review the exact next step before any connected service acts on your behalf.</p></div><span className="approval-count-large"><strong>{approvals.length}</strong> pending</span></div><div className="approval-layout"><div className="surface-panel approval-queue-panel"><div className="panel-heading"><div><span className="section-eyebrow">WAITING FOR REVIEW</span><h2>Pending actions</h2></div><span className="section-muted">Nothing runs automatically</span></div>{approvals.length ? <div className="approval-queue-list">{approvals.map(item => { const Icon = item.icon; return <div className="approval-queue-item" key={item.id}><div className="approval-queue-icon"><Icon size={18} /></div><div className="approval-queue-copy"><div className="approval-queue-meta"><span>{item.tag}</span><span className={item.risk === "Sensitive" ? "sensitive" : "review"}>{item.risk}</span></div><h3>{item.action}</h3><p>{item.detail}</p><div className="approval-queue-actions"><button className="approve-action" onClick={() => resolveApproval(item, true)}><Check size={14} /> Approve</button><button className="reject-action" onClick={() => resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action">Review details <ChevronRight size={13} /></button></div></div><time>Submitted today</time></div>; })}</div> : <div className="empty-state"><CheckCircle2 size={30} /><strong>No persisted approvals</strong><span>Nothing is currently waiting for your review.</span></div>}</div><aside className="approval-policy surface-panel"><div className="policy-icon"><ShieldCheck size={22} /></div><span className="section-eyebrow">OPERATOR POLICY</span><h2>Human control stays in the loop.</h2><p>Approval decisions are not claimed as complete until a durable backend state transition and execution result are available.</p><div className="policy-points"><span><CheckCircle2 size={14} /> External sends remain disabled</span><span><CheckCircle2 size={14} /> Kill switch remains respected</span><span><AlertTriangle size={14} /> Lead and outreach audit records are not implemented</span></div></aside></div><div className="surface-panel approval-history-panel"><div className="panel-heading"><div><span className="section-eyebrow">DECISION HISTORY</span><h2>Past decisions</h2></div><span className="section-muted">{approvalHistory.length} recorded</span></div>{approvalHistory.length ? <div className="approval-history-list">{approvalHistory.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.action}</strong><small>{item.detail}</small></div><span className={item.status === "approved" ? "history-approved" : "history-rejected"}>{item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No approval decisions recorded yet</span></div>}</div></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">APPROVAL CENTER</span><h1>Your decision, <em>always.</em></h1><p>Review the exact next step before any connected service acts on your behalf.</p></div><span className="approval-count-large"><strong>{approvals.length}</strong> pending</span></div><div className="approval-layout"><div className="surface-panel approval-queue-panel"><div className="panel-heading"><div><span className="section-eyebrow">WAITING FOR REVIEW</span><h2>Pending actions</h2></div><span className="section-muted">Agent steps resume only after approval</span></div>{approvals.length ? <div className="approval-queue-list">{approvals.map(item => { const Icon = item.icon; return <div className="approval-queue-item" key={item.id}><div className="approval-queue-icon"><Icon size={18} /></div><div className="approval-queue-copy"><div className="approval-queue-meta"><span>{item.tag}</span><span className={item.risk === "Sensitive" ? "sensitive" : "review"}>{item.risk}</span></div><h3>{item.action}</h3><p>{item.detail}</p><div className="approval-queue-actions"><button className="approve-action" onClick={() => resolveApproval(item, true)}><Check size={14} /> Approve</button><button className="reject-action" onClick={() => resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action">Review details <ChevronRight size={13} /></button></div></div><time>Submitted today</time></div>; })}</div> : <div className="empty-state"><CheckCircle2 size={30} /><strong>No persisted approvals</strong><span>Nothing is currently waiting for your review.</span></div>}</div><aside className="approval-policy surface-panel"><div className="policy-icon"><ShieldCheck size={22} /></div><span className="section-eyebrow">OPERATOR POLICY</span><h2>Human control stays in the loop.</h2><p>Approval decisions are not claimed as complete until a durable backend state transition and execution result are available.</p><div className="policy-points"><span><CheckCircle2 size={14} /> External sends remain disabled</span><span><CheckCircle2 size={14} /> Kill switch remains respected</span><span><AlertTriangle size={14} /> Lead and outreach audit records are not implemented</span></div></aside></div><div className="surface-panel approval-history-panel"><div className="panel-heading"><div><span className="section-eyebrow">DECISION HISTORY</span><h2>Past decisions</h2></div><span className="section-muted">{approvalHistory.length} recorded</span></div>{approvalHistory.length ? <div className="approval-history-list">{approvalHistory.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.action}</strong><small>{item.detail}</small></div><span className={item.status === "approved" ? "history-approved" : "history-rejected"}>{item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No approval decisions recorded yet</span></div>}</div></section>
   );
 
   const saveEnvironment = () => {

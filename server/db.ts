@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import {
@@ -309,6 +309,62 @@ export async function claimNextBackgroundJob() {
   }
   return undefined;
 }
+export async function retryBackgroundJob(id: number, runAfter: Date, lastError: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(backgroundJobs).set({
+    status: "queued",
+    runAfter,
+    lockedAt: null,
+    lastError: lastError.slice(0, 8000),
+    updatedAt: new Date(),
+  }).where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, "running")));
+}
+
+export async function recoverStaleBackgroundJobs() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000);
+  // Only replay idempotent internal jobs. A webhook may have completed remotely
+  // even if this worker died before recording its acknowledgement.
+  const recoverable = await db.update(backgroundJobs).set({
+    status: "queued",
+    runAfter: new Date(),
+    lockedAt: null,
+    lastError: "Recovered after a stale worker lock; safe internal job will be retried.",
+    updatedAt: new Date(),
+  }).where(and(
+    eq(backgroundJobs.status, "running"),
+    lt(backgroundJobs.lockedAt, cutoff),
+    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check', 'agent_run')`,
+    sql`${backgroundJobs.attempts} < 4`
+  )).returning({ id: backgroundJobs.id });
+
+  // Exhausted internal jobs and ambiguous external webhooks require operator review.
+  await db.execute(sql`
+    UPDATE agent_runs SET status = 'failed',
+      error = 'Agent worker lease expired after the retry limit. Review the run before restarting it.',
+      completed_at = NOW(), updated_at = NOW()
+    WHERE id IN (
+      SELECT (payload::jsonb ->> 'runId')::integer FROM background_jobs
+      WHERE status = 'running' AND locked_at < ${cutoff}
+        AND kind = 'agent_run' AND attempts >= 4
+        AND payload::jsonb ? 'runId'
+    )
+  `);
+  await db.update(backgroundJobs).set({
+    status: "failed",
+    lockedAt: null,
+    lastError: "Worker lease expired and automatic retries are exhausted or unsafe. Review the job before manually retrying it.",
+    updatedAt: new Date(),
+  }).where(and(
+    eq(backgroundJobs.status, "running"),
+    lt(backgroundJobs.lockedAt, cutoff),
+    sql`(${backgroundJobs.kind} = 'n8n_webhook' OR ${backgroundJobs.attempts} >= 4)`
+  ));
+  return { recovered: recoverable.length };
+}
+
 export async function getBackgroundJobByIdempotencyKey(idempotencyKey: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -346,6 +402,158 @@ export async function finishBackgroundJob(
     })
     .where(eq(backgroundJobs.id, id));
 }
+export type AgentRunStatus = "queued" | "planning" | "running" | "waiting_approval" | "completed" | "failed" | "cancelled";
+export type AgentStepStatus = "pending" | "running" | "waiting_approval" | "completed" | "failed" | "skipped";
+export type AgentRunRecord = {
+  id: number; userId: number; goal: string; status: AgentRunStatus; planJson: string | null;
+  resultJson: string | null; error: string | null; progress: number; currentStep: number;
+  idempotencyKey: string; createdAt: Date; updatedAt: Date; startedAt: Date | null; completedAt: Date | null;
+};
+export type AgentRunStepRecord = {
+  id: number; runId: number; userId: number; stepIndex: number; title: string; description: string;
+  toolName: string; inputJson: string; outputJson: string | null; status: AgentStepStatus;
+  requiresApproval: boolean; approvalRequestId: number | null; attempts: number; error: string | null;
+  createdAt: Date; updatedAt: Date; startedAt: Date | null; completedAt: Date | null;
+};
+
+export async function createAgentRun(userId: number, goal: string, idempotencyKey: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    INSERT INTO agent_runs (user_id, goal, idempotency_key)
+    VALUES (${userId}, ${goal}, ${idempotencyKey})
+    ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+    RETURNING id, user_id AS "userId", goal, status, plan_json AS "planJson",
+      result_json AS "resultJson", error, progress, current_step AS "currentStep",
+      idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt",
+      started_at AS "startedAt", completed_at AS "completedAt"
+  `);
+  const row = (result.rows ?? [])[0] as AgentRunRecord | undefined;
+  if (!row || row.userId !== userId) throw new Error("Agent run could not be created");
+  return row;
+}
+
+export async function getAgentRun(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    SELECT id, user_id AS "userId", goal, status, plan_json AS "planJson",
+      result_json AS "resultJson", error, progress, current_step AS "currentStep",
+      idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt",
+      started_at AS "startedAt", completed_at AS "completedAt"
+    FROM agent_runs WHERE id = ${id} AND user_id = ${userId} LIMIT 1
+  `);
+  return (result.rows ?? [])[0] as AgentRunRecord | undefined;
+}
+
+export async function listAgentRuns(userId: number, limit = 30) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    SELECT id, user_id AS "userId", goal, status, plan_json AS "planJson",
+      result_json AS "resultJson", error, progress, current_step AS "currentStep",
+      idempotency_key AS "idempotencyKey", created_at AS "createdAt", updated_at AS "updatedAt",
+      started_at AS "startedAt", completed_at AS "completedAt"
+    FROM agent_runs WHERE user_id = ${userId}
+    ORDER BY created_at DESC LIMIT ${Math.min(Math.max(limit, 1), 100)}
+  `);
+  return (result.rows ?? []) as AgentRunRecord[];
+}
+
+export async function listAgentRunSteps(runId: number, userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    SELECT id, run_id AS "runId", user_id AS "userId", step_index AS "stepIndex",
+      title, description, tool_name AS "toolName", input_json AS "inputJson",
+      output_json AS "outputJson", status, requires_approval AS "requiresApproval",
+      approval_request_id AS "approvalRequestId", attempts, error,
+      created_at AS "createdAt", updated_at AS "updatedAt", started_at AS "startedAt",
+      completed_at AS "completedAt"
+    FROM agent_run_steps WHERE run_id = ${runId} AND user_id = ${userId}
+    ORDER BY step_index ASC
+  `);
+  return (result.rows ?? []) as AgentRunStepRecord[];
+}
+
+export async function setAgentRunPlan(id: number, userId: number, planJson: string, steps: Array<{
+  title: string; description: string; toolName: string; inputJson: string; requiresApproval: boolean;
+}>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.transaction(async tx => {
+    const current = await tx.execute(sql`SELECT status FROM agent_runs WHERE id = ${id} AND user_id = ${userId} FOR UPDATE`);
+    if (!(current.rows ?? []).length) throw new Error("Agent run not found");
+    await tx.execute(sql`DELETE FROM agent_run_steps WHERE run_id = ${id} AND user_id = ${userId}`);
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index];
+      await tx.execute(sql`
+        INSERT INTO agent_run_steps (run_id, user_id, step_index, title, description, tool_name, input_json, requires_approval)
+        VALUES (${id}, ${userId}, ${index}, ${step.title}, ${step.description}, ${step.toolName}, ${step.inputJson}, ${step.requiresApproval})
+      `);
+    }
+    await tx.execute(sql`
+      UPDATE agent_runs SET plan_json = ${planJson}, status = 'running', progress = 0,
+        current_step = 0, error = NULL, started_at = COALESCE(started_at, NOW()), updated_at = NOW()
+      WHERE id = ${id} AND user_id = ${userId}
+    `);
+  });
+}
+
+export async function updateAgentRunStep(id: number, userId: number, values: {
+  status?: AgentStepStatus; outputJson?: string | null; error?: string | null;
+  approvalRequestId?: number | null; incrementAttempts?: boolean;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.execute(sql`
+    UPDATE agent_run_steps SET
+      status = COALESCE(${values.status ?? null}, status),
+      output_json = CASE WHEN ${values.outputJson !== undefined} THEN ${values.outputJson ?? null} ELSE output_json END,
+      error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
+      approval_request_id = CASE WHEN ${values.approvalRequestId !== undefined} THEN ${values.approvalRequestId ?? null} ELSE approval_request_id END,
+      attempts = attempts + ${values.incrementAttempts ? 1 : 0},
+      started_at = CASE WHEN ${values.status === "running"} THEN COALESCE(started_at, NOW()) ELSE started_at END,
+      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "skipped"} THEN NOW() ELSE completed_at END,
+      updated_at = NOW()
+    WHERE id = ${id} AND user_id = ${userId}
+  `);
+}
+
+export async function updateAgentRun(id: number, userId: number, values: {
+  status?: AgentRunStatus; progress?: number; currentStep?: number; resultJson?: string | null; error?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.execute(sql`
+    UPDATE agent_runs SET
+      status = COALESCE(${values.status ?? null}, status),
+      progress = COALESCE(${values.progress ?? null}, progress),
+      current_step = COALESCE(${values.currentStep ?? null}, current_step),
+      result_json = CASE WHEN ${values.resultJson !== undefined} THEN ${values.resultJson ?? null} ELSE result_json END,
+      error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
+      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "cancelled"} THEN NOW() ELSE completed_at END,
+      updated_at = NOW()
+    WHERE id = ${id} AND user_id = ${userId}
+  `);
+}
+
+export async function createWorkflowTaskFromAgentStep(values: {
+  userId: number; agentRunStepId: number; title: string; detail: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.execute(sql`
+    INSERT INTO workflow_tasks ("userId", "title", "detail", "agentRunStepId")
+    VALUES (${values.userId}, ${values.title}, ${values.detail}, ${values.agentRunStepId})
+    ON CONFLICT ("agentRunStepId") WHERE "agentRunStepId" IS NOT NULL
+    DO UPDATE SET "agentRunStepId" = EXCLUDED."agentRunStepId"
+    RETURNING id, "userId", title, detail, status, progress, "approvalRequired", error,
+      "createdAt", "updatedAt", "agentRunStepId"
+  `);
+  return (result.rows ?? [])[0];
+}
+
 export async function listActivityEvents(userId: number, limit = 50) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");

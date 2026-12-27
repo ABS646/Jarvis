@@ -1,5 +1,5 @@
 {
-  "buildCommand": "pnpm build",
+  "buildCommand": "pnpm check && pnpm test && pnpm build",
   "outputDirectory": "dist/public",
   "functions": {
     "api/index.ts": {
@@ -22,5 +22,12 @@
       "path": "/api/scheduled/chat-retention",
       "schedule": "0 3 * * *"
     }
-  ]
+  ],
+  "schedules": {
+    "agent-worker": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/scheduled/worker",
+      "requestMethod": "GET"
+    }
+  }
 }

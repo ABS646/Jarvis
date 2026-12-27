@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - jarvis-repair
+      - feat/complete-core-platform
   pull_request:
     branches:
       - main
       - jarvis-repair
+      - feat/complete-core-platform
 
 permissions:
   contents: read

@@ -35,6 +35,9 @@ export const ENV = {
   // Multi-provider fallback lists are intentionally disabled to prevent surprise spend.
   get jarvisFallbackModels() { return []; },
   get publicAppUrl() { return process.env.PUBLIC_APP_URL ?? ""; },
+  // Cloudflare Browser Run credentials; unset means browser tools stay disabled.
+  get cloudflareAccountId() { return process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? ""; },
+  get cloudflareApiToken() { return process.env.CLOUDFLARE_API_TOKEN?.trim() ?? ""; },
   get n8nWebhookSecret() { return process.env.N8N_WEBHOOK_SECRET ?? ""; },
   get connectorEncryptionKey() { return process.env.CONNECTOR_ENCRYPTION_KEY ?? ""; },
   get githubClientId() { return process.env.GITHUB_CLIENT_ID ?? ""; },

@@ -6,7 +6,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, debitCredits, createApprovalRequest, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
+import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRun, getAgentRun, listAgentRuns, listAgentRunSteps, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, updateAgentRun, updateAgentRunStep, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
@@ -786,6 +786,53 @@ CAPABILITY AND RELIABILITY
   }),
 
   workflows: router({
+    agentRuns: router({
+      list: protectedProcedure.query(({ ctx }) => listAgentRuns(ctx.user.id)),
+      get: protectedProcedure
+        .input(z.object({ id: z.number().int().positive() }))
+        .query(async ({ ctx, input }) => {
+          const run = await getAgentRun(input.id, ctx.user.id);
+          if (!run) throw new TRPCError({ code: "NOT_FOUND", message: "Agent run not found." });
+          const steps = await listAgentRunSteps(input.id, ctx.user.id);
+          return { ...run, steps };
+        }),
+      start: protectedProcedure
+        .input(z.object({
+          goal: z.string().trim().min(8).max(6000),
+          idempotencyKey: z.string().trim().min(8).max(191),
+        }))
+        .mutation(async ({ ctx, input }) => {
+          const run = await createAgentRun(ctx.user.id, input.goal, input.idempotencyKey);
+          if (run.status === "queued") {
+            await queueBackgroundJob({
+              userId: ctx.user.id,
+              kind: "agent_run",
+              status: "queued",
+              payload: JSON.stringify({ runId: run.id }),
+              idempotencyKey: `agent-run:${run.id}`,
+              runAfter: new Date(),
+              attempts: 0,
+            });
+            await createActivityEvent({
+              userId: ctx.user.id,
+              kind: "wait",
+              message: "J.A.R.V.I.S agent started: " + input.goal.slice(0, 180),
+              metadata: JSON.stringify({ agentRunId: run.id }),
+            });
+          }
+          return run;
+        }),
+      cancel: protectedProcedure
+        .input(z.object({ id: z.number().int().positive() }))
+        .mutation(async ({ ctx, input }) => {
+          const run = await getAgentRun(input.id, ctx.user.id);
+          if (!run) throw new TRPCError({ code: "NOT_FOUND", message: "Agent run not found." });
+          if (["completed", "failed", "cancelled"].includes(run.status)) return run;
+          await updateAgentRun(input.id, ctx.user.id, { status: "cancelled", error: "Cancelled by the user." });
+          await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: "Agent run cancelled by user.", metadata: JSON.stringify({ agentRunId: input.id }) });
+          return getAgentRun(input.id, ctx.user.id);
+        }),
+    }),
     activity: router({
       list: protectedProcedure.query(({ ctx }) => listActivityEvents(ctx.user.id)),
       record: protectedProcedure
@@ -816,7 +863,81 @@ CAPABILITY AND RELIABILITY
         .input(z.object({ id: z.number().int().positive(), status: z.enum(["approved", "rejected"]) }))
         .mutation(async ({ ctx, input }) => {
           const result = await decideApprovalRequest(input.id, ctx.user.id, input.status);
-          if (input.status === "approved" && result.tag === "n8n") {
+          if (result.tag === "agent_tool") {
+            let payload: { kind?: string; runId?: number; stepId?: number; toolName?: string; input?: Record<string, unknown> };
+            try { payload = JSON.parse(result.detail) as typeof payload; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "This agent approval request is malformed." }); }
+            if (payload.kind !== "agent_tool" || !Number.isInteger(payload.runId) || !Number.isInteger(payload.stepId)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "This agent approval request is invalid." });
+            }
+            const run = await getAgentRun(payload.runId!, ctx.user.id);
+            const steps = run ? await listAgentRunSteps(run.id, ctx.user.id) : [];
+            const step = steps.find(item => item.id === payload.stepId);
+            if (!run || !step || step.approvalRequestId !== result.id) {
+              throw new TRPCError({ code: "NOT_FOUND", message: "The agent run or approval step no longer exists." });
+            }
+            let storedInput: Record<string, unknown>;
+            try { storedInput = JSON.parse(step.inputJson) as Record<string, unknown>; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The stored agent action is invalid." }); }
+            if (!step.requiresApproval || step.status !== "waiting_approval" || run.status !== "waiting_approval" ||
+              payload.toolName !== step.toolName || JSON.stringify(payload.input) !== JSON.stringify(storedInput)) {
+              throw new TRPCError({ code: "FORBIDDEN", message: "This approval does not match the pending agent action." });
+            }
+            if (result.status === "approved") {
+              await updateAgentRunStep(step.id, ctx.user.id, {
+                status: "pending",
+                outputJson: JSON.stringify({ approvalApproved: true, approvalId: result.id }),
+                error: null,
+              });
+              await updateAgentRun(run.id, ctx.user.id, { status: "queued", error: null });
+              await queueBackgroundJob({
+                userId: ctx.user.id,
+                kind: "agent_run",
+                status: "queued",
+                payload: JSON.stringify({ runId: run.id }),
+                idempotencyKey: `agent-run-resume:${run.id}:${result.id}`,
+                runAfter: new Date(),
+                attempts: 0,
+              });
+            } else if (result.status === "rejected") {
+              await updateAgentRunStep(step.id, ctx.user.id, { status: "failed", error: "The required action was rejected." });
+              await updateAgentRun(run.id, ctx.user.id, { status: "failed", error: "An agent action was rejected during approval." });
+            }
+          }
+          if (result.tag === "lead_outreach") {
+            const db = await getDb();
+            if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+            let payload: { leadId: number; channel: string; subject?: string; body: string; email?: string | null; phone?: string | null };
+            try { payload = JSON.parse(result.detail) as typeof payload; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
+            if (!Number.isInteger(payload.leadId) || !["email", "whatsapp", "manual"].includes(payload.channel) || typeof payload.body !== "string") {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is invalid." });
+            }
+            if (result.status === "rejected") {
+              const changed = await db.execute(sql`
+                UPDATE lead_prospects SET status = 'qualified', updated_at = now()
+                WHERE id = ${payload.leadId} AND user_id = ${ctx.user.id} AND status = 'awaiting_review'
+                RETURNING id
+              `);
+              if (!(changed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "The prospect is no longer awaiting this approval." });
+            } else {
+              const changed = await db.execute(sql`
+                UPDATE lead_prospects SET status = 'approved_outreach', outreach_channel = ${payload.channel}, updated_at = now()
+                WHERE id = ${payload.leadId} AND user_id = ${ctx.user.id} AND status = 'awaiting_review'
+                RETURNING id
+              `);
+              if (!(changed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "The prospect is no longer awaiting this approval." });
+              if (payload.channel === "whatsapp" || payload.channel === "manual") {
+                await db.execute(sql`
+                  INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, approval_id, detail)
+                  VALUES (${ctx.user.id}, ${payload.leadId}, ${payload.channel}, 'approved_manual', ${result.id},
+                    ${"Owner approved manual outreach. J.A.R.V.I.S does not send WhatsApp or manual messages automatically."})
+                `);
+              }
+            }
+          }
+
+          if (result.status === "approved" && result.tag === "n8n") {
             const request = JSON.parse(result.detail) as { payload: Record<string, unknown> };
             await queueBackgroundJob({ userId: ctx.user.id, kind: "n8n_webhook", status: "queued", payload: JSON.stringify({ workflowPayload: request.payload }), idempotencyKey: result.idempotencyKey, runAfter: new Date(), attempts: 0 });
           }
@@ -837,109 +958,493 @@ CAPABILITY AND RELIABILITY
 
 
   leads: router({
-    list: adminProcedure.query(async ({ ctx }) => {
+    list: adminProcedure
+      .input(z.object({
+        country: z.string().trim().max(80).optional(),
+        category: z.string().trim().max(120).optional(),
+        status: z.string().trim().max(32).optional(),
+        hasWebsite: z.enum(["any", "yes", "no"]).default("any"),
+        minScore: z.number().int().min(0).max(100).optional(),
+        limit: z.number().int().min(1).max(500).default(250),
+      }).default({ hasWebsite: "any", limit: 250 }))
+      .query(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const filters = input ?? {};
+        const conditions = [sql`user_id = ${ctx.user.id}`];
+        if (filters.country) conditions.push(sql`country ILIKE ${filters.country}`);
+        if (filters.category) conditions.push(sql`category ILIKE ${"%" + filters.category + "%"}`);
+        if (filters.status) conditions.push(sql`status = ${filters.status}`);
+        if (filters.hasWebsite === "yes") conditions.push(sql`website IS NOT NULL AND website <> ''`);
+        if (filters.hasWebsite === "no") conditions.push(sql`(website IS NULL OR website = '')`);
+        if (filters.minScore !== undefined) conditions.push(sql`score >= ${filters.minScore}`);
+        const where = sql.join(conditions, sql` AND `);
+        const result = await db.execute(sql`
+          SELECT id, name, category, city, country, website, phone, email, contact_page AS "contactPage",
+            source_url AS "sourceUrl", score, status, notes, qualification_reason AS "qualificationReason",
+            outreach_channel AS "outreachChannel", last_outreach_at AS "lastOutreachAt",
+            created_at AS "createdAt", updated_at AS "updatedAt"
+          FROM lead_prospects WHERE ${where}
+          ORDER BY score DESC, created_at DESC LIMIT ${filters.limit ?? 250}
+        `);
+        return (result.rows ?? []) as Array<{
+          id: number; name: string; category: string; city: string; country: string;
+          website: string | null; phone: string | null; email: string | null; contactPage: string | null;
+          sourceUrl: string; score: number; status: string; notes: string | null;
+          qualificationReason: string | null; outreachChannel: string | null;
+          lastOutreachAt: Date | null; createdAt: Date; updatedAt: Date;
+        }>;
+      }),
+
+    pipelineSummary: adminProcedure.query(async ({ ctx }) => {
+      const db = await getDb();      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      const result = await db.execute(sql`
+        SELECT status, COUNT(*)::int AS count FROM lead_prospects
+        WHERE user_id = ${ctx.user.id} GROUP BY status
+      `);
+      const byStatus: Record<string, number> = {};
+      for (const row of (result.rows ?? []) as Array<{ status: string; count: number }>) {
+        byStatus[row.status] = row.count;
+      }
+      return byStatus;
+    }),
+
+    discoveryJob: adminProcedure.query(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      // Reset daily counters when the calendar day changes.
+      await db.execute(sql`
+        UPDATE lead_discovery_jobs SET discovered_today = 0, run_date = CURRENT_DATE, updated_at = now()
+        WHERE user_id = ${ctx.user.id} AND run_date < CURRENT_DATE
+      `);
       const result = await db.execute(sql`
-        SELECT id, name, category, city, country, website, phone, email, source_url AS "sourceUrl",
-          score, status, notes, created_at AS "createdAt"
-        FROM lead_prospects WHERE user_id = ${ctx.user.id}
-        ORDER BY score DESC, created_at DESC LIMIT 250
+        SELECT id, country, city, category, daily_target AS "dailyTarget", discovered_today AS "discoveredToday",
+          status, last_error AS "lastError", last_run_at AS "lastRunAt", run_date AS "runDate"
+        FROM lead_discovery_jobs WHERE user_id = ${ctx.user.id}
+        ORDER BY updated_at DESC LIMIT 20
       `);
       return (result.rows ?? []) as Array<{
-        id: number; name: string; category: string; city: string; country: string;
-        website: string | null; phone: string | null; email: string | null;
-        sourceUrl: string; score: number; status: string; notes: string | null; createdAt: Date;
+        id: number; country: string; city: string; category: string; dailyTarget: number;
+        discoveredToday: number; status: string; lastError: string | null; lastRunAt: Date | null; runDate: string;
       }>;
     }),
+
+    setDiscoveryTarget: adminProcedure
+      .input(z.object({
+        country: z.string().trim().min(2).max(80),
+        city: z.string().trim().min(2).max(100),
+        category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
+        dailyTarget: z.number().int().min(5).max(1000),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        await db.execute(sql`
+          INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
+          VALUES (${ctx.user.id}, ${input.country}, ${input.city}, ${input.category}, ${input.dailyTarget}, 'idle', CURRENT_DATE)
+          ON CONFLICT (user_id, country, city, category) DO UPDATE SET
+            daily_target = EXCLUDED.daily_target, updated_at = now()
+        `);
+        await createActivityEvent({
+          userId: ctx.user.id, kind: "info",
+          message: `Lead discovery target set to ${input.dailyTarget}/day for ${input.city}, ${input.country}.`,
+          metadata: JSON.stringify(input),
+        });
+        return { success: true as const };
+      }),
+
+    pauseDiscovery: adminProcedure
+      .input(z.object({
+        country: z.string().trim().min(2).max(80),
+        city: z.string().trim().min(2).max(100),
+        category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        await db.execute(sql`
+          UPDATE lead_discovery_jobs SET status = 'paused', updated_at = now()
+          WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+        `);
+        return { success: true as const };
+      }),
+
+    resumeDiscovery: adminProcedure
+      .input(z.object({
+        country: z.string().trim().min(2).max(80),
+        city: z.string().trim().min(2).max(100),
+        category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        await db.execute(sql`
+          UPDATE lead_discovery_jobs SET status = 'idle', last_error = NULL, updated_at = now()
+          WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+        `);
+        return { success: true as const };
+      }),
+
     discover: adminProcedure
       .input(z.object({
         city: z.string().trim().min(2).max(100),
         country: z.string().trim().min(2).max(80),
         category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
-        limit: z.number().int().min(5).max(60).default(40),
+        limit: z.number().int().min(5).max(100).default(40),
       }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+
+        // Ensure a discovery job row exists and respect pause + daily target.
+        await db.execute(sql`
+          INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
+          VALUES (${ctx.user.id}, ${input.country}, ${input.city}, ${input.category}, ${Math.max(input.limit, 40)}, 'running', CURRENT_DATE)
+          ON CONFLICT (user_id, country, city, category) DO UPDATE SET
+            status = CASE WHEN lead_discovery_jobs.status = 'paused' THEN 'paused' ELSE 'running' END,
+            updated_at = now(),
+            run_date = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN CURRENT_DATE ELSE lead_discovery_jobs.run_date END,
+            discovered_today = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN 0 ELSE lead_discovery_jobs.discovered_today END
+        `);
+        // Reserve this batch atomically before calling public providers. Concurrent requests
+        // cannot each observe the same remaining allowance and exceed the daily target.
+        const reservationRows = await db.execute(sql`
+          WITH candidate AS (
+            SELECT id, daily_target, discovered_today,
+              LEAST(GREATEST(daily_target - discovered_today, 0), ${input.limit}) AS reserve_count
+            FROM lead_discovery_jobs
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city}
+              AND category = ${input.category} AND run_date = CURRENT_DATE
+              AND status <> 'paused' AND discovered_today < daily_target
+            FOR UPDATE
+          )
+          UPDATE lead_discovery_jobs job SET
+            discovered_today = candidate.discovered_today + candidate.reserve_count,
+            status = 'running', updated_at = now()
+          FROM candidate
+          WHERE job.id = candidate.id
+          RETURNING job.daily_target AS "dailyTarget",
+            job.discovered_today AS "discoveredToday",
+            candidate.discovered_today AS "reservationStart"
+        `);
+        const reservation = (reservationRows.rows ?? [])[0] as { dailyTarget: number; discoveredToday: number; reservationStart: number } | undefined;
+        if (!reservation) {
+          const stateRows = await db.execute(sql`
+            SELECT status, daily_target AS "dailyTarget", discovered_today AS "discoveredToday"
+            FROM lead_discovery_jobs WHERE user_id = ${ctx.user.id} AND country = ${input.country}
+              AND city = ${input.city} AND category = ${input.category} LIMIT 1
+          `);
+          const state = (stateRows.rows ?? [])[0] as { status: string; dailyTarget: number; discoveredToday: number } | undefined;
+          if (state?.status === "paused") {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Discovery for this market is paused. Resume it before running again." });
+          }
+          return {
+            found: 0, saved: 0, remaining: 0,
+            source: "OpenStreetMap / Overpass",
+            attribution: "© OpenStreetMap contributors. Daily target already reached for this market.",
+          };
+        }
+        const batchLimit = reservation.discoveredToday - reservation.reservationStart;
+        const remaining = Math.max(0, reservation.dailyTarget - reservation.reservationStart);
+        const releaseReservation = async () => {
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET
+              discovered_today = GREATEST(0, discovered_today - ${batchLimit}),
+              status = CASE WHEN status = 'running' THEN 'idle' ELSE status END,
+              updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city}
+              AND category = ${input.category} AND run_date = CURRENT_DATE
+          `);
+        };
+
         const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
         geocodeUrl.search = new URLSearchParams({ city: input.city, country: input.country, format: "jsonv2", limit: "1" }).toString();
-        const geoResponse = await fetch(geocodeUrl, { headers: { "User-Agent": "JARVIS-LeadHunter/1.0 (business discovery; contact: support@jarvis.app)", "Accept-Language": "en" }, signal: AbortSignal.timeout(15000) });
-        if (!geoResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service is temporarily unavailable. Try again later." });
+        let geoResponse: Response;
+        try {
+          geoResponse = await fetch(geocodeUrl, {
+            headers: { "User-Agent": "JARVIS-LeadHunter/1.0 (business discovery; contact: support@jarvis.app)", "Accept-Language": "en" },
+            signal: AbortSignal.timeout(15000),
+          });
+        } catch {
+          await releaseReservation();
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET status = 'error', last_error = ${"Geocoding request failed"}, last_run_at = now(), updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service could not be reached. Try again later." });
+        }
+        if (!geoResponse.ok) {
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET discovered_today = GREATEST(0, discovered_today - ${batchLimit}), status = 'error', last_error = ${"Geocoding unavailable"}, last_run_at = now(), updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service is temporarily unavailable. Try again later." });
+        }
         const geo = await geoResponse.json() as Array<{ boundingbox?: string[]; display_name?: string }>;
         const bounds = geo[0]?.boundingbox?.map(Number);
         if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
+          await releaseReservation();
           throw new TRPCError({ code: "NOT_FOUND", message: "We couldn't locate that city and country. Check the spelling and try again." });
         }
         const [south, north, west, east] = bounds;
         const bbox = `${south},${west},${north},${east}`;
         const selectors = input.category === "all"
-          ? ['["shop"]', '["office"]', '["amenity"]', '["craft"]']
+          ? [`["shop"]`, `["office"]`, `["craft"]`, `["amenity"~"restaurant|cafe|clinic|pharmacy|bank|fuel|car_rental|car_wash|laundry|barber|hairdresser|dentist|doctors|hospital|veterinary"]`]
           : [`["${input.category}"]`];
-        const clauses = selectors.map(selector => `nwr["name"]${selector}( ${bbox} );`).join("\n");
-        const overpassQuery = `[out:json][timeout:25];( ${clauses} );out center tags ${input.limit};`;
-        const response = await fetch("https://overpass-api.de/api/interpreter", {
-          method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
-          body: new URLSearchParams({ data: overpassQuery }), signal: AbortSignal.timeout(35000),
-        });
-        if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map is busy or rate-limiting requests. Wait a minute and retry." });
-        const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string>; center?: { lat: number; lon: number } }> };
+        const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\n");
+        const overpassQuery = `[out:json][timeout:25];(${clauses});out center tags ${batchLimit * 2};`;
+        let response: Response;
+        try {
+          response = await fetch("https://overpass-api.de/api/interpreter", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
+            body: new URLSearchParams({ data: overpassQuery }),
+            signal: AbortSignal.timeout(35000),
+          });
+        } catch {
+          await releaseReservation();
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET status = 'error', last_error = ${"Overpass request failed"}, last_run_at = now(), updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map could not be reached. Wait a minute and retry." });
+        }
+        if (!response.ok) {
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET discovered_today = GREATEST(0, discovered_today - ${batchLimit}), status = 'error', last_error = ${"Overpass rate limited or unavailable"}, last_run_at = now(), updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map is busy or rate-limiting requests. Wait a minute and retry." });
+        }
+        const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
         const candidates = (payload.elements ?? []).filter(item => {
           const tags = item.tags ?? {};
           return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url;
-        }).slice(0, input.limit);
+        }).slice(0, batchLimit);
+
         let saved = 0;
         for (const item of candidates) {
           const tags = item.tags ?? {};
-          const category = tags.shop ? `Shop · ${tags.shop}` : tags.office ? `Office · ${tags.office}` : tags.craft ? `Craft · ${tags.craft}` : tags.amenity ? `Service · ${tags.amenity}` : "Business";
+          const category = tags.shop ? `Shop · ${tags.shop}`
+            : tags.office ? `Office · ${tags.office}`
+            : tags.craft ? `Craft · ${tags.craft}`
+            : tags.amenity ? `Service · ${tags.amenity}`
+            : "Business";
           const phone = tags.phone ?? tags["contact:phone"] ?? null;
           const email = tags.email ?? tags["contact:email"] ?? null;
+          const contactPage = tags["contact:website"] ?? tags.website ?? null;
           const sourceKey = `${item.type}/${item.id}`;
           const sourceUrl = `https://www.openstreetmap.org/${item.type}/${item.id}`;
-          const score = (phone ? 30 : 0) + (email ? 20 : 0) + (tags.opening_hours ? 10 : 0) + (tags["addr:street"] ? 10 : 0) + 30;
+          const reasons: string[] = ["No website listed on OpenStreetMap"];
+          let score = 30;
+          if (phone) { score += 30; reasons.push("Public phone number available"); }
+          if (email) { score += 20; reasons.push("Public email available"); }
+          if (tags.opening_hours) { score += 10; reasons.push("Opening hours listed"); }
+          if (tags["addr:street"] || tags["addr:housenumber"]) { score += 10; reasons.push("Street address present"); }
+          if (["shop", "office", "craft"].some(k => tags[k]) || /restaurant|cafe|clinic|pharmacy|barber|hairdresser|laundry|car_/.test(tags.amenity ?? "")) {
+            score += 10;
+            reasons.push("Category suitable for website or chatbot services");
+          }
+          score = Math.min(100, score);
+          const normalizedName = tags.name.trim().toLowerCase().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ");
+          const qualificationReason = reasons.join("; ");
           const insert = await db.execute(sql`
-            INSERT INTO lead_prospects (user_id, source_key, name, category, city, country, website, phone, email, source_url, score, status)
-            VALUES (${ctx.user.id}, ${sourceKey}, ${tags.name}, ${category}, ${input.city}, ${input.country}, NULL, ${phone}, ${email}, ${sourceUrl}, ${score}, 'new')
+            INSERT INTO lead_prospects (
+              user_id, source_key, name, category, city, country, website, phone, email, contact_page,
+              source_url, score, status, qualification_reason, normalized_name, notes
+            ) VALUES (
+              ${ctx.user.id}, ${sourceKey}, ${tags.name}, ${category}, ${input.city}, ${input.country},
+              NULL, ${phone}, ${email}, ${contactPage}, ${sourceUrl}, ${score}, 'discovered',
+              ${qualificationReason}, ${normalizedName}, ${"Discovered via OpenStreetMap Overpass. Prioritized because no website tag was present."}
+            )
             ON CONFLICT (user_id, source_key) DO UPDATE SET
-              name = EXCLUDED.name, category = EXCLUDED.category, phone = COALESCE(EXCLUDED.phone, lead_prospects.phone),
-              email = COALESCE(EXCLUDED.email, lead_prospects.email), source_url = EXCLUDED.source_url, score = EXCLUDED.score,
+              name = EXCLUDED.name,
+              category = EXCLUDED.category,
+              phone = COALESCE(EXCLUDED.phone, lead_prospects.phone),
+              email = COALESCE(EXCLUDED.email, lead_prospects.email),
+              contact_page = COALESCE(EXCLUDED.contact_page, lead_prospects.contact_page),
+              source_url = EXCLUDED.source_url,
+              score = GREATEST(lead_prospects.score, EXCLUDED.score),
+              qualification_reason = COALESCE(EXCLUDED.qualification_reason, lead_prospects.qualification_reason),
+              normalized_name = COALESCE(EXCLUDED.normalized_name, lead_prospects.normalized_name),
               updated_at = now()
-            RETURNING id
+            RETURNING (xmax = 0) AS inserted
           `);
-          if ((insert.rows ?? []).length) saved++;
+          const row = (insert.rows ?? [])[0] as { inserted?: boolean } | undefined;
+          if (row?.inserted) saved += 1;
         }
-        return { found: candidates.length, saved, location: geo[0].display_name ?? `${input.city}, ${input.country}`, source: "OpenStreetMap", attribution: "© OpenStreetMap contributors" };
+
+        await db.execute(sql`
+          UPDATE lead_discovery_jobs SET
+            discovered_today = GREATEST(0, discovered_today - ${batchLimit - saved}),
+            status = CASE WHEN status = 'paused' THEN 'paused' ELSE 'idle' END,
+            last_error = NULL,
+            last_run_at = now(),
+            updated_at = now()
+          WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+        `);
+        await createActivityEvent({
+          userId: ctx.user.id, kind: "success",
+          message: `Lead discovery found ${candidates.length} no-website businesses in ${input.city}; saved ${saved} new prospects.`,
+          metadata: JSON.stringify({ city: input.city, country: input.country, found: candidates.length, saved }),
+        });
+        return {
+          found: candidates.length,
+          saved,
+          remaining: Math.max(0, remaining - saved),
+          source: "OpenStreetMap / Overpass",
+          attribution: "© OpenStreetMap contributors. Data used under the ODbL. Only publicly mapped businesses without a website tag were considered.",
+        };
       }),
+
     updateStatus: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), status: z.enum(["new", "reviewed", "contact_pending", "contacted", "interested", "not_interested", "converted"]) }))
+      .input(z.object({
+        id: z.number().int().positive(),
+        status: z.enum([
+          "discovered", "qualified", "replied", "interested", "negotiation", "payment_pending",
+          "converted", "not_interested", "opted_out", "new", "reviewed", "contacted",
+        ]),
+        notes: z.string().trim().max(4000).optional(),
+      }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
-        const result = await db.execute(sql`UPDATE lead_prospects SET status = ${input.status}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id} RETURNING id, status`);
-        if (!(result.rows ?? []).length) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
-        return result.rows[0];
+        const result = await db.execute(sql`
+          UPDATE lead_prospects SET
+            status = ${input.status},
+            notes = CASE WHEN ${input.notes ?? null}::text IS NULL THEN notes ELSE COALESCE(notes || E'\n', '') || ${input.notes ?? ""} END,
+            updated_at = now()
+          WHERE id = ${input.id} AND user_id = ${ctx.user.id}
+          RETURNING id, name, status
+        `);
+        if (!(result.rows ?? []).length) throw new TRPCError({ code: "NOT_FOUND", message: "Prospect not found." });
+        const lead = (result.rows ?? [])[0] as { id: number; name: string; status: string };
+        await createActivityEvent({
+          userId: ctx.user.id, kind: "info",
+          message: `Prospect status updated: ${lead.name} → ${lead.status}`,
+          metadata: JSON.stringify({ leadId: lead.id, status: lead.status }),
+        });
+        return lead;
       }),
+
+    requestOutreachApproval: adminProcedure
+      .input(z.object({
+        id: z.number().int().positive(),
+        channel: z.enum(["email", "whatsapp", "manual"]),
+        subject: z.string().trim().min(3).max(191).optional(),
+        body: z.string().trim().min(20).max(8000),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const leadResult = await db.execute(sql`
+          SELECT id, name, email, phone, status, city, country FROM lead_prospects
+          WHERE id = ${input.id} AND user_id = ${ctx.user.id} LIMIT 1
+        `);
+        const lead = (leadResult.rows ?? [])[0] as {
+          id: number; name: string; email: string | null; phone: string | null; status: string; city: string; country: string;
+        } | undefined;
+        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Prospect not found." });
+        if (["message_sent", "contacted", "contact_pending", "opted_out", "converted"].includes(lead.status)) {
+          throw new TRPCError({ code: "CONFLICT", message: "This prospect is already in a later outreach or terminal status." });
+        }
+        if (input.channel === "email") {
+          if (!lead.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no valid public email address." });
+          }
+          if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email is on your opt-out list." });
+          }
+        }
+        if (input.channel === "whatsapp" && !lead.phone) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no public phone number for WhatsApp outreach." });
+        }
+        const claimedForReview = await db.execute(sql`
+          UPDATE lead_prospects SET status = 'awaiting_review', updated_at = now()
+          WHERE id = ${lead.id} AND user_id = ${ctx.user.id}
+            AND status IN ('new', 'reviewed', 'discovered', 'qualified')
+          RETURNING id
+        `);
+        if (!(claimedForReview.rows ?? []).length) {
+          throw new TRPCError({ code: "CONFLICT", message: "This prospect already has a pending approval or a later outreach status." });
+        }
+        let approval: Awaited<ReturnType<typeof createApprovalRequest>>;
+        try {
+          approval = await createApprovalRequest({
+            userId: ctx.user.id,
+            action: `Lead outreach · ${input.channel} · ${lead.name}`,
+            detail: JSON.stringify({
+              leadId: lead.id,
+              channel: input.channel,
+              subject: input.subject ?? `A quick question about ${lead.name}'s online presence`,
+              body: input.body,
+              email: lead.email,
+              phone: lead.phone,
+              city: lead.city,
+              country: lead.country,
+            }),
+            tag: "lead_outreach",
+            risk: "sensitive",
+            idempotencyKey: `lead-outreach-${lead.id}-${input.channel}-${Date.now()}`,
+          });
+        } catch (error) {
+          await db.execute(sql`
+            UPDATE lead_prospects SET status = 'qualified', updated_at = now()
+            WHERE id = ${lead.id} AND user_id = ${ctx.user.id} AND status = 'awaiting_review'
+          `);
+          throw error;
+        }
+        await createActivityEvent({
+          userId: ctx.user.id, kind: "wait",
+          message: `Outreach draft for ${lead.name} awaiting owner approval (${input.channel}).`,
+          metadata: JSON.stringify({ leadId: lead.id, approvalId: approval.id, channel: input.channel }),
+        });
+        return { approvalId: approval.id, status: "awaiting_review" as const };
+      }),
+
     sendEmail: adminProcedure
       .input(z.object({
         id: z.number().int().positive(),
-        subject: z.string().trim().min(3).max(180),
-        body: z.string().trim().min(20).max(5000),
+        approvalId: z.number().int().positive(),
+        subject: z.string().trim().min(3).max(191),
+        body: z.string().trim().min(20).max(8000),
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
-        const selected = await db.execute(sql`SELECT id, name, email, status FROM lead_prospects WHERE id = ${input.id} AND user_id = ${ctx.user.id} LIMIT 1`);
-        const lead = (selected.rows ?? [])[0] as { id: number; name: string; email: string | null; status: string } | undefined;
-        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Lead not found." });
+        const leadResult = await db.execute(sql`
+          SELECT id, name, email, status, outreach_channel AS "outreachChannel"
+          FROM lead_prospects WHERE id = ${input.id} AND user_id = ${ctx.user.id} LIMIT 1
+        `);
+        const lead = (leadResult.rows ?? [])[0] as { id: number; name: string; email: string | null; status: string; outreachChannel: string | null } | undefined;
+        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Prospect not found." });
         if (!lead.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no valid public email address." });
         }
-        if (["contact_pending", "contacted", "interested", "not_interested", "converted"].includes(lead.status)) {
-          throw new TRPCError({ code: "CONFLICT", message: "This prospect already has an outreach attempt or a later pipeline status. Check the Sent folder before taking further action." });
+        if (lead.status !== "approved_outreach" || lead.outreachChannel !== "email") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "This prospect has no approved email outreach. Submit the exact draft for owner approval first." });
         }
         if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email address is opted out. J.A.R.V.I.S will not contact it." });
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email is on your opt-out list." });
+        }
+        const approvalRows = await db.execute(sql`
+          SELECT id, status, tag, detail, "executionStatus"
+          FROM approval_requests
+          WHERE id = ${input.approvalId} AND "userId" = ${ctx.user.id}
+          LIMIT 1
+        `);
+        const approval = (approvalRows.rows ?? [])[0] as { id: number; status: string; tag: string; detail: string; executionStatus: string } | undefined;
+        if (!approval || approval.status !== "approved" || approval.tag !== "lead_outreach") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "A matching approved lead-outreach request is required." });
+        }
+        let approvedDraft: { leadId?: number; channel?: string; subject?: string; body?: string; email?: string | null };
+        try { approvedDraft = JSON.parse(approval.detail) as typeof approvedDraft; }
+        catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The approved outreach draft is malformed." }); }
+        if (approvedDraft.leadId !== lead.id || approvedDraft.channel !== "email" ||
+          approvedDraft.email?.toLowerCase() !== lead.email.toLowerCase() ||
+          approvedDraft.subject !== input.subject || approvedDraft.body !== input.body) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Recipient, subject and message must exactly match the approved draft." });
         }
         const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
         if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail before sending approved lead outreach." });
@@ -948,23 +1453,126 @@ CAPABILITY AND RELIABILITY
           if (!connection.encryptedRefreshToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail needs to be reconnected before sending." });
           const refreshed = await refreshGmailAccessToken(decryptSecret(connection.encryptedRefreshToken));
           accessToken = refreshed.accessToken;
-          await updateServiceConnectionTokens(connection.id, ctx.user.id, { encryptedAccessToken: encryptSecret(accessToken), expiresAt: refreshed.expiresAt ?? null });
+          await updateServiceConnectionTokens(connection.id, ctx.user.id, {
+            encryptedAccessToken: encryptSecret(accessToken),
+            expiresAt: refreshed.expiresAt ?? null,
+          });
         }
-        // Claim this prospect before calling Gmail. If the network outcome is uncertain,
-        // contact_pending prevents accidental duplicate sends until the Sent folder is checked.
-        const claimed = await db.execute(sql`UPDATE lead_prospects SET status = 'contact_pending', updated_at = now()
-          WHERE id = ${input.id} AND user_id = ${ctx.user.id} AND status IN ('new', 'reviewed')
-          RETURNING id`);
-        if (!(claimed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "This prospect is already being contacted or has moved to a later stage." });
+        // Atomically consume the approval and claim the lead. A given approval can send once only.
+        const claimed = await db.execute(sql`
+          WITH claimed_approval AS (
+            UPDATE approval_requests SET "executionStatus" = 'running', "updatedAt" = now()
+            WHERE id = ${input.approvalId} AND "userId" = ${ctx.user.id}
+              AND status = 'approved' AND tag = 'lead_outreach' AND "executionStatus" = 'not_started'
+              AND EXISTS (
+                SELECT 1 FROM lead_prospects
+                WHERE id = ${input.id} AND user_id = ${ctx.user.id}
+                  AND status = 'approved_outreach' AND outreach_channel = 'email'
+              )
+            RETURNING id
+          ), claimed_lead AS (
+            UPDATE lead_prospects SET status = 'contact_pending', updated_at = now()
+            WHERE id = ${input.id} AND user_id = ${ctx.user.id}
+              AND status = 'approved_outreach' AND outreach_channel = 'email'
+              AND EXISTS (SELECT 1 FROM claimed_approval)
+            RETURNING id
+          )
+          SELECT (SELECT id FROM claimed_approval) AS approval_id,
+                 (SELECT id FROM claimed_lead) AS lead_id
+        `);
+        const claim = (claimed.rows ?? [])[0] as { approval_id: number | null; lead_id: number | null } | undefined;
+        if (!claim?.approval_id || !claim.lead_id) {
+          throw new TRPCError({ code: "CONFLICT", message: "This approval was already used, revoked, or the prospect is no longer eligible to send." });
+        }
         try {
           const sent = await sendGmailMessage(accessToken, { to: lead.email, subject: input.subject, body: input.body });
-          await db.execute(sql`UPDATE lead_prospects SET status = 'contacted', notes = COALESCE(notes || E'\n', '') || ${"Outreach sent via connected Gmail. Message ID: "} || ${sent.id}, updated_at = now() WHERE id = ${input.id} AND user_id = ${ctx.user.id}`);
-          await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `Approved lead outreach sent to ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, messageId: sent.id, threadId: sent.threadId }) });
+          await db.execute(sql`
+            UPDATE lead_prospects SET
+              status = 'message_sent',
+              outreach_channel = 'email',
+              last_outreach_at = now(),
+              notes = COALESCE(notes || E'\n', '') || ${"Outreach sent via connected Gmail. Message ID: "} || ${sent.id},
+              updated_at = now()
+            WHERE id = ${input.id} AND user_id = ${ctx.user.id}
+          `);
+          await db.execute(sql`
+            INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, provider_message_id, approval_id, detail)
+            VALUES (${ctx.user.id}, ${input.id}, 'email', 'sent', ${sent.id}, ${input.approvalId}, ${"Gmail confirmed delivery acceptance"})
+          `);
+          await db.execute(sql`
+            UPDATE approval_requests SET "executionStatus" = 'succeeded', "updatedAt" = now()
+            WHERE id = ${input.approvalId} AND "userId" = ${ctx.user.id}
+          `);
+          await createActivityEvent({
+            userId: ctx.user.id, kind: "success",
+            message: `Approved lead outreach sent to ${lead.email}.`,
+            metadata: JSON.stringify({ leadId: input.id, messageId: sent.id, threadId: sent.threadId }),
+          });
           return { sent: true, messageId: sent.id };
         } catch (error) {
-          await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Lead outreach result needs checking for ${lead.email}.`, metadata: JSON.stringify({ leadId: input.id, reason: error instanceof Error ? error.message : "Unknown Gmail error" }) });
+          await db.execute(sql`
+            UPDATE approval_requests SET "executionStatus" = 'uncertain', "updatedAt" = now()
+            WHERE id = ${input.approvalId} AND "userId" = ${ctx.user.id} AND "executionStatus" = 'running'
+          `);
+          await createActivityEvent({
+            userId: ctx.user.id, kind: "wait",
+            message: `Lead outreach result needs checking for ${lead.email}.`,
+            metadata: JSON.stringify({ leadId: input.id, reason: error instanceof Error ? error.message : "Unknown Gmail error" }),
+          });
           throw new TRPCError({ code: "BAD_GATEWAY", message: "Gmail did not confirm the send. This lead is marked Contact pending to prevent duplicates; check Gmail Sent before retrying." });
         }
+      }),
+
+    prices: adminProcedure.query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      const defaults = [
+        { serviceKey: "website", label: "Website", normalNgn: 150000, discountNgn: 130000, discountAltNgn: 120000 },
+        { serviceKey: "chatbot", label: "AI chatbot", normalNgn: 75000, discountNgn: 65000, discountAltNgn: null },
+        { serviceKey: "website_chatbot", label: "Website + AI chatbot", normalNgn: 200000, discountNgn: 180000, discountAltNgn: 170000 },
+        { serviceKey: "chatbot_subscription", label: "AI chatbot subscription", normalNgn: 25000, discountNgn: 20000, discountAltNgn: null },
+      ];
+      const existing = await db.execute(sql`
+        SELECT service_key AS "serviceKey", label, normal_ngn AS "normalNgn", discount_ngn AS "discountNgn",
+          discount_alt_ngn AS "discountAltNgn", published, updated_at AS "updatedAt"
+        FROM lead_service_prices WHERE user_id = ${ctx.user.id}
+      `);
+      const byKey = new Map((existing.rows ?? []).map((row: any) => [row.serviceKey, row]));
+      return defaults.map(d => {
+        const row = byKey.get(d.serviceKey);
+        return row ? { ...row, currency: "NGN" as const } : { ...d, published: true, updatedAt: null, currency: "NGN" as const };
+      });
+    }),
+
+    upsertPrice: adminProcedure
+      .input(z.object({
+        serviceKey: z.enum(["website", "chatbot", "website_chatbot", "chatbot_subscription"]),
+        label: z.string().trim().min(2).max(120),
+        normalNgn: z.number().int().min(1000).max(50_000_000),
+        discountNgn: z.number().int().min(1000).max(50_000_000).nullable().optional(),
+        discountAltNgn: z.number().int().min(1000).max(50_000_000).nullable().optional(),
+        published: z.boolean().default(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        await db.execute(sql`
+          INSERT INTO lead_service_prices (user_id, service_key, label, normal_ngn, discount_ngn, discount_alt_ngn, published, updated_at)
+          VALUES (${ctx.user.id}, ${input.serviceKey}, ${input.label}, ${input.normalNgn}, ${input.discountNgn ?? null}, ${input.discountAltNgn ?? null}, ${input.published}, now())
+          ON CONFLICT (user_id, service_key) DO UPDATE SET
+            label = EXCLUDED.label,
+            normal_ngn = EXCLUDED.normal_ngn,
+            discount_ngn = EXCLUDED.discount_ngn,
+            discount_alt_ngn = EXCLUDED.discount_alt_ngn,
+            published = EXCLUDED.published,
+            updated_at = now()
+        `);
+        await createActivityEvent({
+          userId: ctx.user.id, kind: "success",
+          message: `Owner published lead service price: ${input.label} (₦${input.normalNgn.toLocaleString()}).`,
+          metadata: JSON.stringify(input),
+        });
+        return { success: true as const };
       }),
   }),
 
