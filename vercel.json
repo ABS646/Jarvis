@@ -1,5 +1,5 @@
 {
-  "buildCommand": "pnpm check && pnpm test && pnpm build",
+  "buildCommand": "pnpm db:migrate && pnpm check && pnpm test && pnpm build",
   "outputDirectory": "dist/public",
   "functions": {
     "api/index.ts": {
