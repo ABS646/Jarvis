@@ -58,6 +58,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Streamdown } from "streamdown";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
@@ -1433,7 +1434,7 @@ export default function Home() {
           </div>
         </div>
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><p>{chatMessageText(message.content)}</p>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
+          {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
         </div>
@@ -1465,7 +1466,7 @@ export default function Home() {
         {chatHistory.map((message, index) => (
           <div className={"ai-message " + message.role} key={"overview-" + message.role + "-" + index}>
             <div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div>
-            <div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><p>{chatMessageText(message.content)}</p></div>
+            <div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div></div>
           </div>
         ))}
         {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
@@ -1482,7 +1483,7 @@ export default function Home() {
   );
   const renderOverview = () => (
     <section className="workspace-page overview-split jarvis-monochrome">
-      <div className="page-intro overview-intro"><div><span className="page-kicker">OVERVIEW / COMMAND CENTER</span><h1>Good evening, <em>Abubakar.</em></h1><p>J.A.R.V.I.S is available for instructions. Operational telemetry is not configured yet.</p></div><div className="intro-actions"><span className="keyboard-hint"><kbd>/</kbd> Focus assistant</span><button className="secondary-action" onClick={() => { void connectorCatalog.refetch(); void connectorList.refetch(); flash("Status refreshed", "Only verified connector configuration is shown."); }}><RefreshCw size={14} /> Refresh status</button></div></div>
+      <div className="page-intro overview-intro"><div><span className="page-kicker">OVERVIEW / COMMAND CENTER</span><h1>Hello, <em>{operator.name || "there"}.</em></h1><p>How can I help you today?</p></div><div className="intro-actions"><span className="keyboard-hint"><kbd>/</kbd> Focus assistant</span><button className="secondary-action" onClick={() => { void connectorCatalog.refetch(); void connectorList.refetch(); flash("Status refreshed", "Only verified connector configuration is shown."); }}><RefreshCw size={14} /> Refresh status</button></div></div>
 
       <div className="overview-main-column">
       <div className="overview-status-row"><div className="status-banner"><div className="status-banner-icon"><span className="pulse-dot" /></div><div><span className="section-eyebrow">SYSTEM STATUS</span><strong>Telemetry not configured</strong><p>Secure operator session active · Last checked {formatTime()}</p></div><span className="status-banner-meta">UNVERIFIED</span></div><div className="overview-date"><span className="section-eyebrow">LOCAL TIME</span><strong>{now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</strong><span>{formatDate()}</span></div></div>
