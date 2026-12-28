@@ -101,7 +101,7 @@ export function registerChatStreamRoute(app: Express) {
         ...input.messages,
       ];
       let finished = false;
-      for (let round = 0; round < 4; round++) {
+      for (let round = 0; round < 5; round++) {
         const toolCalls: ToolCall[] = [];
         for await (const event of streamLLM({
           requestId,
@@ -150,6 +150,12 @@ export function registerChatStreamRoute(app: Express) {
       console.info("[JARVIS chat timing]", { requestId, stage: "stream_route_complete", totalDurationMs: Date.now() - requestStartedAt, model: selection.model ?? "configured-economy" });
     } catch (error) {
       console.error("[JARVIS chat stream]", { requestId, durationMs: Date.now() - requestStartedAt, error: error instanceof Error ? error.message : "Unknown error" });
+      if (!res.headersSent && !res.writableEnded) {
+        res.status(500);
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.flushHeaders();
+      }
       writeEvent(res, { type: "error", message: error instanceof Error ? error.message : "The J.A.R.V.I.S stream failed." });
     } finally {
       if (!res.writableEnded) res.end();
