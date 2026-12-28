@@ -784,6 +784,7 @@ export default function Home() {
   const chatHistoryRef = useRef<ChatMessage[]>(initialChat.messages);
   const chatSessionsHydrated = useRef(false);
   const failedRequestRef = useRef<{ text: string; messages: ChatMessage[] } | null>(null);
+  const pendingActivityLogsRef = useRef<Array<{ kind: LogKind; message: string }>>([]);
   const drawerTouchStartX = useRef<number | null>(null);
 
   useEffect(() => {
@@ -980,6 +981,10 @@ export default function Home() {
 
   const connectedCount = useMemo(() => connections.filter(connection => connection.status === "Connected").length, [connections]);
   const addLog = (kind: LogKind, message: string) => {
+    if (processingRef.current) {
+      pendingActivityLogsRef.current.push({ kind, message });
+      return;
+    }
     activityRecord.mutate({ kind, message });
   };
   const flash = (title: string, detail: string) => {
@@ -1434,6 +1439,15 @@ export default function Home() {
       setProcessing(false);
       setChatStatus(null);
       processingRef.current = false;
+      if (auth.user) {
+        const existingSession = chatSessions.find(session => session.id === currentChatId);
+        const firstUserMessage = chatMessageText(chatHistoryRef.current.find(message => message.role === "user")?.content ?? "").replace(/\\n\\n\\[Evidence (?:staged|attached):[\\s\\S]*$/, "") || "New command session";
+        const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
+        const persistedMessages = chatHistoryRef.current.map(message => ({ ...message, content: chatMessageText(message.content) }));
+        chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
+      }
+      const pendingActivityLogs = pendingActivityLogsRef.current.splice(0);
+      for (const entry of pendingActivityLogs) activityRecord.mutate(entry);
       setLastAction("SYSTEM READY");
     }
   };
