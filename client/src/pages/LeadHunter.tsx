@@ -144,7 +144,7 @@ export default function LeadHunter() {
   const rows = leads.data ?? [];
   const counts = useMemo(() => ({
     total: rows.length,
-    qualified: rows.filter(x => x.score >= 60).length,
+    qualified: rows.filter(x => x.score >= 40 && Boolean(x.phone || x.email)).length,
     contactable: rows.filter(x => x.phone || x.email).length,
   }), [rows]);
   const pipelineCounts = pipeline.data ?? {};
@@ -409,7 +409,7 @@ export default function LeadHunter() {
           <div>
             <span className="section-eyebrow">PROSPECTS</span>
             <h2 style={{ margin: 0 }}>
-              {counts.total} shown · {counts.qualified} score ≥ 60 · {counts.contactable} contactable
+              {counts.total} shown · {counts.qualified} qualified (score ≥ 40) · {counts.contactable} contactable
             </h2>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
