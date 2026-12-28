@@ -27,6 +27,12 @@ type Lead = {
   createdAt?: Date;
 };
 
+const ARAB_MARKETS = [
+  "Algeria", "Bahrain", "Comoros", "Djibouti", "Egypt", "Iraq", "Jordan", "Kuwait",
+  "Lebanon", "Libya", "Mauritania", "Morocco", "Oman", "Palestine", "Qatar",
+  "Saudi Arabia", "Somalia", "Sudan", "Syria", "Tunisia", "United Arab Emirates", "Yemen",
+] as const;
+
 const PIPELINE_STATUSES = [
   "discovered", "qualified", "replied", "interested", "negotiation", "payment_pending", "converted",
   "not_interested", "opted_out", "new", "reviewed", "contacted",
@@ -64,8 +70,8 @@ function formatNgn(n: number) {
 export default function LeadHunter() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
-  const [city, setCity] = useState("Kano");
-  const [country, setCountry] = useState("Nigeria");
+  const [city, setCity] = useState("Dubai");
+  const [country, setCountry] = useState("United Arab Emirates");
   const [category, setCategory] = useState<"all" | "shop" | "office" | "amenity" | "craft">("all");
   const [dailyTarget, setDailyTarget] = useState(40);
   const [messageLead, setMessageLead] = useState<Lead | null>(null);
@@ -262,7 +268,9 @@ export default function LeadHunter() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">Country</span>
-            <input value={country} onChange={e => setCountry(e.target.value)} style={{ minWidth: 140 }} />
+            <select value={country} onChange={e => setCountry(e.target.value)} style={{ minWidth: 180 }}>
+              {ARAB_MARKETS.map(market => <option key={market} value={market}>{market}</option>)}
+            </select>
           </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">City / region</span>
@@ -314,7 +322,7 @@ export default function LeadHunter() {
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Source: OpenStreetMap / Overpass (public tags only). Prospects without a website tag are prioritized. Results are never fabricated; daily progress stops when the target is reached or the source rate-limits.
+          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. Only returned, contactable records are saved; no target padding.
         </p>
       </section>
 
