@@ -62,14 +62,14 @@ export default function AgentRuns() {
 
   if (!auth.user) {
     return (
-      <main className="min-h-screen bg-[#070b13] text-white flex items-center justify-center p-6">
+      <section className="min-h-screen bg-[#070b13] text-white flex items-center justify-center p-6">
         <div className="max-w-md rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center">
           <Bot className="mx-auto mb-3 h-8 w-8 text-cyan-300" />
           <h1 className="text-xl font-semibold">Agent Runs</h1>
           <p className="mt-2 text-sm text-zinc-400">Sign in to use your private J.A.R.V.I.S agent workspace.</p>
           <button className="mt-5 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950" onClick={() => setLocation("/")}>Return to sign in</button>
         </div>
-      </main>
+      </section>
     );
   }
 
@@ -83,7 +83,7 @@ export default function AgentRuns() {
   };
 
   return (
-    <main className="min-h-screen bg-[#070b13] text-zinc-100">
+    <section className="min-h-screen bg-[#070b13] text-zinc-100 min-w-0">
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
         <header className="mb-7 flex items-center justify-between gap-3">
           <div>
@@ -180,6 +180,6 @@ export default function AgentRuns() {
           </section>
         </div>
       </div>
-    </main>
+    </section>
   );
 }
