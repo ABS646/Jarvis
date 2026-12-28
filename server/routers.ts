@@ -21,6 +21,7 @@ import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
 import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
+import { reserveChatRequest } from "./chat-rate-limit";
 
 
 function estimateOpenRouterVideoCost(
@@ -119,8 +120,6 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
     throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Audio transcription failed." });
   }
 }
-const chatRequestsByUser = new Map<number, number[]>();
-
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
   z.object({
@@ -225,6 +224,7 @@ export const appRouter = router({
     chat: protectedProcedure
       .input(z.object({
         brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
+        requestId: z.string().uuid().optional(),
         messages: z.array(z.object({
           role: z.enum(["user", "assistant"]),
           content: z.union([z.string().trim().min(1).max(6000), chatContentPart.array().min(1).max(9)]),
@@ -233,19 +233,22 @@ export const appRouter = router({
         ? message.content.reduce((partTotal, part) => partTotal + (part.type === "image_url" ? part.image_url.url.length : part.type === "file_url" ? part.file_url.url.length : part.type === "video_url" ? part.video_url.url.length : 0), 0)
         : 0), 0) <= MAX_CHAT_ATTACHMENT_CHARS, "Combined attachments exceed the supported request size. Remove a file and try again."))
       .mutation(async ({ ctx, input }) => {
-        const now = Date.now();
-        const recent = (chatRequestsByUser.get(ctx.user.id) || []).filter(timestamp => now - timestamp < 60_000);
-        if (recent.length >= 12) {
+        const requestId = input.requestId ?? randomUUID();
+        const requestStartedAt = Date.now();
+        const logTiming = (stage: string, startedAt: number, extra: Record<string, unknown> = {}) => {
+          console.info("[JARVIS chat timing]", { requestId, stage, durationMs: Date.now() - startedAt, totalMs: Date.now() - requestStartedAt, ...extra });
+        };
+        if (!reserveChatRequest(ctx.user.id)) {
           throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many chat requests. Please wait a minute and try again." });
         }
-        recent.push(now);
-        chatRequestsByUser.set(ctx.user.id, recent);
         let selection;
         try {
           selection = selectJarvisBrain(input.brain as JarvisBrain, input.messages);
         } catch (error) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "The requested J.A.R.V.I.S brain is not configured." });
         }
+        logTiming("brain_selection", requestStartedAt, { brain: selection.brain, taskType: selection.taskType, model: selection.model ?? "configured-economy" });
+        const preprocessStartedAt = Date.now();
         const latestInputUserIndex = input.messages.reduce((lastIndex, message, index) => message.role === "user" ? index : lastIndex, -1);
         const preparedMessages = await Promise.all(input.messages.map(async (message, messageIndex) => {
           if (message.role !== "user" || typeof message.content === "string") return message;
@@ -257,6 +260,7 @@ export const appRouter = router({
           }));
           return { ...message, content: parts };
         }));
+        logTiming("message_preparation", preprocessStartedAt, { messageCount: preparedMessages.length });
         const latestUserMessage = [...preparedMessages].reverse().find(message => message.role === "user");
         const latestContent = latestUserMessage?.content;
         const latestAudioTranscript = Array.isArray(latestContent)
@@ -268,6 +272,7 @@ export const appRouter = router({
             ? latestContent.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join(" ")
             : "";
         let knowledgeContext = "";
+        const ragStartedAt = Date.now();
         let ragTimeout: ReturnType<typeof setTimeout> | undefined;
         try {
           const matches = await Promise.race([
@@ -291,6 +296,7 @@ export const appRouter = router({
         } finally {
           if (ragTimeout) clearTimeout(ragTimeout);
         }
+        logTiming("knowledge_retrieval", ragStartedAt, { contextIncluded: Boolean(knowledgeContext) });
         const gmailChatTools = [
           { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
@@ -300,7 +306,9 @@ export const appRouter = router({
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
         ];
+        const firstModelStartedAt = Date.now();
         let result = await invokeLLM({
+          requestId,
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
@@ -313,10 +321,13 @@ export const appRouter = router({
           toolChoice: "auto",
           maxTokens: 1800,
         });
+        logTiming("first_model_response_complete", firstModelStartedAt, { model: result.model });
         for (let round = 0; round < 3; round++) {
+          const toolRoundStartedAt = Date.now();
           const assistantMessage = result.choices?.[0]?.message;
           const calls = assistantMessage?.tool_calls ?? [];
           if (!calls.length) break;
+          console.info("[JARVIS chat timing]", { requestId, stage: "tool_calls_started", round: round + 1, toolCount: calls.length });
           chatMessages.push({ role: "assistant", content: typeof assistantMessage.content === "string" ? assistantMessage.content : "", tool_calls: calls });
           for (const call of calls) {
             if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message") {
@@ -331,12 +342,14 @@ export const appRouter = router({
               chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : "Gmail tool failed." }) });
             }
           }
-          result = await invokeLLM({ billingUserId: ctx.user.id, ...(selection.model ? { model: selection.model } : {}), messages: chatMessages, tools: gmailChatTools, toolChoice: "auto", maxTokens: 1800 });
+          logTiming("tool_round", toolRoundStartedAt, { round: round + 1, toolCount: calls.length });
+          result = await invokeLLM({ requestId, billingUserId: ctx.user.id, ...(selection.model ? { model: selection.model } : {}), messages: chatMessages, tools: gmailChatTools, toolChoice: "auto", maxTokens: 1800 });
         }
         const content = result.choices?.[0]?.message?.content;
         if (typeof content !== "string" || !content.trim()) {
           throw new Error("J.A.R.V.I.S returned no usable response");
         }
+        logTiming("server_complete", requestStartedAt, { model: result.model, toolRounds: result.choices?.[0]?.message?.tool_calls?.length ?? 0 });
         return { message: content.trim(), latestAudioTranscript };
       }),
   }),
