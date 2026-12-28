@@ -116,6 +116,7 @@ type ChatContentPart =
   | { type: "file_url"; file_url: { url: string; mime_type?: string } }
   | { type: "video_url"; video_url: { url: string } };
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed" };
+type ChatProgressStep = { id: string; title: string; status: "running" | "completed" | "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
 type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string };
@@ -618,7 +619,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
        <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
        <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\\n\\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with ElevenLabs?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
        }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
@@ -748,6 +749,8 @@ export default function Home() {
   const [listening, setListening] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [chatStatus, setChatStatus] = useState<"thinking" | "working" | null>(null);
+  const [chatSteps, setChatSteps] = useState<ChatProgressStep[]>([]);
   const [lastAction, setLastAction] = useState("SYSTEM READY");
   const [notification, setNotification] = useState<{ title: string; detail: string } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -781,6 +784,7 @@ export default function Home() {
   const chatHistoryRef = useRef<ChatMessage[]>(initialChat.messages);
   const chatSessionsHydrated = useRef(false);
   const failedRequestRef = useRef<{ text: string; messages: ChatMessage[] } | null>(null);
+  const pendingActivityLogsRef = useRef<Array<{ kind: LogKind; message: string }>>([]);
   const drawerTouchStartX = useRef<number | null>(null);
 
   useEffect(() => {
@@ -977,6 +981,10 @@ export default function Home() {
 
   const connectedCount = useMemo(() => connections.filter(connection => connection.status === "Connected").length, [connections]);
   const addLog = (kind: LogKind, message: string) => {
+    if (processingRef.current) {
+      pendingActivityLogsRef.current.push({ kind, message });
+      return;
+    }
     activityRecord.mutate({ kind, message });
   };
   const flash = (title: string, detail: string) => {
@@ -1223,8 +1231,12 @@ export default function Home() {
   const submitText = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || processingRef.current) return;
+    const requestId = crypto.randomUUID();
+    const sendStartedAt = performance.now();
     processingRef.current = true;
     setProcessing(true);
+    setChatStatus("thinking");
+    setChatSteps([]);
     setChatError("");
     setHistory(prev => [trimmed, ...prev].slice(0, 5));
     const submittedAttachments = attachments;
@@ -1313,7 +1325,80 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
+      const canStream = submittedAttachments.length === 0;
+      console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length, transport: canStream ? "sse" : "trpc" });
+      if (canStream) {
+        let streamedText = "";
+        let firstVisibleWordLogged = false;
+        chatHistoryRef.current = [...nextMessages, { role: "assistant" as const, content: "" }].slice(-24);
+        setChatHistory(chatHistoryRef.current);
+        const token = window.localStorage.getItem("jarvis-supabase-access-token");
+        const streamResponse = await fetch("/api/assistant/chat-stream", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ requestId, brain: "auto", messages: outgoingMessages }),
+          signal: AbortSignal.timeout(55_000),
+        });
+        if (!streamResponse.ok) {
+          let errorMessage = `Chat stream failed (HTTP ${streamResponse.status}).`;
+          try { const body = await streamResponse.json() as { error?: string }; if (body.error) errorMessage = body.error; } catch { /* Keep HTTP fallback. */ }
+          throw new Error(errorMessage);
+        }
+        if (!streamResponse.body) throw new Error("This browser could not open the chat response stream.");
+        const reader = streamResponse.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamCompleted = false;
+        const applyEvent = (rawEvent: string) => {
+          const data = rawEvent.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
+          if (!data) return;
+          const event = JSON.parse(data) as { type: string; status?: "thinking" | "working"; text?: string; message?: string; step?: ChatProgressStep };
+          if (event.type === "status") {
+            setChatStatus(event.status ?? "thinking");
+            if (event.step) setChatSteps(previous => [...previous.filter(step => step.id !== event.step!.id), event.step!]);
+          } else if (event.type === "delta" && event.text) {
+            streamedText += event.text;
+            const updated = [...nextMessages, { role: "assistant" as const, content: streamedText }].slice(-24);
+            chatHistoryRef.current = updated;
+            setChatHistory(updated);
+            if (!firstVisibleWordLogged && streamedText.trim()) {
+              firstVisibleWordLogged = true;
+              setChatStatus(null);
+              requestAnimationFrame(() => console.info("[JARVIS chat client]", { event: "first_visible_word", requestId, elapsedMs: Math.round(performance.now() - sendStartedAt) }));
+            }
+          } else if (event.type === "complete") {
+            streamCompleted = true;
+          } else if (event.type === "error") {
+            throw new Error(event.message || "The chat stream failed.");
+          }
+        };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          const events = buffer.split("\n\n");
+          buffer = events.pop() ?? "";
+          for (const rawEvent of events) applyEvent(rawEvent);
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) applyEvent(buffer);
+        if (!streamCompleted || !streamedText.trim()) throw new Error("The chat stream ended before a complete reply arrived.");
+        console.info("[JARVIS chat client]", { event: "stream_complete", requestId, elapsedMs: Math.round(performance.now() - sendStartedAt) });
+        failedRequestRef.current = null;
+        setCommand(current => current.trim() === trimmed ? "" : current);
+        setAttachments(current => current === submittedAttachments ? [] : current);
+        setChatStatus(null);
+        setChatSteps([]);
+        addLog("success", streamedText);
+        speakAssistant(streamedText);
+        setLastAction("SYSTEM READY");
+        flash("J.A.R.V.I.S responded", "The response was streamed as it was generated.");
+        return;
+      }
+      const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: outgoingMessages });
+      const responseReceivedAt = performance.now();
+      console.info("[JARVIS chat client]", { event: "response_received", requestId, elapsedMs: Math.round(responseReceivedAt - sendStartedAt) });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const normalizedMessages = response.latestAudioTranscript
         ? nextMessages.map((message, index) => index === nextMessages.length - 1 && message.role === "user" && Array.isArray(message.content)
@@ -1325,6 +1410,7 @@ export default function Home() {
       const updatedMessages = [...normalizedMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
+      requestAnimationFrame(() => console.info("[JARVIS chat client]", { event: "first_visible_word", requestId, elapsedMs: Math.round(performance.now() - sendStartedAt) }));
       failedRequestRef.current = null;
       setCommand(current => current.trim() === trimmed ? "" : current);
       setAttachments(current => current === submittedAttachments ? [] : current);
@@ -1343,13 +1429,25 @@ export default function Home() {
       setChatHistory(failedMessages);
       // Keep the failed user message in the transcript and preserve its payload for Retry.
       setAttachments(current => current === submittedAttachments ? [] : current);
+      setChatStatus(null);
+      setChatSteps([]);
       setChatError(`Message was not delivered: ${message}`);
       addLog("error", `Reasoning core error: ${message}`);
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S needs attention", message);
     } finally {
       setProcessing(false);
+      setChatStatus(null);
       processingRef.current = false;
+      if (auth.user) {
+        const existingSession = chatSessions.find(session => session.id === currentChatId);
+        const firstUserMessage = chatMessageText(chatHistoryRef.current.find(message => message.role === "user")?.content ?? "").replace(/\\n\\n\\[Evidence (?:staged|attached):[\\s\\S]*$/, "") || "New command session";
+        const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
+        const persistedMessages = chatHistoryRef.current.map(message => ({ ...message, content: chatMessageText(message.content) }));
+        chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
+      }
+      const pendingActivityLogs = pendingActivityLogsRef.current.splice(0);
+      for (const entry of pendingActivityLogs) activityRecord.mutate(entry);
       setLastAction("SYSTEM READY");
     }
   };
@@ -1436,7 +1534,7 @@ export default function Home() {
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
-          {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · THINKING</span><p><i /><i /><i /></p></div></div>}
+          {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
         <div className="ai-composer jarvis-full-chat-composer">
           <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images, documents, audio or video</span>}</div>

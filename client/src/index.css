@@ -1136,3 +1136,10 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
   .ai-composer-footer { flex-wrap:wrap; gap:8px; }
   .jarvis-chat-actions .adaptive-intelligence-label { display:none; }
 }
+
+
+.chat-progress-steps { display: grid; gap: 5px; margin: 7px 0 0; padding: 0; list-style: none; color: #a9c2d2; font-size: 11px; }
+.chat-progress-steps li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.chat-progress-steps li[data-status="completed"] { color: #77dcb0; }
+.chat-progress-steps li[data-status="failed"] { color: #ff9292; }
+.chat-progress-steps li span { display: inline-grid; width: 14px; height: 14px; flex: 0 0 14px; place-items: center; border-radius: 50%; background: rgba(255,255,255,.07); }

@@ -74,6 +74,7 @@ export type InvokeParams = {
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
   billingUserId?: number | null;
+  requestId?: string;
 };
 
 export type ToolCall = {
@@ -374,6 +375,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     maxTokens,
     max_tokens,
     billingUserId,
+    requestId,
   } = params;
 
   const payload: Record<string, unknown> = {
@@ -443,7 +445,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       })
     : null;
 
-  if (reservation) console.info("[JARVIS chat timing] spend reservation", { durationMs: Date.now() - reservationStartedAt });
+  if (reservation) console.info("[JARVIS chat timing]", { requestId, stage: "spend_reservation", durationMs: Date.now() - reservationStartedAt });
 
   let response: Response;
   const providerStartedAt = Date.now();
@@ -463,7 +465,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     throw error;
   }
 
-  console.info("[JARVIS chat timing] provider response", { durationMs: Date.now() - providerStartedAt, status: response.status });
+  console.info("[JARVIS chat timing]", { requestId, stage: "provider_first_byte_headers", durationMs: Date.now() - providerStartedAt, status: response.status });
 
   if (!response.ok) {
     const status = response.status;
@@ -493,9 +495,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       ? reportedCost
       : reservation.reservedUsd;
     await settleProviderSpend(reservation.id, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
-    console.info("[JARVIS chat timing] spend settlement", { durationMs: Date.now() - settlementStartedAt });
+    console.info("[JARVIS chat timing]", { requestId, stage: "spend_settlement", durationMs: Date.now() - settlementStartedAt });
   }
-  console.info("[JARVIS chat timing] complete", { totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
+  console.info("[JARVIS chat timing]", { requestId, stage: "llm_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
   return result;
 }
 
@@ -547,4 +549,148 @@ export async function listLLMModels(): Promise<ModelsResponse> {
     throw new Error(`List OpenRouter models failed: ${response.status} ${response.statusText} – ${errorText}`);
   }
   return (await response.json()) as ModelsResponse;
+}
+
+
+export type LLMStreamEvent =
+  | { type: "delta"; text: string }
+  | { type: "tool_calls"; toolCalls: ToolCall[] }
+  | { type: "complete"; model: string; usage?: InvokeResult["usage"] };
+
+export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStreamEvent> {
+  const requestStartedAt = Date.now();
+  const provider = resolveProvider();
+  assertApiKey(provider);
+  const selectedModel = params.model ?? ENV.jarvisEconomyModel;
+  if (!selectedModel) throw new Error("No OpenRouter model is configured for this request.");
+  const maxTokens = Math.min(MAX_PROVIDER_OUTPUT_TOKENS, Math.max(1, Math.floor(params.maxTokens ?? params.max_tokens ?? 1800)));
+  const payload: Record<string, unknown> = {
+    model: selectedModel,
+    messages: params.messages.map(normalizeMessage),
+    max_tokens: maxTokens,
+    stream: true,
+    stream_options: { include_usage: true },
+    ...(params.tools?.length ? { tools: params.tools } : {}),
+    ...(params.toolChoice || params.tool_choice
+      ? { tool_choice: normalizeToolChoice(params.toolChoice || params.tool_choice, params.tools) }
+      : {}),
+    provider: {
+      sort: "price",
+      max_price: {
+        prompt: MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION,
+        completion: MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION,
+        image: MAX_PROVIDER_IMAGE_PRICE_USD,
+        request: 0,
+      },
+    },
+    ...(params.reasoning ? { reasoning: params.reasoning } : {}),
+    ...(params.thinking ? { thinking: params.thinking } : {}),
+  };
+  const imageCount = params.messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
+  const reservationStartedAt = Date.now();
+  const reservation = typeof params.billingUserId === "number" && Number.isSafeInteger(params.billingUserId) && params.billingUserId > 0
+    ? await reserveProviderSpend({
+        userId: params.billingUserId,
+        model: selectedModel,
+        inputBytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
+        outputTokens: maxTokens,
+        imageCount,
+      })
+    : null;
+  console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_spend_reservation", durationMs: Date.now() - reservationStartedAt });
+
+  let response: Response;
+  const providerStartedAt = Date.now();
+  try {
+    response = await fetch(resolveApiUrl(), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${resolveAuthKey()}`,
+        ...(ENV.publicAppUrl ? { "HTTP-Referer": ENV.publicAppUrl } : {}),
+        "X-Title": "J.A.R.V.I.S",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(PROVIDER_DEADLINE_MS),
+    });
+  } catch (error) {
+    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+    throw error;
+  }
+  console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_provider_headers", durationMs: Date.now() - providerStartedAt, status: response.status });
+  if (!response.ok || !response.body) {
+    const status = response.status;
+    try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
+    if (reservation) await settleProviderSpend(reservation.id, status >= 500 ? reservation.reservedUsd : 0, "failed");
+    throw new Error(status === 402 ? "OpenRouter has insufficient credits for this request."
+      : status === 401 || status === 403 ? "OpenRouter rejected the server key."
+      : status === 429 ? "OpenRouter rate-limited the request."
+      : `OpenRouter streaming failed (HTTP ${status}).`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let firstTokenLogged = false;
+  let usage: InvokeResult["usage"] | undefined;
+  let completed = false;
+  const toolCalls = new Map<number, ToolCall>();
+  const processEvent = (event: string): LLMStreamEvent[] => {
+    const data = event.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
+    if (!data || data === "[DONE]") return [];
+    let parsed: { choices?: Array<{ delta?: { content?: string | Array<{ type?: string; text?: string }>; tool_calls?: Array<{ index: number; id?: string; type?: "function"; function?: { name?: string; arguments?: string } }> } }>; usage?: InvokeResult["usage"] };
+    try { parsed = JSON.parse(data) as typeof parsed; } catch { return []; }
+    if (parsed.usage) usage = parsed.usage;
+    const delta = parsed.choices?.[0]?.delta;
+    for (const part of delta?.tool_calls ?? []) {
+      const existing = toolCalls.get(part.index) ?? {
+        id: part.id ?? `call-${part.index}`,
+        type: "function" as const,
+        function: { name: "", arguments: "" },
+      };
+      if (part.id) existing.id = part.id;
+      if (part.function?.name) existing.function.name += part.function.name;
+      if (part.function?.arguments) existing.function.arguments += part.function.arguments;
+      toolCalls.set(part.index, existing);
+    }
+    const content = delta?.content;
+    if (typeof content === "string" && content) {
+      if (!firstTokenLogged) {
+        firstTokenLogged = true;
+        console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_first_token", durationMs: Date.now() - requestStartedAt, model: selectedModel });
+      }
+      return [{ type: "delta", text: content }];
+    }
+    if (Array.isArray(content)) {
+      return content.filter(part => part.type === "text" && typeof part.text === "string" && part.text.length > 0).map(part => ({ type: "delta" as const, text: part.text! }));
+    }
+    return [];
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+      for (const event of events) {
+        for (const item of processEvent(event)) yield item;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) for (const item of processEvent(buffer)) yield item;
+    if (reservation) {
+      const actualUsd = typeof usage?.cost === "number" && Number.isFinite(usage.cost) && usage.cost >= 0
+        ? usage.cost : reservation.reservedUsd;
+      await settleProviderSpend(reservation.id, actualUsd, "succeeded", usage?.total_tokens ?? 0);
+    }
+    if (toolCalls.size) yield { type: "tool_calls", toolCalls: [...toolCalls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call) };
+    completed = true;
+    console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel, totalTokens: usage?.total_tokens ?? null, costUsd: usage?.cost ?? null, toolCallCount: toolCalls.size });
+    yield { type: "complete", model: selectedModel, usage };
+  } finally {
+    try { await reader.cancel(); } catch { /* Stream already closed. */ }
+    if (!completed && reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+  }
 }
