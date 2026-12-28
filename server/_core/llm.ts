@@ -74,6 +74,7 @@ export type InvokeParams = {
   thinking?: Record<string, unknown>;
   reasoning?: Record<string, unknown>;
   billingUserId?: number | null;
+  requestId?: string;
 };
 
 export type ToolCall = {
@@ -374,6 +375,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     maxTokens,
     max_tokens,
     billingUserId,
+    requestId,
   } = params;
 
   const payload: Record<string, unknown> = {
@@ -443,7 +445,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       })
     : null;
 
-  if (reservation) console.info("[JARVIS chat timing] spend reservation", { durationMs: Date.now() - reservationStartedAt });
+  if (reservation) console.info("[JARVIS chat timing]", { requestId, stage: "spend_reservation", durationMs: Date.now() - reservationStartedAt });
 
   let response: Response;
   const providerStartedAt = Date.now();
@@ -463,7 +465,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     throw error;
   }
 
-  console.info("[JARVIS chat timing] provider response", { durationMs: Date.now() - providerStartedAt, status: response.status });
+  console.info("[JARVIS chat timing]", { requestId, stage: "provider_first_byte_headers", durationMs: Date.now() - providerStartedAt, status: response.status });
 
   if (!response.ok) {
     const status = response.status;
@@ -493,9 +495,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       ? reportedCost
       : reservation.reservedUsd;
     await settleProviderSpend(reservation.id, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
-    console.info("[JARVIS chat timing] spend settlement", { durationMs: Date.now() - settlementStartedAt });
+    console.info("[JARVIS chat timing]", { requestId, stage: "spend_settlement", durationMs: Date.now() - settlementStartedAt });
   }
-  console.info("[JARVIS chat timing] complete", { totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
+  console.info("[JARVIS chat timing]", { requestId, stage: "llm_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
   return result;
 }
 
