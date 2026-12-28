@@ -27,6 +27,12 @@ type Lead = {
   createdAt?: Date;
 };
 
+const ARAB_MARKETS = [
+  "Algeria", "Bahrain", "Comoros", "Djibouti", "Egypt", "Iraq", "Jordan", "Kuwait",
+  "Lebanon", "Libya", "Mauritania", "Morocco", "Oman", "Palestine", "Qatar",
+  "Saudi Arabia", "Somalia", "Sudan", "Syria", "Tunisia", "United Arab Emirates", "Yemen",
+] as const;
+
 const PIPELINE_STATUSES = [
   "discovered", "qualified", "replied", "interested", "negotiation", "payment_pending", "converted",
   "not_interested", "opted_out", "new", "reviewed", "contacted",
@@ -64,8 +70,8 @@ function formatNgn(n: number) {
 export default function LeadHunter() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
-  const [city, setCity] = useState("Kano");
-  const [country, setCountry] = useState("Nigeria");
+  const [city, setCity] = useState("Dubai");
+  const [country, setCountry] = useState("United Arab Emirates");
   const [category, setCategory] = useState<"all" | "shop" | "office" | "amenity" | "craft">("all");
   const [dailyTarget, setDailyTarget] = useState(40);
   const [messageLead, setMessageLead] = useState<Lead | null>(null);
@@ -138,7 +144,7 @@ export default function LeadHunter() {
   const rows = leads.data ?? [];
   const counts = useMemo(() => ({
     total: rows.length,
-    qualified: rows.filter(x => x.score >= 60).length,
+    qualified: rows.filter(x => x.score >= 40 && Boolean(x.phone || x.email)).length,
     contactable: rows.filter(x => x.phone || x.email).length,
   }), [rows]);
   const pipelineCounts = pipeline.data ?? {};
@@ -146,8 +152,32 @@ export default function LeadHunter() {
     j => j.city.toLowerCase() === city.toLowerCase() && j.country.toLowerCase() === country.toLowerCase() && j.category === category,
   );
 
-  const draft = (lead: Lead) =>
-    `Hello ${lead.name}, I came across your business in ${lead.city}. I help businesses improve their online presence with professional websites and AI customer-support assistants. Would you be open to seeing a short example of what this could look like for your business? If this isn't relevant, no worries and I won't follow up.`;
+  const getPortfolioSample = (lead: Lead): { label: string; url: string } | null => {
+    const business = `${lead.name} ${lead.category}`.toLowerCase();
+    const matches: Array<{ terms: string[]; label: string; url: string }> = [
+      { terms: ["sushi", "japanese restaurant"], label: "Sushi Point", url: "https://sushipoint-dutugnzp.manus.space" },
+      { terms: ["al basha", "shawarma", "levantine", "arabic restaurant"], label: "Al Basha", url: "https://albasha-pdzm3esl.manus.space" },
+      { terms: ["restaurant", "food", "cafe", "catering", "bakery", "dining", "eatery", "grill"], label: "Danat Food", url: "https://danatfood-wvuedjkp.manus.space" },
+      { terms: ["spa", "salon", "beauty", "wellness", "massage", "skincare"], label: "Velara Spa", url: "https://velaraspa-apkhkssb.manus.space" },
+      { terms: ["thobe", "abaya", "traditional clothing", "tailor", "menswear"], label: "Thobe Atelier", url: "https://thobeatelier-cvlg7zk9.manus.space" },
+      { terms: ["jewellery", "jewelry", "accessories", "watch", "pandora"], label: "Pandora", url: "https://pandora-kybhmlsg.manus.space" },
+      { terms: ["real estate", "property", "estate agent", "realtor", "housing"], label: "Footy Homes", url: "https://footyhomes-vnv3ue9o.manus.space" },
+      { terms: ["fashion", "clothing", "apparel", "boutique", "garment"], label: "Ozoza Fashion", url: "https://ozozafashionimproved.vercel.app" },
+      { terms: ["software", "technology", "tech", "saas", "it services", "dashboard"], label: "J.A.R.V.I.S Dashboard", url: "https://jarvisdash-yqasfxkt.manus.space" },
+    ];
+    const match = matches.find(sample => sample.terms.some(term => business.includes(term)));
+    if (match) return { label: match.label, url: match.url };
+    if (/restaurant|food|cafe|eatery|dining|grill/i.test(business)) {
+      return { label: "Al Basha", url: "https://albasha-pdzm3esl.manus.space" };
+    }
+    return null;
+  };
+
+  const draft = (lead: Lead) => {
+    const sample = getPortfolioSample(lead);
+    const sampleLine = sample ? ` Relevant example: ${sample.label} — ${sample.url}.` : "";
+    return `Hello ${lead.name}, I came across your business in ${lead.city}. I help businesses improve their online presence with professional websites and AI customer-support assistants.${sampleLine} Would you be open to seeing how a similar approach could work for your business? If this isn't relevant, no worries; let me know and I won't follow up.`;
+  };
 
   const copy = async (text: string) => {
     try {
@@ -238,7 +268,9 @@ export default function LeadHunter() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">Country</span>
-            <input value={country} onChange={e => setCountry(e.target.value)} style={{ minWidth: 140 }} />
+            <select value={country} onChange={e => setCountry(e.target.value)} style={{ minWidth: 180 }}>
+              {ARAB_MARKETS.map(market => <option key={market} value={market}>{market}</option>)}
+            </select>
           </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">City / region</span>
@@ -290,7 +322,7 @@ export default function LeadHunter() {
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Source: OpenStreetMap / Overpass (public tags only). Prospects without a website tag are prioritized. Results are never fabricated; daily progress stops when the target is reached or the source rate-limits.
+          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. Only returned, contactable records are saved; no target padding.
         </p>
       </section>
 
@@ -377,7 +409,7 @@ export default function LeadHunter() {
           <div>
             <span className="section-eyebrow">PROSPECTS</span>
             <h2 style={{ margin: 0 }}>
-              {counts.total} shown · {counts.qualified} score ≥ 60 · {counts.contactable} contactable
+              {counts.total} shown · {counts.qualified} qualified (score ≥ 40) · {counts.contactable} contactable
             </h2>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>

@@ -22,6 +22,7 @@ import { normalizeSceneDurations } from "./video-pipeline";
 import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
+import { scoreLead } from "./lead-hunter/scoring";
 
 
 function estimateOpenRouterVideoCost(
@@ -1236,7 +1237,8 @@ export const appRouter = router({
         const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
         const candidates = (payload.elements ?? []).filter(item => {
           const tags = item.tags ?? {};
-          return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url;
+          const hasContact = Boolean(tags.phone || tags["contact:phone"] || tags.email || tags["contact:email"]);
+          return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url && hasContact;
         }).slice(0, batchLimit);
 
         let saved = 0;
@@ -1252,19 +1254,20 @@ export const appRouter = router({
           const contactPage = tags["contact:website"] ?? tags.website ?? null;
           const sourceKey = `${item.type}/${item.id}`;
           const sourceUrl = `https://www.openstreetmap.org/${item.type}/${item.id}`;
-          const reasons: string[] = ["No website listed on OpenStreetMap"];
-          let score = 30;
-          if (phone) { score += 30; reasons.push("Public phone number available"); }
-          if (email) { score += 20; reasons.push("Public email available"); }
-          if (tags.opening_hours) { score += 10; reasons.push("Opening hours listed"); }
-          if (tags["addr:street"] || tags["addr:housenumber"]) { score += 10; reasons.push("Street address present"); }
-          if (["shop", "office", "craft"].some(k => tags[k]) || /restaurant|cafe|clinic|pharmacy|barber|hairdresser|laundry|car_/.test(tags.amenity ?? "")) {
-            score += 10;
-            reasons.push("Category suitable for website or chatbot services");
-          }
-          score = Math.min(100, score);
+          const hasActiveSocial = Boolean(tags.facebook || tags.instagram || tags["contact:facebook"] || tags["contact:instagram"] || tags["contact:twitter"]);
+          const industryFit = Boolean(tags.shop || tags.office || tags.craft || tags.amenity);
+          const hasAiChat = Boolean(tags["ai:chat"] || tags.chatbot || tags["contact:chatbot"]);
+          const scored = scoreLead({
+            hasWebsite: false,
+            hasActiveSocial,
+            hasReachableContact: Boolean(phone || email),
+            industryFit,
+            hasAiChat,
+          });
+          if (!scored.qualified) continue;
+          const score = scored.score;
           const normalizedName = tags.name.trim().toLowerCase().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ");
-          const qualificationReason = reasons.join("; ");
+          const qualificationReason = scored.reasons.join("; ");
           const insert = await db.execute(sql`
             INSERT INTO lead_prospects (
               user_id, source_key, name, category, city, country, website, phone, email, contact_page,
