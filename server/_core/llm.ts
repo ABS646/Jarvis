@@ -554,6 +554,7 @@ export async function listLLMModels(): Promise<ModelsResponse> {
 
 export type LLMStreamEvent =
   | { type: "delta"; text: string }
+  | { type: "tool_calls"; toolCalls: ToolCall[] }
   | { type: "complete"; model: string; usage?: InvokeResult["usage"] };
 
 export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStreamEvent> {
@@ -569,6 +570,10 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
     max_tokens: maxTokens,
     stream: true,
     stream_options: { include_usage: true },
+    ...(params.tools?.length ? { tools: params.tools } : {}),
+    ...(params.toolChoice || params.tool_choice
+      ? { tool_choice: normalizeToolChoice(params.toolChoice || params.tool_choice, params.tools) }
+      : {}),
     provider: {
       sort: "price",
       max_price: {
@@ -629,13 +634,26 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
   let firstTokenLogged = false;
   let usage: InvokeResult["usage"] | undefined;
   let completed = false;
+  const toolCalls = new Map<number, ToolCall>();
   const processEvent = (event: string): LLMStreamEvent[] => {
     const data = event.split("\\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\\n");
     if (!data || data === "[DONE]") return [];
-    let parsed: { choices?: Array<{ delta?: { content?: string | Array<{ type?: string; text?: string }> } }>; usage?: InvokeResult["usage"] };
+    let parsed: { choices?: Array<{ delta?: { content?: string | Array<{ type?: string; text?: string }>; tool_calls?: Array<{ index: number; id?: string; type?: "function"; function?: { name?: string; arguments?: string } }> } }>; usage?: InvokeResult["usage"] };
     try { parsed = JSON.parse(data) as typeof parsed; } catch { return []; }
     if (parsed.usage) usage = parsed.usage;
-    const content = parsed.choices?.[0]?.delta?.content;
+    const delta = parsed.choices?.[0]?.delta;
+    for (const part of delta?.tool_calls ?? []) {
+      const existing = toolCalls.get(part.index) ?? {
+        id: part.id ?? `call-${part.index}`,
+        type: "function" as const,
+        function: { name: "", arguments: "" },
+      };
+      if (part.id) existing.id = part.id;
+      if (part.function?.name) existing.function.name += part.function.name;
+      if (part.function?.arguments) existing.function.arguments += part.function.arguments;
+      toolCalls.set(part.index, existing);
+    }
+    const content = delta?.content;
     if (typeof content === "string" && content) {
       if (!firstTokenLogged) {
         firstTokenLogged = true;
@@ -667,8 +685,9 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
         ? usage.cost : reservation.reservedUsd;
       await settleProviderSpend(reservation.id, actualUsd, "succeeded", usage?.total_tokens ?? 0);
     }
+    if (toolCalls.size) yield { type: "tool_calls", toolCalls: [...toolCalls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call) };
     completed = true;
-    console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel, totalTokens: usage?.total_tokens ?? null, costUsd: usage?.cost ?? null });
+    console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel, totalTokens: usage?.total_tokens ?? null, costUsd: usage?.cost ?? null, toolCallCount: toolCalls.size });
     yield { type: "complete", model: selectedModel, usage };
   } finally {
     try { await reader.cancel(); } catch { /* Stream already closed. */ }
