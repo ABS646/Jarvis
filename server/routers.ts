@@ -1266,7 +1266,7 @@ export const appRouter = router({
           });
           if (!scored.qualified) continue;
           const score = scored.score;
-          const normalizedName = tags.name.trim().toLowerCase().replace(/[^a-z0-9\\s]/g, "").replace(/\\s+/g, " ");
+          const normalizedName = tags.name.trim().toLowerCase().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ");
           const qualificationReason = scored.reasons.join("; ");
           const insert = await db.execute(sql`
             INSERT INTO lead_prospects (
