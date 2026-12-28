@@ -1313,7 +1313,12 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const response = await assistantChat.mutateAsync({ brain: "auto", messages: outgoingMessages });
+      const requestId = crypto.randomUUID();
+      const sendStartedAt = performance.now();
+      console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length });
+      const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: outgoingMessages });
+      const responseReceivedAt = performance.now();
+      console.info("[JARVIS chat client]", { event: "response_received", requestId, elapsedMs: Math.round(responseReceivedAt - sendStartedAt) });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
       const normalizedMessages = response.latestAudioTranscript
         ? nextMessages.map((message, index) => index === nextMessages.length - 1 && message.role === "user" && Array.isArray(message.content)
@@ -1325,6 +1330,7 @@ export default function Home() {
       const updatedMessages = [...normalizedMessages, assistantMessage].slice(-24);
       chatHistoryRef.current = updatedMessages;
       setChatHistory(updatedMessages);
+      requestAnimationFrame(() => console.info("[JARVIS chat client]", { event: "first_visible_word", requestId, elapsedMs: Math.round(performance.now() - sendStartedAt) }));
       failedRequestRef.current = null;
       setCommand(current => current.trim() === trimmed ? "" : current);
       setAttachments(current => current === submittedAttachments ? [] : current);
