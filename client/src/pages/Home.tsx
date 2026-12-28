@@ -62,6 +62,7 @@ import { Streamdown } from "streamdown";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
+import AgentRuns from "@/pages/AgentRuns";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
 type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
@@ -1554,6 +1555,7 @@ export default function Home() {
     switch (view) {
       case "Owner Budget": return operator.role === "admin" ? renderOwnerBudget() : renderOverview();
       case "AI Assistant": return renderAssistantWorkspace();
+      case "Agent Runs": return <AgentRuns />;
       case "Tasks & Workflows": return renderTasks();
       case "Leads & Outreach": return renderLeads();
       case "Integrations": return renderIntegrations();
