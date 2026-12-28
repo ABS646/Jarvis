@@ -1227,6 +1227,8 @@ export default function Home() {
     setChatError("");
     setHistory(prev => [trimmed, ...prev].slice(0, 5));
     const submittedAttachments = attachments;
+    // Clear the composer immediately; the optimistic user message is persisted by the chat-history effect.
+    setCommand(current => current.trim() === trimmed ? "" : current);
     const previousFailure = failedRequestRef.current;
     const isRetry = previousFailure?.text === trimmed;
     let nextMessages: ChatMessage[];
@@ -1338,7 +1340,7 @@ export default function Home() {
       );
       chatHistoryRef.current = failedMessages;
       setChatHistory(failedMessages);
-      setCommand(current => current.trim() === trimmed ? "" : current);
+      // Keep the failed user message in the transcript and preserve its payload for Retry.
       setAttachments(current => current === submittedAttachments ? [] : current);
       setChatError(`Message was not delivered: ${message}`);
       addLog("error", `Reasoning core error: ${message}`);
@@ -1478,7 +1480,7 @@ export default function Home() {
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
           <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
         </div>
-        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={submitCommand} disabled={processing || !command.trim()}>Retry message</button></div>}
+        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => { const failed = failedRequestRef.current; if (failed && !processingRef.current) void submitText(failed.text); }} disabled={processing || !failedRequestRef.current}>Retry message</button></div>}
         <p className="overview-chat-hint">Enter to send · External actions remain approval-gated</p>
       </div>
     </aside>
