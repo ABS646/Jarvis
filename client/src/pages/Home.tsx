@@ -619,7 +619,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
        <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
        <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with ElevenLabs?\\n\\nText: ${characters.toLocaleString()} characters\\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\\n\\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with ElevenLabs?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
        }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
@@ -1320,7 +1320,6 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const latestRequestText = chatMessageText(outgoingMessages[outgoingMessages.length - 1]?.content ?? "");
       const canStream = submittedAttachments.length === 0;
       console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length, transport: canStream ? "sse" : "trpc" });
       if (canStream) {
@@ -1347,7 +1346,7 @@ export default function Home() {
         let buffer = "";
         let streamCompleted = false;
         const applyEvent = (rawEvent: string) => {
-          const data = rawEvent.split("\\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\\n");
+          const data = rawEvent.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
           if (!data) return;
           const event = JSON.parse(data) as { type: string; status?: "thinking" | "working"; text?: string; message?: string; step?: ChatProgressStep };
           if (event.type === "status") {
@@ -1372,8 +1371,8 @@ export default function Home() {
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, "\\n");
-          const events = buffer.split("\\n\\n");
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          const events = buffer.split("\n\n");
           buffer = events.pop() ?? "";
           for (const rawEvent of events) applyEvent(rawEvent);
         }
