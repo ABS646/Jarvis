@@ -150,6 +150,7 @@ export default function LeadHunter() {
     const business = `${lead.name} ${lead.category}`.toLowerCase();
     const matches: Array<{ terms: string[]; label: string; url: string }> = [
       { terms: ["sushi", "japanese restaurant"], label: "Sushi Point", url: "https://sushipoint-dutugnzp.manus.space" },
+      { terms: ["al basha", "shawarma", "levantine", "arabic restaurant"], label: "Al Basha", url: "https://albasha-pdzm3esl.manus.space" },
       { terms: ["restaurant", "food", "cafe", "catering", "bakery", "dining", "eatery", "grill"], label: "Danat Food", url: "https://danatfood-wvuedjkp.manus.space" },
       { terms: ["spa", "salon", "beauty", "wellness", "massage", "skincare"], label: "Velara Spa", url: "https://velaraspa-apkhkssb.manus.space" },
       { terms: ["thobe", "abaya", "traditional clothing", "tailor", "menswear"], label: "Thobe Atelier", url: "https://thobeatelier-cvlg7zk9.manus.space" },
