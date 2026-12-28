@@ -6,8 +6,8 @@ import { selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
 import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { searchKnowledgeChunks } from "./db";
 import { executeAgentTool } from "./agent-tools";
+import { reserveChatRequest } from "./chat-rate-limit";
 
-const streamRequestsByUser = new Map<number, number[]>();
 const streamInput = z.object({
   requestId: z.string().uuid(),
   brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
@@ -43,14 +43,10 @@ export function registerChatStreamRoute(app: Express) {
         res.status(401).json({ error: "Your session has expired. Please sign in again." });
         return;
       }
-      const now = Date.now();
-      const recent = (streamRequestsByUser.get(context.user.id) ?? []).filter(timestamp => now - timestamp < 60_000);
-      if (recent.length >= 12) {
+      if (!reserveChatRequest(context.user.id)) {
         res.status(429).json({ error: "Too many chat requests. Please wait a minute and try again." });
         return;
       }
-      recent.push(now);
-      streamRequestsByUser.set(context.user.id, recent);
 
       let selection;
       try {
