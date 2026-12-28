@@ -1118,3 +1118,21 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
   .mobile-bottom-nav { padding-top:4px; padding-bottom:4px; }
   .mobile-bottom-nav button { flex-direction:row; }
 }
+
+
+.ai-message-markdown { min-width:0; color:inherit; font-size:inherit; line-height:1.65; overflow-wrap:anywhere; }
+.ai-message-markdown > :first-child { margin-top:0; }
+.ai-message-markdown > :last-child { margin-bottom:0; }
+.ai-message-markdown p,.ai-message-markdown ul,.ai-message-markdown ol,.ai-message-markdown pre,.ai-message-markdown blockquote { margin:.55em 0; }
+.ai-message-markdown pre { max-width:100%; overflow-x:auto; border:1px solid rgba(85,170,220,.2); border-radius:12px; padding:12px; background:#030b1b; }
+.ai-message-markdown code { overflow-wrap:anywhere; }
+.ai-message-markdown h1,.ai-message-markdown h2,.ai-message-markdown h3 { margin:.8em 0 .35em; font-size:1.08em; font-weight:700; }
+@media (max-width:760px) {
+  .jarvis-full-chat { min-height:calc(100dvh - 138px); }
+  .ai-conversation { min-height:calc(100dvh - 155px); }
+  .jarvis-full-chat-messages { min-height:34dvh; max-height:calc(100dvh - 310px); padding:12px 2px; }
+  .jarvis-full-chat-composer { position:sticky; bottom:72px; z-index:8; padding:9px; }
+  .ai-attachments { max-width:100%; overflow-x:auto; }
+  .ai-composer-footer { flex-wrap:wrap; gap:8px; }
+  .jarvis-chat-actions .adaptive-intelligence-label { display:none; }
+}
