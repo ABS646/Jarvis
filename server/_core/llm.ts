@@ -636,7 +636,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
   let completed = false;
   const toolCalls = new Map<number, ToolCall>();
   const processEvent = (event: string): LLMStreamEvent[] => {
-    const data = event.split("\\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\\n");
+    const data = event.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
     if (!data || data === "[DONE]") return [];
     let parsed: { choices?: Array<{ delta?: { content?: string | Array<{ type?: string; text?: string }>; tool_calls?: Array<{ index: number; id?: string; type?: "function"; function?: { name?: string; arguments?: string } }> } }>; usage?: InvokeResult["usage"] };
     try { parsed = JSON.parse(data) as typeof parsed; } catch { return []; }
@@ -672,7 +672,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\\n\\n");
+      const events = buffer.split("\n\n");
       buffer = events.pop() ?? "";
       for (const event of events) {
         for (const item of processEvent(event)) yield item;
