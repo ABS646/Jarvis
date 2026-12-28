@@ -1330,7 +1330,7 @@ export default function Home() {
       if (canStream) {
         let streamedText = "";
         let firstVisibleWordLogged = false;
-        chatHistoryRef.current = [...nextMessages, { role: "assistant", content: "" }].slice(-24);
+        chatHistoryRef.current = [...nextMessages, { role: "assistant" as const, content: "" }].slice(-24);
         setChatHistory(chatHistoryRef.current);
         const token = window.localStorage.getItem("jarvis-supabase-access-token");
         const streamResponse = await fetch("/api/assistant/chat-stream", {
