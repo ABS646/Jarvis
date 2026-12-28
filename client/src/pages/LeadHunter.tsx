@@ -146,8 +146,31 @@ export default function LeadHunter() {
     j => j.city.toLowerCase() === city.toLowerCase() && j.country.toLowerCase() === country.toLowerCase() && j.category === category,
   );
 
-  const draft = (lead: Lead) =>
-    `Hello ${lead.name}, I came across your business in ${lead.city}. I help businesses improve their online presence with professional websites and AI customer-support assistants. Would you be open to seeing a short example of what this could look like for your business? If this isn't relevant, no worries and I won't follow up.`;
+  const getPortfolioSample = (lead: Lead): { label: string; url: string } | null => {
+    const business = `${lead.name} ${lead.category}`.toLowerCase();
+    const matches: Array<{ terms: string[]; label: string; url: string }> = [
+      { terms: ["sushi", "japanese restaurant"], label: "Sushi Point", url: "https://sushipoint-dutugnzp.manus.space" },
+      { terms: ["restaurant", "food", "cafe", "catering", "bakery", "dining", "eatery", "grill"], label: "Danat Food", url: "https://danatfood-wvuedjkp.manus.space" },
+      { terms: ["spa", "salon", "beauty", "wellness", "massage", "skincare"], label: "Velara Spa", url: "https://velaraspa-apkhkssb.manus.space" },
+      { terms: ["thobe", "abaya", "traditional clothing", "tailor", "menswear"], label: "Thobe Atelier", url: "https://thobeatelier-cvlg7zk9.manus.space" },
+      { terms: ["jewellery", "jewelry", "accessories", "watch", "pandora"], label: "Pandora", url: "https://pandora-kybhmlsg.manus.space" },
+      { terms: ["real estate", "property", "estate agent", "realtor", "housing"], label: "Footy Homes", url: "https://footyhomes-vnv3ue9o.manus.space" },
+      { terms: ["fashion", "clothing", "apparel", "boutique", "garment"], label: "Ozoza Fashion", url: "https://ozozafashionimproved.vercel.app" },
+      { terms: ["software", "technology", "tech", "saas", "it services", "dashboard"], label: "J.A.R.V.I.S Dashboard", url: "https://jarvisdash-yqasfxkt.manus.space" },
+    ];
+    const match = matches.find(sample => sample.terms.some(term => business.includes(term)));
+    if (match) return { label: match.label, url: match.url };
+    if (/restaurant|food|cafe|eatery|dining|grill/i.test(business)) {
+      return { label: "Al Basha", url: "https://albasha-pdzm3esl.manus.space" };
+    }
+    return null;
+  };
+
+  const draft = (lead: Lead) => {
+    const sample = getPortfolioSample(lead);
+    const sampleLine = sample ? ` Relevant example: ${sample.label} — ${sample.url}.` : "";
+    return `Hello ${lead.name}, I came across your business in ${lead.city}. I help businesses improve their online presence with professional websites and AI customer-support assistants.${sampleLine} Would you be open to seeing how a similar approach could work for your business? If this isn't relevant, no worries; let me know and I won't follow up.`;
+  };
 
   const copy = async (text: string) => {
     try {
