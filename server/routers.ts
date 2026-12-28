@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { getLLMProviderStatus, invokeLLM } from "./_core/llm";
+import { getLLMProviderStatus, invokeLLM, type Message } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
 import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRun, getAgentRun, listAgentRuns, listAgentRunSteps, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, updateAgentRun, updateAgentRunStep, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
@@ -295,12 +295,12 @@ export const appRouter = router({
           { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
         ];
-        const chatMessages = [
+        const chatMessages: Message[] = [
           { role: "system" as const, content: "Gmail tool policy: use gmail.search_messages and gmail.get_message for real inbox information when relevant. If Gmail is not connected or a tool errors, explain the actual error. Never pretend you searched or read mail if you did not. You may draft email text in chat, but sending or replying requires the existing explicit approval workflow; do not call any unapproved send operation." },
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
         ];
-        const result = await invokeLLM({
+        let result = await invokeLLM({
           billingUserId: ctx.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           ...(latestUserMessage && Array.isArray(latestUserMessage.content) && latestUserMessage.content.some(part => part.type === "video_url")
