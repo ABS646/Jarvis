@@ -21,6 +21,7 @@ import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { normalizeSceneDurations } from "./video-pipeline";
 import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
+import { reserveChatRequest } from "./chat-rate-limit";
 
 
 function estimateOpenRouterVideoCost(
@@ -119,8 +120,6 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
     throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Audio transcription failed." });
   }
 }
-const chatRequestsByUser = new Map<number, number[]>();
-
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
   z.object({
@@ -239,13 +238,9 @@ export const appRouter = router({
         const logTiming = (stage: string, startedAt: number, extra: Record<string, unknown> = {}) => {
           console.info("[JARVIS chat timing]", { requestId, stage, durationMs: Date.now() - startedAt, totalMs: Date.now() - requestStartedAt, ...extra });
         };
-        const now = Date.now();
-        const recent = (chatRequestsByUser.get(ctx.user.id) || []).filter(timestamp => now - timestamp < 60_000);
-        if (recent.length >= 12) {
+        if (!reserveChatRequest(ctx.user.id)) {
           throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many chat requests. Please wait a minute and try again." });
         }
-        recent.push(now);
-        chatRequestsByUser.set(ctx.user.id, recent);
         let selection;
         try {
           selection = selectJarvisBrain(input.brain as JarvisBrain, input.messages);
