@@ -3,6 +3,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
+import { registerChatStreamRoute } from "./chat-stream";
 import { createContext } from "./_core/context";
 import { processNextBackgroundJob } from "./worker";
 import { serveStatic } from "./_core/static";
@@ -20,6 +21,8 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+
+  registerChatStreamRoute(app);
 
   const runScheduledWorker = async (req: express.Request, res: express.Response) => {
     try {
