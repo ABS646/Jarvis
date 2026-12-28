@@ -1226,8 +1226,12 @@ export default function Home() {
   const submitText = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || processingRef.current) return;
+    const requestId = crypto.randomUUID();
+    const sendStartedAt = performance.now();
     processingRef.current = true;
     setProcessing(true);
+    setChatStatus("thinking");
+    setChatSteps([]);
     setChatError("");
     setHistory(prev => [trimmed, ...prev].slice(0, 5));
     const submittedAttachments = attachments;
@@ -1316,18 +1320,14 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      const requestId = crypto.randomUUID();
-      const sendStartedAt = performance.now();
       const latestRequestText = chatMessageText(outgoingMessages[outgoingMessages.length - 1]?.content ?? "");
-      const canStream = submittedAttachments.length === 0 && !/\\b(gmail|inbox|email|mailbox|search messages|read email)\\b/i.test(latestRequestText);
+      const canStream = submittedAttachments.length === 0;
       console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length, transport: canStream ? "sse" : "trpc" });
       if (canStream) {
         let streamedText = "";
         let firstVisibleWordLogged = false;
         chatHistoryRef.current = [...nextMessages, { role: "assistant", content: "" }].slice(-24);
         setChatHistory(chatHistoryRef.current);
-        setChatStatus("thinking");
-        setChatSteps([]);
         const token = window.localStorage.getItem("jarvis-supabase-access-token");
         const streamResponse = await fetch("/api/assistant/chat-stream", {
           method: "POST",
@@ -1521,7 +1521,7 @@ export default function Home() {
         <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
-          {processing && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
+          {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
         <div className="ai-composer jarvis-full-chat-composer">
           <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images, documents, audio or video</span>}</div>
