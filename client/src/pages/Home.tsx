@@ -848,7 +848,7 @@ export default function Home() {
     if (!viewport || !stickToLatestRef.current) return;
     viewport.scrollTop = viewport.scrollHeight;
     setShowJumpToLatest(false);
-  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId]);
+  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId, workflowTasksQuery.data, approvalsQuery.data]);
 
   const handleChatScroll = () => {
     const viewport = chatMessagesRef.current;
