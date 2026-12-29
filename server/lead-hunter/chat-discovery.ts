@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { getDb, createActivityEvent } from "../db";
 import { scoreLead } from "./scoring";
+import { readJsonResponse } from "./http";
 
 export type RestaurantLeadMarket = { city: string; country: string };
 
@@ -19,8 +20,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
       headers: { "User-Agent": "JARVIS-LeadHunter/1.0", "Accept-Language": "en,ar;q=0.9" },
       signal: AbortSignal.timeout(8000),
     });
-    if (!geoResponse.ok) throw new Error("Location lookup failed for " + market.city + ", " + market.country + " (HTTP " + geoResponse.status + ").");
-    const geo = await geoResponse.json() as Array<{ boundingbox?: string[] }>;
+    const geo = await readJsonResponse<Array<{ boundingbox?: string[] }>>(geoResponse, "Location lookup for " + market.city + ", " + market.country);
     const bounds = geo[0]?.boundingbox?.map(Number);
     if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
       results.push({ city: market.city, country: market.country, found: 0, saved: 0 });
@@ -35,8 +35,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
       body: new URLSearchParams({ data: query }),
       signal: AbortSignal.timeout(22000),
     });
-    if (!response.ok) throw new Error("Restaurant map search failed for " + market.city + " (HTTP " + response.status + ").");
-    const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
+    const payload = await readJsonResponse<{ elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> }>(response, "Restaurant map search for " + market.city);
     const candidates = (payload.elements ?? []).filter(item => {
       const tags = item.tags ?? {};
       return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url &&
