@@ -144,7 +144,7 @@ export async function markGmailMessageRead(accessToken: string, id: string) {
 
 
 export async function createGmailDraft(accessToken: string, input: { to: string; subject: string; body: string }) {
-  if (!input.to || /[\r\n]/.test(input.to) || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(input.to)) {
+  if (!input.to || /[\r\n]/.test(input.to) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) {
     throw new Error("Invalid Gmail recipient.");
   }
   if (!input.subject || /[\r\n]/.test(input.subject)) throw new Error("Invalid Gmail subject.");
