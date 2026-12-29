@@ -24,14 +24,7 @@
     },
     {
       "path": "/api/scheduled/worker",
-      "schedule": "*/15 * * * *"
+      "schedule": "15 8 * * *"
     }
-  ],
-  "schedules": {
-    "agent-worker": {
-      "schedule": "*/15 * * * *",
-      "path": "/api/scheduled/worker",
-      "requestMethod": "GET"
-    }
-  }
+  ]
 }
