@@ -61,15 +61,19 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
       });
       if (!scored.qualified) continue;
       const normalizedName = tags.name.trim().toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ");
+      // Keep chat discovery compatible with the original lead_prospects table.
+      // The extra contact_page / qualification_reason / normalized_name columns
+      // are added by a later migration and may not exist in every production DB yet.
       const inserted = await db.execute(sql`
         INSERT INTO lead_prospects (
-          user_id, source_key, name, category, city, country, website, phone, email, contact_page,
-          source_url, score, status, qualification_reason, normalized_name, notes
+          user_id, source_key, name, category, city, country, website, phone, email,
+          source_url, score, status, notes
         ) VALUES (
-          ${userId}, ${sourceKey}, ${tags.name}, ${tags.amenity === "cafe" ? "Restaurant · cafe" : "Restaurant · restaurant"},
-          ${market.city}, ${market.country}, NULL, ${phone}, ${email}, NULL, ${sourceUrl},
-          ${scored.score}, 'discovered', ${scored.reasons.join("; ")}, ${normalizedName},
-          ${"Discovered via OpenStreetMap. No website tag was present. Public-facing language hint: " + languageHint + ". Verify from the business's own public pages before outreach."}
+          ${userId}, ${sourceKey}, ${tags.name.slice(0, 255)}, ${tags.amenity === "cafe" ? "Restaurant · cafe" : "Restaurant · restaurant"},
+          ${market.city.slice(0, 120)}, ${market.country.slice(0, 80)}, NULL,
+          ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null},
+          ${sourceUrl}, ${scored.score}, 'discovered',
+          ${"Discovered via OpenStreetMap. No website tag was present. Public-facing language hint: " + languageHint + ". Verify from the business's own public pages before outreach. Qualification: " + scored.reasons.join("; ")}
         )
         ON CONFLICT (user_id, source_key) DO NOTHING
         RETURNING id
