@@ -73,9 +73,9 @@ export async function processOwnerGmailInbox(userId: number, maxMessages = MAX_M
   if (!db) throw new Error("Database unavailable; Gmail daily send limit cannot be checked.");
   const dailyCount = await db.execute(sql`
     SELECT COUNT(*)::int AS count FROM activity_events
-    WHERE user_id = ${userId}
+    WHERE "userId" = ${userId}
       AND message LIKE 'J.A.R.V.I.S replied to a routine email%'
-      AND created_at >= CURRENT_DATE
+      AND "createdAt" >= CURRENT_DATE
   `);
   const sentToday = Number((dailyCount.rows?.[0] as { count?: number | string } | undefined)?.count ?? 0);
   let sent = 0;
