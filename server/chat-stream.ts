@@ -107,11 +107,11 @@ export function registerChatStreamRoute(app: Express) {
       const normalizedText = latestText.toLowerCase();
       const hasEmailIntent = /\b(email|emails|gmail|inbox|mail)\b/.test(normalizedText);
       const isSearchIntent = hasEmailIntent && /\b(search|find|check|read|show|summari[sz]e|unread|latest)\b/.test(normalizedText);
-      const isDraftIntent = /\b(create|save|make|prepare)\b/.test(normalizedText) && /\b(draft|email)\b/.test(normalizedText);
-      const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestText);
-      const hasSubject = /\bsubject\\s*:/i.test(latestText);
-      const hasBody = /\b(body|message)\\s*:/i.test(latestText);
-      const isSendIntent = /\b(send|email)\b/.test(normalizedText) && hasRecipient && hasSubject && hasBody;
+      const isDraftIntent = /\b(draft|create|save|make|prepare)\b/.test(normalizedText) && /\b(draft|email)\b/.test(normalizedText);
+      const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(latestText);
+      const hasSubject = /\bsubject\s*:/i.test(latestText);
+      const hasBody = /\b(body|message)\s*:/i.test(latestText);
+      const isSendIntent = /\bsend\b/.test(normalizedText) && hasRecipient && hasSubject && hasBody;
       const selectedTool = isSendIntent ? "gmail.send_message"
         : isDraftIntent && hasRecipient && hasSubject && hasBody ? "gmail.create_draft"
         : isSearchIntent ? "gmail.search_messages" : undefined;
