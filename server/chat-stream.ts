@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createContext } from "./_core/context";
 import { selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
 import { streamLLM, type Message, type ToolCall } from "./_core/llm";
-import { searchKnowledgeChunks } from "./db";
+import { createApprovalRequest, searchKnowledgeChunks } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 
@@ -94,12 +94,29 @@ export function registerChatStreamRoute(app: Express) {
       const gmailChatTools = [
         { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
+        { type: "function" as const, function: { name: "gmail.create_draft", description: "Save a draft in Gmail Drafts. This does not send. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
+        { type: "function" as const, function: { name: "gmail.send_message", description: "Request owner approval to send an email. Never send directly. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
+        { type: "function" as const, function: { name: "gmail.reply_message", description: "Request owner approval to reply to a Gmail message. Never send directly. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
       ];
       const messages: Message[] = [
-        { role: "system", content: "Gmail tool policy: use gmail.search_messages and gmail.get_message for real inbox information when relevant. If Gmail is not connected or a tool errors, explain the actual error. Never pretend you searched or read mail if you did not. You may draft email text in chat, but sending or replying requires the existing explicit approval workflow; do not call any unapproved send operation." },
+        { role: "system", content: "Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and requesting approval to send or reply. Use the tools for real Gmail actions instead of claiming Gmail is inaccessible. Draft creation saves to Gmail Drafts but does not send. Sending and replying must only create an Approval Center request containing the exact recipient and full message; never call Gmail send APIs from this chat. If a tool returns an error, report that actual error without claiming the action succeeded. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
         ...input.messages,
       ];
+      const latestText = latestUser?.content ?? "";
+      const normalizedText = latestText.toLowerCase();
+      const hasEmailIntent = /\\b(email|emails|gmail|inbox|mail)\\b/.test(normalizedText);
+      const isSearchIntent = hasEmailIntent && /\\b(search|find|check|read|show|summari[sz]e|unread|latest)\\b/.test(normalizedText);
+      const isDraftIntent = /\\b(create|save|make|prepare)\\b/.test(normalizedText) && /\\b(draft|email)\\b/.test(normalizedText);
+      const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestText);
+      const hasSubject = /\\bsubject\\s*:/i.test(latestText);
+      const hasBody = /\\b(body|message)\\s*:/i.test(latestText);
+      const isSendIntent = /\\b(send|email)\\b/.test(normalizedText) && hasRecipient && hasSubject && hasBody;
+      const selectedTool = isSendIntent ? "gmail.send_message"
+        : isDraftIntent && hasRecipient && hasSubject && hasBody ? "gmail.create_draft"
+        : isSearchIntent ? "gmail.search_messages" : undefined;
+      const toolChoice = selectedTool ? { name: selectedTool } as const : "auto" as const;
+      if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, model: selection.model ?? "configured-economy" });
       let finished = false;
       for (let round = 0; round < 5; round++) {
         const toolCalls: ToolCall[] = [];
@@ -109,7 +126,7 @@ export function registerChatStreamRoute(app: Express) {
           ...(selection.model ? { model: selection.model } : {}),
           messages,
           tools: gmailChatTools,
-          toolChoice: "auto",
+          toolChoice,
           reasoning: { enabled: false },
           maxTokens: 1800,
         })) {
@@ -125,8 +142,8 @@ export function registerChatStreamRoute(app: Express) {
         if (!toolCalls.length) break;
         messages.push({ role: "assistant", content: "", tool_calls: toolCalls });
         const results = await Promise.all(toolCalls.map(async call => {
-          const allowed = call.function.name === "gmail.search_messages" || call.function.name === "gmail.get_message";
-          const title = call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : "Reading Gmail message";
+          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message"].includes(call.function.name);
+          const title = call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
           writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: allowed ? title : "Blocked unapproved tool action", status: "running" } });
           if (!allowed) {
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: "Blocked unapproved tool action", status: "failed" } });
@@ -134,6 +151,20 @@ export function registerChatStreamRoute(app: Express) {
           }
           try {
             const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+            if (call.function.name === "gmail.send_message" || call.function.name === "gmail.reply_message") {
+              const recipient = call.function.name === "gmail.send_message" ? String(args.to ?? "") : "reply to selected message";
+              const subject = call.function.name === "gmail.send_message" ? String(args.subject ?? "") : "Gmail reply";
+              const approval = await createApprovalRequest({
+                userId: context.user!.id,
+                action: (call.function.name === "gmail.send_message" ? "Approve Gmail send: " : "Approve Gmail reply: ") + (recipient || subject).slice(0, 120),
+                detail: JSON.stringify({ kind: "gmail_chat", toolName: call.function.name, input: args }),
+                tag: "gmail_chat",
+                risk: "sensitive",
+                idempotencyKey: `gmail-chat:${requestId}:${call.id}`,
+              });
+              writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: "Approval request created", status: "completed" } });
+              return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, recipient, subject, message: approval.status === "approved" ? "Approval recorded; action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Waiting for owner approval. Nothing has been sent." }) };
+            }
             const output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title, status: "completed" } });
             return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify(output) };
