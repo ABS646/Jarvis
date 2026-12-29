@@ -56,6 +56,22 @@ export async function processNextBackgroundJob() {
       const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
       const market = campaign.markets[campaign.marketIndex];
+      // Publish the active market before the network lookup so chat never leaves
+      // a queued campaign looking frozen while the worker is searching.
+      await updateWorkflowTask(campaign.taskId, job.userId, {
+        status: "running",
+        progress: Math.min(99, Math.round((campaign.marketIndex / campaign.markets.length) * 100)),
+        detail: JSON.stringify({
+          requestedMaximum: campaign.remaining + campaign.totalSaved,
+          totalSaved: campaign.totalSaved,
+          remainingCapacity: campaign.remaining,
+          completedMarkets: campaign.marketIndex,
+          totalMarkets: campaign.markets.length,
+          activeMarket: market,
+          leads: campaign.leads ?? [],
+          status: "searching",
+        }),
+      });
       const batch = await discoverRestaurantLeads(job.userId, [market], Math.min(campaign.remaining, 75));
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
@@ -94,7 +110,6 @@ export async function processNextBackgroundJob() {
         kind: "lead_hunter_campaign",
         payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, leads }),
         idempotencyKey: `lead-hunter:${campaign.requestId}:${nextIndex}`,
-        runAfter: new Date(Date.now() + 1000),
       });
       return { status: "batch_succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex, totalMarkets: campaign.markets.length } };
     } else if (job.kind === "n8n_webhook") {
