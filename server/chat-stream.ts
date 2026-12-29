@@ -182,21 +182,11 @@ export function registerChatStreamRoute(app: Express) {
             }
             let output: unknown;
                         if (call.function.name === "leads.discover_restaurants") {
-                          const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
+              const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
               output = await discoverRestaurantLeads(context.user!.id, parsed.markets, parsed.limit);
-                          const caller = appRouter.createCaller(context);
-                          let remaining = parsed.limit;
-                          const markets: Array<{ city: string; country: string; found: number; saved: number }> = [];
-                          for (const market of parsed.markets) {
-                            if (remaining < 5) break;
-                            const result = await caller.leads.discover({ city: market.city, country: market.country, category: "amenity", limit: Math.min(100, remaining) });
-                            remaining = Math.max(0, remaining - result.saved);
-                            markets.push({ city: market.city, country: market.country, found: result.found, saved: result.saved });
-                          }
-                          output = { requestedMaximum: parsed.limit, totalSaved: parsed.limit - remaining, remainingCapacity: remaining, source: "OpenStreetMap / Overpass", markets, note: "Saved to existing Lead Hunter. No outreach was sent." };
-                        } else {
-                          output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
-                        }
+            } else {
+              output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
+            }
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title, status: "completed" } });
             return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify(output) };
           } catch (error) {
