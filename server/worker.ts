@@ -62,7 +62,7 @@ export async function processNextBackgroundJob() {
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 500);
       for (const lead of batch.leads ?? []) {
         if (!lead.email) continue;
-        const arabic = /[\\u0600-\\u06FF]/.test(lead.name);
+        const arabic = /[\u0600-\u06FF]/.test(lead.name);
         const subject = arabic ? "اقتراح لتطوير حضور نشاطكم على الإنترنت" : "A website and AI assistant idea for your restaurant";
         const body = arabic
           ? `مرحباً ${lead.name}،\n\nوجدنا نشاطكم ${lead.name} ضمن دليل الأعمال العام في ${lead.city}، ولم يظهر لنا موقع إلكتروني رسمي مرتبط به.\n\nنساعد المطاعم على إنشاء مواقع سريعة ومتوافقة مع الهواتف، ويمكن إضافة مساعد ذكاء اصطناعي للرد على أسئلة العملاء ومساعدتهم في معرفة الخدمات وساعات العمل.\n\nهل ترغبون في الاطلاع على تصور مختصر دون أي التزام؟\n\nمع التحية،\nفريق J.A.R.V.I.S`
