@@ -310,6 +310,25 @@ export const appRouter = router({
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
         ];
+        const latestUserText = typeof latestContent === "string"
+          ? latestContent
+          : Array.isArray(latestContent)
+            ? latestContent.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join(" ")
+            : "";
+        const normalizedLatestUserText = latestUserText.toLowerCase();
+        const explicitGmailSearch = /\\b(gmail|inbox|email|emails|mailbox)\\b/.test(normalizedLatestUserText)
+          && /\\b(search|find|look for|check|read|show|summari[sz]e|latest|unread)\\b/.test(normalizedLatestUserText);
+        const explicitGmailSend = /\\b(send|email|write and send)\\b/.test(normalizedLatestUserText)
+          && /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestUserText)
+          && /\\b(subject|subj:)\\b/i.test(latestUserText)
+          && /\\b(body|message|say|write)\\b/i.test(normalizedLatestUserText);
+        const selectedGmailTool = explicitGmailSend
+          ? "gmail.send_message"
+          : explicitGmailSearch ? "gmail.search_messages" : undefined;
+        const chatToolChoice = selectedGmailTool ? { name: selectedGmailTool } as const : "auto" as const;
+        if (selectedGmailTool) {
+          console.info("[JARVIS chat tools]", { requestId, selectedTool: selectedGmailTool, reason: "explicit Gmail intent" });
+        }
         const firstModelStartedAt = Date.now();
         let result = await invokeLLM({
           requestId,
