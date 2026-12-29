@@ -7,7 +7,6 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks, createWorkflowTask, queueBackgroundJob } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
-import { discoverRestaurantLeads } from "./lead-hunter/chat-discovery";
 
 const streamInput = z.object({
   requestId: z.string().uuid(),
