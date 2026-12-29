@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createWorkflowTaskFromAgentStep, getServiceConnectionByProvider, listWorkflowTasks, searchKnowledgeChunks, updateServiceConnectionTokens } from "./db";
 import { decryptSecret, encryptSecret } from "./connectors";
-import { getGmailMessage, listGmailMessages, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
+import { createGmailDraft, getGmailMessage, listGmailMessages, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { extractPublicPageMarkdown } from "./cloudflare-browser";
 import { assertOutboundEnabled } from "./outbound-gate";
 
@@ -139,6 +139,16 @@ export const agentToolRegistry = {
     },
   },
 
+  "gmail.create_draft": {
+    description: "Create a saved draft in the authenticated user's Gmail Drafts folder. This does not send the email. Input: {to:string,subject:string,body:string}.",
+    approval: "not_required",
+    validate: (input: unknown) => gmailSendInput.parse(input),
+    execute: async (input: Record<string, unknown>, context: AgentToolContext) => {
+      const token = await connectedAccessToken("gmail", context.userId);
+      const result = await createGmailDraft(token, { to: String(input.to), subject: String(input.subject), body: String(input.body) });
+      return { created: true, draftId: result.id, messageId: result.message?.id, threadId: result.message?.threadId, recipient: input.to, subject: input.subject, status: "saved_in_gmail_drafts" };
+    },
+  },
   "gmail.reply_message": {
     description: "Reply to an existing Gmail message in its original thread. Input: {messageId:string,body:string}. Always requires explicit approval.",
     approval: "required",

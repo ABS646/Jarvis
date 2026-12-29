@@ -143,6 +143,24 @@ export async function markGmailMessageRead(accessToken: string, id: string) {
 }
 
 
+export async function createGmailDraft(accessToken: string, input: { to: string; subject: string; body: string }) {
+  if (!input.to || /[\r\n]/.test(input.to) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) {
+    throw new Error("Invalid Gmail recipient.");
+  }
+  if (!input.subject || /[\r\n]/.test(input.subject)) throw new Error("Invalid Gmail subject.");
+  const headers = [
+    `To: ${input.to}`,
+    `Subject: ${input.subject}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+  ];
+  const raw = Buffer.from(`${headers.join("\r\n")}\r\n\r\n${input.body}`, "utf8").toString("base64url");
+  return gmailRequest<{ id: string; message?: { id?: string; threadId?: string } }>(accessToken, "drafts", {
+    method: "POST",
+    body: JSON.stringify({ message: { raw } }),
+  });
+}
+
 export async function sendGmailMessage(accessToken: string, input: { to: string; subject: string; body: string }) {
   if (!input.to || /[\r\n]/.test(input.to) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) {
     throw new Error("Invalid Gmail recipient.");
