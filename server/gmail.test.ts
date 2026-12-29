@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGmailDraft, getGmailMessage, listGmailMessages } from "./gmail";
+import { createGmailDraft, encodeSubject, getGmailMessage, listGmailMessages } from "./gmail";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,5 +55,27 @@ describe("Gmail API adapters", () => {
     expect(decoded).toContain("To: recipient@example.com");
     expect(decoded).toContain("Subject: J.A.R.V.I.S draft test");
     expect(decoded).toContain("This is a test draft. It must not be sent.");
+  });
+});
+
+describe("Gmail MIME handling", () => {
+  it("extracts readable text from HTML-only messages", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: "html-message", threadId: "html-thread",
+      payload: { mimeType: "text/html", body: { data: Buffer.from("<html><style>.x{}</style><p>Hello &amp; welcome</p><p>مرحبا</p></html>").toString("base64url") } },
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const message = await getGmailMessage("test-access-token", "html-message");
+    expect(message.body).toContain("Hello & welcome");
+    expect(message.body).toContain("مرحبا");
+    expect(message.body).not.toContain("<p>");
+  });
+
+  it("MIME-encodes non-ASCII subjects while leaving ASCII unchanged", () => {
+    expect(encodeSubject("Project update")).toBe("Project update");
+    const encoded = encodeSubject("تحديث المشروع");
+    expect(encoded.startsWith("=?UTF-8?B?")).toBe(true);
+    const firstWord = encoded.match(/=\?UTF-8\?B\?([^?]+)\?=/)?.[1] ?? "";
+    expect(Buffer.from(firstWord, "base64").toString("utf8")).toBe("تحديث المشروع");
   });
 });

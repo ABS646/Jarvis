@@ -843,12 +843,17 @@ export default function Home() {
   const [chatMoreOpen, setChatMoreOpen] = useState(false);
 
 
+  // Opening the chat screen or switching chats always starts at the newest message.
+  useLayoutEffect(() => {
+    stickToLatestRef.current = true;
+  }, [view, commandTool, currentChatId]);
+
   useLayoutEffect(() => {
     const viewport = chatMessagesRef.current;
     if (!viewport || !stickToLatestRef.current) return;
     viewport.scrollTop = viewport.scrollHeight;
     setShowJumpToLatest(false);
-  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId, workflowTasksQuery.data, approvalsQuery.data]);
+  }, [view, commandTool, currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId, workflowTasksQuery.data, approvalsQuery.data]);
 
   const handleChatScroll = () => {
     const viewport = chatMessagesRef.current;
@@ -890,6 +895,9 @@ export default function Home() {
 
   useEffect(() => {
     if (auth.user && !chatSessionsHydrated.current) return;
+    // Do not write to the database for every streamed token; save when the reply is done.
+    const last = chatHistory[chatHistory.length - 1];
+    if (processing && last?.role === "assistant" && chatMessageText(last.content)) return;
     const firstUserMessage = chatMessageText(chatHistory.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "") || "New command session";
     const existing = chatSessions.find(session => session.id === currentChatId);
     const title = existing?.title === "New command session" || !existing ? firstUserMessage.slice(0, 46) : existing.title;
@@ -902,7 +910,7 @@ export default function Home() {
       return limited;
     });
     if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: persistedMessages, archived: Boolean(session.archived) });
-  }, [chatHistory, currentChatId, auth.user]);
+  }, [chatHistory, currentChatId, auth.user, processing]);
 
   useEffect(() => {
     setConnections(previous => previous.map(connection => {
@@ -1083,6 +1091,7 @@ export default function Home() {
   };
 
   const startNewChat = () => {
+    if (processingRef.current) { flash("Please wait", "J.A.R.V.I.S is still replying."); return; }
     stickToLatestRef.current = true;
     setShowJumpToLatest(false);
     const id = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1096,6 +1105,7 @@ export default function Home() {
   };
 
   const openChat = (session: ChatSession) => {
+    if (processingRef.current) { flash("Please wait", "J.A.R.V.I.S is still replying."); return; }
     stickToLatestRef.current = true;
     setShowJumpToLatest(false);
     window.sessionStorage.setItem("jarvis-active-chat-id", session.id);
@@ -1109,6 +1119,7 @@ export default function Home() {
   };
 
   const archiveChat = (session: ChatSession) => {
+    if (processingRef.current) { flash("Please wait", "J.A.R.V.I.S is still replying."); return; }
     const archived = !session.archived;
     const nextSessions = chatSessions.map(item => item.id === session.id ? { ...item, archived, updatedAt: Date.now() } : item);
     setChatSessions(nextSessions);
@@ -1123,6 +1134,7 @@ export default function Home() {
   };
 
   const deleteChat = (session: ChatSession) => {
+    if (processingRef.current) { flash("Please wait", "J.A.R.V.I.S is still replying."); return; }
     const nextSessions = chatSessions.filter(item => item.id !== session.id);
     setChatSessions(nextSessions);
     window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
@@ -1407,6 +1419,10 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
+      // The server limits message length; an empty or very long old reply must not block the chat.
+      const safeMessages = outgoingMessages
+        .filter(message => typeof message.content !== "string" || message.content.trim())
+        .map(message => ({ role: message.role, content: typeof message.content === "string" ? message.content.slice(0, 6000) : message.content }));
       const canStream = submittedAttachments.length === 0;
       console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length, transport: canStream ? "sse" : "trpc" });
       if (canStream) {
@@ -1419,7 +1435,7 @@ export default function Home() {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({ requestId, brain: "auto", messages: outgoingMessages }),
+          body: JSON.stringify({ requestId, brain: "auto", messages: safeMessages }),
           signal: AbortSignal.timeout(55_000),
         });
         if (!streamResponse.ok) {
@@ -1473,11 +1489,12 @@ export default function Home() {
         setChatStatus(null);
         setChatSteps([]);
         addLog("success", streamedText);
+        speakAssistant(streamedText);
         setLastAction("SYSTEM READY");
         flash("J.A.R.V.I.S responded", "The response was streamed as it was generated.");
         return;
       }
-      const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: outgoingMessages });
+      const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: safeMessages });
       const responseReceivedAt = performance.now();
       console.info("[JARVIS chat client]", { event: "response_received", requestId, elapsedMs: Math.round(responseReceivedAt - sendStartedAt) });
       const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
@@ -1496,6 +1513,7 @@ export default function Home() {
       setCommand(current => current.trim() === trimmed ? "" : current);
       setAttachments(current => current === submittedAttachments ? [] : current);
       addLog("success", response.message);
+      speakAssistant(response.message);
       addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
@@ -1521,7 +1539,7 @@ export default function Home() {
       processingRef.current = false;
       if (auth.user) {
         const existingSession = chatSessions.find(session => session.id === currentChatId);
-        const firstUserMessage = chatMessageText(chatHistoryRef.current.find(message => message.role === "user")?.content ?? "").replace(/\\n\\n\\[Evidence (?:staged|attached):[\\s\\S]*$/, "") || "New command session";
+        const firstUserMessage = chatMessageText(chatHistoryRef.current.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "") || "New command session";
         const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
         const persistedMessages = chatHistoryRef.current.map(message => ({ ...message, content: chatMessageText(message.content) }));
         chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
