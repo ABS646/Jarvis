@@ -1,5 +1,5 @@
 import { decryptSecret, encryptSecret } from "./connectors";
-import { addEmailOptOut, createActivityEvent, getDb, getServiceConnectionByProvider, isEmailOptedOut, listActivityEvents, updateServiceConnectionTokens } from "./db";
+import { addEmailOptOut, createActivityEvent, getDb, getServiceConnectionByProvider, isEmailOptedOut, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
 import { invokeLLM } from "./_core/llm";
 import { getOutboundKillSwitchState } from "./outbound-gate";
@@ -69,10 +69,15 @@ export async function processOwnerGmailInbox(userId: number, maxMessages = MAX_M
   const ownEmail = metadata.email?.trim().toLowerCase();
   if (!ownEmail) throw new Error("Connected Gmail identity could not be verified; auto-reply is blocked.");
 
-  const activity = await listActivityEvents(userId, 200);
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-  const sentToday = activity.filter(event => event.createdAt >= startOfDay && event.message.startsWith("J.A.R.V.I.S replied to a routine email")).length;
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable; Gmail daily send limit cannot be checked.");
+  const dailyCount = await db.execute(sql`
+    SELECT COUNT(*)::int AS count FROM activity_events
+    WHERE user_id = ${userId}
+      AND message LIKE 'J.A.R.V.I.S replied to a routine email%'
+      AND created_at >= CURRENT_DATE
+  `);
+  const sentToday = Number((dailyCount.rows?.[0] as { count?: number | string } | undefined)?.count ?? 0);
   let sent = 0;
   let escalated = 0;
   let skipped = 0;
