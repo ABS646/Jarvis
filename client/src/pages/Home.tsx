@@ -57,7 +57,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -676,6 +676,44 @@ function StatusPill({ children, tone = "online" }: { children: React.ReactNode; 
   return <span className={`status-pill ${tone}`}><span className="status-dot" />{children}</span>;
 }
 
+
+function AssistantMessageActions({ text }: { text: string }) {
+  const [notice, setNotice] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setNotice("Copied"); }
+    catch { setNotice("Copy unavailable"); }
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setNotice(""), 1600);
+  };
+  const share = async () => {
+    if (navigator.share) {
+      try { await navigator.share({ title: "J.A.R.V.I.S", text }); }
+      catch (error) { if (error instanceof Error && error.name !== "AbortError") await copy(); }
+    } else await copy();
+  };
+  const readAloud = () => {
+    if (!("speechSynthesis" in window)) { setNotice("Read aloud unavailable"); return; }
+    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text.replace(/[*#\x60_>]/g, ""));
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+  return <div className="jarvis-message-actions" aria-label="Assistant message actions">
+    <button type="button" onClick={copy}>{notice || "Copy"}</button>
+    <button type="button" onClick={share}>Share</button>
+    <button type="button" onClick={readAloud}>{speaking ? "Stop" : "Read aloud"}</button>
+  </div>;
+}
+
 export default function Home() {
   const auth = useAuth();
   const isPublicPreview = !auth.user;
@@ -786,6 +824,33 @@ export default function Home() {
   const failedRequestRef = useRef<{ text: string; messages: ChatMessage[] } | null>(null);
   const pendingActivityLogsRef = useRef<Array<{ kind: LogKind; message: string }>>([]);
   const drawerTouchStartX = useRef<number | null>(null);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
+  const stickToLatestRef = useRef(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [chatMoreOpen, setChatMoreOpen] = useState(false);
+
+
+  useLayoutEffect(() => {
+    const viewport = chatMessagesRef.current;
+    if (!viewport || !stickToLatestRef.current) return;
+    viewport.scrollTop = viewport.scrollHeight;
+    setShowJumpToLatest(false);
+  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId]);
+
+  const handleChatScroll = () => {
+    const viewport = chatMessagesRef.current;
+    if (!viewport) return;
+    const atLatest = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 88;
+    stickToLatestRef.current = atLatest;
+    setShowJumpToLatest(!atLatest);
+  };
+
+  const jumpToLatest = () => {
+    stickToLatestRef.current = true;
+    setShowJumpToLatest(false);
+    const viewport = chatMessagesRef.current;
+    viewport?.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
+  };
 
   useEffect(() => {
     setProfileName(operator.name ?? "");
@@ -1005,6 +1070,8 @@ export default function Home() {
   };
 
   const startNewChat = () => {
+    stickToLatestRef.current = true;
+    setShowJumpToLatest(false);
     const id = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     window.sessionStorage.setItem("jarvis-active-chat-id", id);
     setCurrentChatId(id);
@@ -1016,6 +1083,8 @@ export default function Home() {
   };
 
   const openChat = (session: ChatSession) => {
+    stickToLatestRef.current = true;
+    setShowJumpToLatest(false);
     window.sessionStorage.setItem("jarvis-active-chat-id", session.id);
     setCurrentChatId(session.id);
     failedRequestRef.current = null;
@@ -1391,7 +1460,6 @@ export default function Home() {
         setChatStatus(null);
         setChatSteps([]);
         addLog("success", streamedText);
-        speakAssistant(streamedText);
         setLastAction("SYSTEM READY");
         flash("J.A.R.V.I.S responded", "The response was streamed as it was generated.");
         return;
@@ -1415,7 +1483,6 @@ export default function Home() {
       setCommand(current => current.trim() === trimmed ? "" : current);
       setAttachments(current => current === submittedAttachments ? [] : current);
       addLog("success", response.message);
-      speakAssistant(response.message);
       addLog("success", "Workflow plan ready. J.A.R.V.I.S has prepared the next action for review.");
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
@@ -1520,33 +1587,35 @@ export default function Home() {
   const renderAssistantWorkspace = () => (
     <section className="workspace-page ai-page jarvis-full-chat">
       <div className="ai-conversation">
+
         <div className="ai-conversation-head jarvis-chat-topline">
           <div className="jarvis-chat-brand">
-            <button className="chat-drawer-trigger" aria-label="Open chat history and navigation" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
-            <div><span className="section-eyebrow">J.A.R.V.I.S</span><h2>{chatSessions.find(session => session.id === currentChatId)?.title || "New conversation"}</h2></div>
+            <button className="chat-drawer-trigger" aria-label="Open menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
+            <div className="jarvis-chat-heading"><span className="section-eyebrow">J.A.R.V.I.S</span><h2>{chatSessions.find(session => session.id === currentChatId)?.title || "New conversation"}</h2><span className="jarvis-online"><i /> Online</span></div>
           </div>
           <div className="jarvis-chat-actions">
             <button className="secondary-action" onClick={startNewChat}><Sparkles size={14} /><span>New chat</span></button>
-            <button className={`secondary-action ${voiceRepliesEnabled ? "selected" : ""}`} onClick={toggleVoiceReplies}>{voiceRepliesEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}<span>Voice</span></button>
-            <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button>
+            <button className="secondary-action chat-more-trigger" aria-label="More voice options" onClick={() => setChatMoreOpen(value => !value)}><MoreHorizontal size={17} /></button>
+            {chatMoreOpen && <div className="chat-more-menu"><button onClick={() => { setChatMoreOpen(false); void toggleVoiceNote(); }}><Radio size={14} /> {recordingVoiceNote ? "Stop voice note" : "Voice note"}</button><button onClick={() => { setChatMoreOpen(false); toggleVoiceCall(); }}>{voiceCallMode ? <PhoneOff size={14} /> : <Phone size={14} />}{voiceCallMode ? "End call" : "Voice call"}</button></div>}
+            <button className="chat-profile-trigger" aria-label="Open profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "AB").split(" ").map(part => part[0]).join("").slice(0, 2).toUpperCase()}</button>
           </div>
         </div>
-        <div className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}</div></div>)}
+        <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
+          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
+        {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
         <div className="ai-composer jarvis-full-chat-composer">
-          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : <span><Paperclip size={13} /> Attach images, documents, audio or video</span>}</div>
+          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : null}</div>
           <div className="ai-input-row">
-            <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
+            <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
             <input ref={attachmentInputRef} className="hidden-file-input" type="file" multiple accept="image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.log,.docx,.xlsx,.pptx" onChange={handleAttachmentSelection} />
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
-            <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)}><Send size={15} /><span>Send</span></button>
+            <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)} aria-label="Send message"><Send size={15} /></button>
           </div>
           {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => submitText(failedRequestRef.current?.text ?? command)} disabled={processing || (!failedRequestRef.current && !command.trim())}>Retry message</button></div>}
-          <div className="ai-composer-footer"><span>{voiceSupported ? "Voice input ready" : "Voice input available in supported browsers"}</span><button onClick={toggleVoiceNote}><Radio size={12} /> {recordingVoiceNote ? "Stop note" : "Voice note"}</button><button onClick={toggleVoiceCall}>{voiceCallMode ? <PhoneOff size={12} /> : <Phone size={12} />} {voiceCallMode ? "End call" : "Voice call"}</button></div>
         </div>
       </div>
     
@@ -1675,15 +1744,19 @@ export default function Home() {
     <div className={`jarvis-shell ${isPublicPreview ? "public-preview" : ""} ${view === "AI Assistant" ? "chat-focus-mode" : ""}`} onTouchStart={event => { drawerTouchStartX.current = event.touches[0]?.clientX ?? null; }} onTouchEnd={event => { const start = drawerTouchStartX.current; const end = event.changedTouches[0]?.clientX; drawerTouchStartX.current = null; if (start === null || end === undefined) return; const delta = end - start; if (start < 28 && delta > 65) setSidebarOpen(true); else if (delta < -65 && sidebarOpen) setSidebarOpen(false); }}>
       <div className="shell-ambient shell-ambient-one" /><div className="shell-ambient shell-ambient-two" />
       <header className="app-topbar"><div className="topbar-left"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button><AppMark /><span className="topbar-rule" /><div className="topbar-breadcrumb"><span>OPERATIONS CONSOLE</span><strong>/</strong><span>{view === "AI Assistant" ? "COMMAND CENTER" : view.toUpperCase()}</span></div></div><div className="topbar-right"><div className="topbar-clock"><strong>{formatTime()}</strong><span>{formatDate()}</span></div><StatusPill tone="online">{isPublicPreview ? "Secure session" : "Session active"}</StatusPill><button className="topbar-icon-button" aria-label="Open approvals" onClick={() => navigateTo("Approval Center")}><Bell size={17} /><span>{approvals.length}</span></button><button className="topbar-avatar" aria-label="Open operator profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}>{(operator.name ?? "Operator").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</button></div></header>
-      <div className="shell-body"><aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}><div className="sidebar-head"><div><span className="sidebar-label">J.A.R.V.I.S</span><span className="sidebar-caption">Command platform</span></div><button className="sidebar-collapse" aria-label="Collapse sidebar" onClick={() => setSidebarCollapsed(previous => !previous)}><ChevronRight size={16} /></button></div><nav className="app-nav" aria-label="Primary navigation">{(["Workspace", "System"] as const).map(group => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>{workspaceNav.filter(item => item.group === group).map(item => { const Icon = item.icon; const active = item.label === view; return <button className={`app-nav-item ${active ? "active" : ""}`} key={item.label} onClick={() => navigateTo(item.label)}><Icon size={17} /><span>{item.label === "AI Assistant" ? "Command Center" : item.label}</span></button>; })}</div>)}{auth.user?.role === "admin" && <button className="app-nav-item owner-nav-item" onClick={() => { setLocation("/admin"); setSidebarOpen(false); }}><ShieldCheck size={17} /><span>Owner Control Centre</span></button>}</nav><div className="drawer-chat-history"><div className="drawer-history-heading"><span>CHAT HISTORY</span><button onClick={startNewChat} aria-label="Start new chat"><Sparkles size={14} /></button></div><div className="drawer-history-list">{chatSessions.filter(session => showArchivedChats ? Boolean(session.archived) : !session.archived).slice().sort((x, y) => y.updatedAt - x.updatedAt).map(session => <div className={`drawer-history-item ${session.id === currentChatId ? "active" : ""}`} key={session.id}><button className="drawer-history-open" onClick={() => { openChat(session); setCommandTool("chat"); setLocation("/assistant"); setSidebarOpen(false); }}><strong>{session.title || "Untitled conversation"}</strong><small>{session.messages.filter(message => message.role === "user").length} messages</small></button><button className="drawer-history-delete" aria-label={`Delete ${session.title}`} onClick={() => deleteChat(session)}><Trash2 size={13} /></button></div>)}</div><button className="drawer-archive-toggle" onClick={() => setShowArchivedChats(value => !value)}>{showArchivedChats ? "Show active chats" : "Show archived chats"}</button></div><div className="sidebar-footer">{auth.user && <div className="sidebar-health"><Zap size={14} /><div><strong>{creditSummary.data?.unlimited ? "UNLIMITED CREDITS" : `${creditSummary.data?.balance ?? "—"} CREDITS`}</strong><small>{creditSummary.isLoading ? "Checking balance" : creditSummary.data?.unlimited ? "Owner account · no deductions" : "Workspace balance"}</small></div></div>}<button className="sidebar-profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}><span className="sidebar-profile-avatar">{(operator.name ?? "Operator").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{operator.name || "Operator"}</strong><small>{operator.email || "Operator"}</small></span><ChevronRight size={14} /></button></div></aside>{sidebarOpen && <button className="sidebar-overlay" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <div className="shell-body"><aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${sidebarOpen ? "open" : ""}`}><div className="sidebar-head"><div><span className="sidebar-label">J.A.R.V.I.S</span><span className="sidebar-caption">Command platform</span></div><button className="sidebar-collapse" aria-label="Collapse sidebar" onClick={() => setSidebarCollapsed(previous => !previous)}><ChevronRight size={16} /></button></div><nav className="app-nav" aria-label="Primary navigation">
+        <div className="nav-group"><span className="nav-group-label">MENU</span>
+          <button className={`app-nav-item ${view === "AI Assistant" ? "active" : ""}`} onClick={() => navigateTo("AI Assistant")}><Bot size={17} /><span>Chat</span></button>
+          <button className={`app-nav-item ${view === "Tasks & Workflows" ? "active" : ""}`} onClick={() => navigateTo("Tasks & Workflows")}><Layers3 size={17} /><span>Projects</span></button>
+          <button className={`app-nav-item ${view === "Agent Runs" ? "active" : ""}`} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network size={17} /><span>Agents</span></button>
+          <button className={`app-nav-item ${view === "Integrations" ? "active" : ""}`} onClick={() => navigateTo("Integrations")}><Unplug size={17} /><span>Connections</span></button>
+          <button className="app-nav-item" onClick={() => { setProfileOpen(true); setSidebarOpen(false); }}><Users size={17} /><span>Profile</span></button>
+          <button className={`app-nav-item ${view === "Settings" ? "active" : ""}`} onClick={() => navigateTo("Settings")}><Settings2 size={17} /><span>Settings</span></button>
+        </div>
+        {auth.user?.role === "admin" && <button className="app-nav-item owner-nav-item" onClick={() => { setLocation("/admin"); setSidebarOpen(false); }}><ShieldCheck size={17} /><span>Owner Control Centre</span></button>}
+      </nav><div className="drawer-chat-history"><div className="drawer-history-heading"><span>CHAT HISTORY</span><button onClick={startNewChat} aria-label="Start new chat"><Sparkles size={14} /></button></div><div className="drawer-history-list">{chatSessions.filter(session => showArchivedChats ? Boolean(session.archived) : !session.archived).slice().sort((x, y) => y.updatedAt - x.updatedAt).map(session => <div className={`drawer-history-item ${session.id === currentChatId ? "active" : ""}`} key={session.id}><button className="drawer-history-open" onClick={() => { openChat(session); setCommandTool("chat"); setLocation("/assistant"); setSidebarOpen(false); }}><strong>{session.title || "Untitled conversation"}</strong><small>{session.messages.filter(message => message.role === "user").length} messages</small></button><button className="drawer-history-delete" aria-label={`Delete ${session.title}`} onClick={() => deleteChat(session)}><Trash2 size={13} /></button></div>)}</div><button className="drawer-archive-toggle" onClick={() => setShowArchivedChats(value => !value)}>{showArchivedChats ? "Show active chats" : "Show archived chats"}</button></div><div className="sidebar-footer">{auth.user && <div className="sidebar-health"><Zap size={14} /><div><strong>{creditSummary.data?.unlimited ? "UNLIMITED CREDITS" : `${creditSummary.data?.balance ?? "—"} CREDITS`}</strong><small>{creditSummary.isLoading ? "Checking balance" : creditSummary.data?.unlimited ? "Owner account · no deductions" : "Workspace balance"}</small></div></div>}<button className="sidebar-profile" onClick={() => { if (!isPublicPreview) setProfileOpen(true); }}><span className="sidebar-profile-avatar">{(operator.name ?? "Operator").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{operator.name || "Operator"}</strong><small>{operator.email || "Operator"}</small></span><ChevronRight size={14} /></button></div></aside>{sidebarOpen && <button className="sidebar-overlay" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
         <main className="shell-main"><div className="mobile-page-bar"><button className="mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={18} /></button><span>{view === "AI Assistant" ? "Command Center" : view}</span><span className="mobile-page-status"><span className="status-dot" /> {isPublicPreview ? "Secure session" : "Session active"}</span></div>{renderWorkspace()}<footer className="shell-footer"><span><span className="footer-core" /> J.A.R.V.I.S · JUST A RATHER VERY INTELLIGENT SYSTEM</span><span>BUILD 2.4.8 · APPROVAL-GATED</span></footer></main></div>
-      <nav className="mobile-bottom-nav" aria-label="Primary navigation">
-        <button className={view === "AI Assistant" ? "active" : ""} onClick={() => navigateTo("AI Assistant")}><Bot /><span>Chat</span></button>
-        <button className={view === "Tasks & Workflows" ? "active" : ""} onClick={() => navigateTo("Tasks & Workflows")}><Layers3 /><span>Projects</span></button>
-        <button className={view === "Agent Runs" ? "active" : ""} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network /><span>Agents</span></button>
-        <button className={view === "Integrations" ? "active" : ""} onClick={() => navigateTo("Integrations")}><Unplug /><span>Connections</span></button>
-        <button className={view === "Settings" ? "active" : ""} onClick={() => navigateTo("Settings")}><Users /><span>Profile</span></button>
-      </nav>
+
       {notification && <div className="toast-notification"><div className="toast-icon"><Check size={15} /></div><div><strong>{notification.title}</strong><span>{notification.detail}</span></div><button aria-label="Dismiss notification" onClick={() => setNotification(null)}><X size={15} /></button></div>}
       {profileOpen && !isPublicPreview && <div className="profile-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setProfileOpen(false); }}><section className="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="profile-dialog-top"><div><div className="eyebrow accent-eyebrow">OPERATOR PROFILE</div><h2 id="profile-title">Your J.A.R.V.I.S identity</h2></div><button className="profile-close" aria-label="Close profile" onClick={() => setProfileOpen(false)}><X size={17} /></button></div><div className="profile-identity"><div className="profile-avatar">{(operator.name ?? "Operator").split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase()}</div><div><strong>{operator.email ?? "Authenticated operator"}</strong><span>{operator.role === "admin" ? "Administrator" : "Operator"} · {operator.loginMethod ?? "Supabase account"}</span></div></div><label className="profile-field"><span>Display name</span><input value={profileName} onChange={event => setProfileName(event.target.value)} placeholder="How should J.A.R.V.I.S address you?" maxLength={80} /></label><div className="profile-readonly"><div><span>Account email</span><strong>{operator.email ?? "Not provided"}</strong></div><div><span>Access role</span><strong>{operator.role === "admin" ? "Administrator" : "Operator"}</strong></div><div><span>Account ID</span><strong>{operator.openId.slice(0, 12)}…</strong></div></div><div className="profile-dialog-footer"><button className="logout-button" onClick={() => auth.logout()}><Unplug size={14} /> Sign out</button><button className="save-profile-button" disabled={profileUpdate.isPending || !profileName.trim()} onClick={() => profileUpdate.mutate({ name: profileName.trim() })}><Save size={14} /> {profileUpdate.isPending ? "Saving..." : "Save profile"}</button></div></section></div>}
     </div>
