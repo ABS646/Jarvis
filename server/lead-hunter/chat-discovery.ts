@@ -17,7 +17,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
     const geoResponse = await fetch(geocodeUrl, {
       headers: { "User-Agent": "JARVIS-LeadHunter/1.0", "Accept-Language": "en,ar;q=0.9" },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!geoResponse.ok) throw new Error("Location lookup failed for " + market.city + ", " + market.country + " (HTTP " + geoResponse.status + ").");
     const geo = await geoResponse.json() as Array<{ boundingbox?: string[] }>;
@@ -28,12 +28,12 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     }
     const [south, north, west, east] = bounds;
     const bbox = `${south},${west},${north},${east}`;
-    const query = `[out:json][timeout:25];(nwr["amenity"~"restaurant|cafe"]["name"](${bbox}););out center tags ${Math.min(remaining * 3, 1500)};`;
+    const query = `[out:json][timeout:18];(nwr["amenity"~"restaurant|cafe"]["name"](${bbox}););out center tags ${Math.min(remaining * 3, 1500)};`;
     const response = await fetch("https://overpass-api.de/api/interpreter", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
       body: new URLSearchParams({ data: query }),
-      signal: AbortSignal.timeout(35000),
+      signal: AbortSignal.timeout(22000),
     });
     if (!response.ok) throw new Error("Restaurant map search failed for " + market.city + " (HTTP " + response.status + ").");
     const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
