@@ -94,7 +94,7 @@ export function registerChatStreamRoute(app: Express) {
       const leadHunterTools = [
         { type: "function" as const, function: {
           name: "leads.discover_restaurants",
-          description: "Discover and save publicly listed restaurants and cafes without a website into the authenticated owner Lead Hunter database. Search only supplied cities and countries. Hard maximum 500 saved leads total for this chat request. For leads with a verified public email address, prepare personalised outreach in the business language and submit each message through gmail.send_message for owner approval. Never send without approval. Do not use WhatsApp, calls, or other contact channels. Input: {markets:[{city:string,country:string}],limit:number}. Each market batch is at most 100. Prefer Arab-country markets and major cities.",
+          description: "Discover and save publicly listed restaurants and cafes without a website into the authenticated owner Lead Hunter database. Search only supplied cities and countries. Hard maximum 500 saved leads total for this chat request. For each saved lead with a public email address, prepare a personalised English or Arabic outreach draft and create a Gmail approval request. Never send without owner approval. Do not use WhatsApp, calls, or other contact channels. Input: {markets:[{city:string,country:string}],limit:number}. Each market batch is at most 100. Prefer Arab-country markets and major cities.",
           parameters: { type: "object", properties: {
             markets: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { city: { type: "string" }, country: { type: "string" } }, required: ["city","country"], additionalProperties: false } },
             limit: { type: "integer", minimum: 5, maximum: 500 }
@@ -191,7 +191,7 @@ export function registerChatStreamRoute(app: Express) {
                 const task = await createWorkflowTask({
                   userId: context.user!.id,
                   title: "Lead Hunter restaurant campaign",
-                  detail: JSON.stringify({ requestedMaximum: effectiveLimit, markets, completedMarkets: 0, totalMarkets: markets.length, totalSaved: 0, status: "queued" }),
+                  detail: JSON.stringify({ requestedMaximum: effectiveLimit, markets, completedMarkets: 0, totalMarkets: markets.length, totalSaved: 0, leads: [], status: "queued" }),
                   status: "pending",
                   progress: 0,
                   approvalRequired: 0,
@@ -199,16 +199,17 @@ export function registerChatStreamRoute(app: Express) {
                 await queueBackgroundJob({
                   userId: context.user!.id,
                   kind: "lead_hunter_campaign",
-                  payload: JSON.stringify({ taskId: task.id, markets, marketIndex: 0, remaining: effectiveLimit, totalSaved: 0, requestId }),
+                  payload: JSON.stringify({ taskId: task.id, markets, marketIndex: 0, remaining: effectiveLimit, totalSaved: 0, leads: [], requestId }),
                   idempotencyKey: `lead-hunter:${requestId}:0`,
                 });
+                leadHunterRemainingForRequest -= effectiveLimit;
                 output = {
                   accepted: true,
                   taskId: task.id,
                   requestedMaximum: effectiveLimit,
                   marketsQueued: markets.length,
                   status: "queued",
-                  message: "Your Lead Hunter campaign has been saved as a background job. It will continue independently of this chat connection. Progress is available in Tasks & Workflows.",
+                  message: "Your Lead Hunter campaign has started. I will show live saved-lead counts and business records directly in this chat as the search progresses. Email drafts will appear here for your approval; nothing is sent automatically. You can also review the same campaign and approvals in Tasks & Workflows and Approval Center.",
                 };
               }
             } else {
