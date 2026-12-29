@@ -1229,3 +1229,17 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
   .chat-focus-mode .shell-main { height: calc(100dvh - 58px); }
   .chat-focus-mode .workspace-page.jarvis-full-chat { height: 100%; }
 }
+
+
+/* Lead Hunter campaign results and approval cards in the command chat */
+.lead-campaign-chat-card { max-width: min(760px, calc(100% - 52px)); }
+.lead-campaign-chat-card details { margin-top: 5px; border-top: 1px solid rgba(89,231,255,.14); padding-top: 9px; }
+.lead-campaign-chat-card summary { color: #bfefff; cursor: pointer; font-size: 11px; }
+.lead-campaign-chat-list { display: grid; gap: 8px; max-height: 420px; overflow: auto; margin-top: 10px; }
+.lead-campaign-chat-row { display: grid; gap: 3px; padding: 9px; border: 1px solid rgba(89,231,255,.12); background: rgba(3,12,24,.6); }
+.lead-campaign-chat-row b { color: #e3f7ff; font-size: 11px; }
+.lead-campaign-chat-row small { color: #8ca9b9; overflow-wrap: anywhere; }
+.lead-campaign-chat-row a { color: var(--jarvis-cyan); font-size: 10px; text-decoration: underline; width: fit-content; }
+.chat-approval-body { max-height: 190px; overflow: auto; white-space: pre-wrap; color: #d3e7ef; line-height: 1.55; font-size: 11px; padding: 9px; border: 1px solid rgba(89,231,255,.12); background: rgba(3,12,24,.6); }
+.lead-campaign-chat-card .approval-queue-actions { flex-wrap: wrap; }
+@media (max-width: 640px) { .lead-campaign-chat-card { max-width: calc(100% - 42px); } .lead-campaign-chat-list { max-height: 340px; } }
