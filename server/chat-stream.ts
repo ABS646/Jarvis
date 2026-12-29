@@ -13,7 +13,7 @@ const streamInput = z.object({
   brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
   messages: z.array(z.object({
     role: z.enum(["user", "assistant"]),
-    content: z.string().trim().min(1).max(6000),
+    content: z.string().trim().min(1).transform(value => value.slice(0, 6000)),
   })).min(1).max(30),
 });
 
@@ -133,8 +133,10 @@ export function registerChatStreamRoute(app: Express) {
       if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, availableTools: gmailChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
       let leadHunterRemainingForRequest = 500;
       let finished = false;
+      let needsBreak = false;
       for (let round = 0; round < 5; round++) {
         const toolCalls: ToolCall[] = [];
+        let roundText = "";
         for await (const event of streamLLM({
           requestId,
           billingUserId: context.user.id,
@@ -146,7 +148,11 @@ export function registerChatStreamRoute(app: Express) {
           maxTokens: 1800,
         })) {
           if (res.destroyed) break;
-          if (event.type === "delta") writeEvent(res, { type: "delta", text: event.text });
+          if (event.type === "delta") {
+            if (!roundText && needsBreak) writeEvent(res, { type: "delta", text: "\n\n" });
+            roundText += event.text;
+            writeEvent(res, { type: "delta", text: event.text });
+          }
           else if (event.type === "tool_calls") toolCalls.push(...event.toolCalls);
           else if (event.type === "complete" && !toolCalls.length) {
             writeEvent(res, { type: "complete", model: event.model, usage: event.usage ?? null });
@@ -155,7 +161,8 @@ export function registerChatStreamRoute(app: Express) {
         }
         if (res.destroyed || finished) break;
         if (!toolCalls.length) { if (round === 0 && selectedTool) throw new Error("The model did not return the required Gmail tool call. No Gmail action was performed."); break; }
-        messages.push({ role: "assistant", content: "", tool_calls: toolCalls });
+        messages.push({ role: "assistant", content: roundText, tool_calls: toolCalls });
+        needsBreak = needsBreak || Boolean(roundText);
         const results = await Promise.all(toolCalls.map(async call => {
           const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message", "leads.discover_restaurants"].includes(call.function.name);
           const title = call.function.name === "leads.discover_restaurants" ? "Finding restaurant leads" : call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
