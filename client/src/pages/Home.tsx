@@ -230,6 +230,19 @@ const chatMessageText = (content: ChatMessage["content"]) => typeof content === 
   ? content
   : content.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join("\n");
 
+const parseLeadCampaignDetail = (detail: string) => {
+  try { return JSON.parse(detail) as { requestedMaximum?: number; totalSaved?: number; remainingCapacity?: number; completedMarkets?: number; totalMarkets?: number; status?: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> }; }
+  catch { return null; }
+};
+
+const parseGmailApproval = (detail: string) => {
+  try {
+    const payload = JSON.parse(detail) as { input?: { to?: string; subject?: string; body?: string } };
+    const input = payload.input;
+    return input?.to && input.subject && input.body ? input : null;
+  } catch { return null; }
+};
+
 const workspaceRoutes: Record<View, string> = {
   "Overview": "/dashboard",
   "AI Assistant": "/assistant",
@@ -753,11 +766,11 @@ export default function Home() {
   const knowledgeDocumentsQuery = trpc.knowledge.list.useQuery(undefined, { enabled: !isPublicPreview });
   const knowledgeAdd = trpc.knowledge.addText.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); setKnowledgeTitle(""); setKnowledgeContent(""); flash("Knowledge saved", "J.A.R.V.I.S can now retrieve this information when it is relevant."); }, onError: error => flash("Knowledge could not be saved", error.message) });
   const knowledgeDelete = trpc.knowledge.delete.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); flash("Knowledge removed", "The source was removed from your private Knowledge Base."); }, onError: error => flash("Knowledge could not be removed", error.message) });
-  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 5000, refetchIntervalInBackground: true });
   const workflowTaskCreate = trpc.workflows.tasks.create.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); setNewTaskTitle(""); setNewTaskDetail(""); flash("Task saved", "The task was persisted to your workspace."); }, onError: error => flash("Task could not be saved", error.message) });
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
   const workflowTaskDelete = trpc.workflows.tasks.delete.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); flash("Task deleted", "The task was removed from your workspace."); }, onError: error => flash("Task could not be deleted", error.message) });
-  const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 5000, refetchIntervalInBackground: true });
   const approvalDecide = trpc.workflows.approvals.decide.useMutation({
     onSuccess: async () => {
       await approvalsQuery.refetch();
@@ -835,7 +848,7 @@ export default function Home() {
     if (!viewport || !stickToLatestRef.current) return;
     viewport.scrollTop = viewport.scrollHeight;
     setShowJumpToLatest(false);
-  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId]);
+  }, [currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId, workflowTasksQuery.data, approvalsQuery.data]);
 
   const handleChatScroll = () => {
     const viewport = chatMessagesRef.current;
@@ -1572,7 +1585,7 @@ export default function Home() {
     try {
       await approvalDecide.mutateAsync({ id: Number(item.id), status: approved ? "approved" : "rejected" });
       flash(approved ? "Approval recorded" : "Action rejected", approved
-        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : `${item.action} is approved, but execution is tracked separately.`
+        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : item.tag === "gmail_chat" ? "The approved email was sent through your connected Gmail account." : `${item.action} is approved and recorded.`
         : item.tag === "agent_tool" ? "The agent run has been stopped. The rejected action will not execute." : "The workflow remains paused and no action was sent.");
     } catch (error) {
       flash("Approval could not be saved", error instanceof Error ? error.message : "The approval service is unavailable.");
@@ -1602,6 +1615,19 @@ export default function Home() {
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign").slice(0, 3).map(task => {
+            const campaign = parseLeadCampaignDetail(task.detail);
+            if (!campaign) return null;
+            const total = campaign.totalSaved ?? 0;
+            const requested = campaign.requestedMaximum ?? 0;
+            const progress = task.progress ?? 0;
+            return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{task.error && <span>{task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
+          })}
+          {approvals.filter(item => item.tag === "gmail_chat").map(item => {
+            const draft = parseGmailApproval(item.detail);
+            if (!draft) return null;
+            return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
+          })}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
@@ -1701,7 +1727,7 @@ export default function Home() {
   );
 
   const renderApprovals = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">APPROVAL CENTER</span><h1>Your decision, <em>always.</em></h1><p>Review the exact next step before any connected service acts on your behalf.</p></div><span className="approval-count-large"><strong>{approvals.length}</strong> pending</span></div><div className="approval-layout"><div className="surface-panel approval-queue-panel"><div className="panel-heading"><div><span className="section-eyebrow">WAITING FOR REVIEW</span><h2>Pending actions</h2></div><span className="section-muted">Agent steps resume only after approval</span></div>{approvals.length ? <div className="approval-queue-list">{approvals.map(item => { const Icon = item.icon; return <div className="approval-queue-item" key={item.id}><div className="approval-queue-icon"><Icon size={18} /></div><div className="approval-queue-copy"><div className="approval-queue-meta"><span>{item.tag}</span><span className={item.risk === "Sensitive" ? "sensitive" : "review"}>{item.risk}</span></div><h3>{item.action}</h3><p>{item.detail}</p><div className="approval-queue-actions"><button className="approve-action" onClick={() => resolveApproval(item, true)}><Check size={14} /> Approve</button><button className="reject-action" onClick={() => resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action">Review details <ChevronRight size={13} /></button></div></div><time>Submitted today</time></div>; })}</div> : <div className="empty-state"><CheckCircle2 size={30} /><strong>No persisted approvals</strong><span>Nothing is currently waiting for your review.</span></div>}</div><aside className="approval-policy surface-panel"><div className="policy-icon"><ShieldCheck size={22} /></div><span className="section-eyebrow">OPERATOR POLICY</span><h2>Human control stays in the loop.</h2><p>Approval decisions are not claimed as complete until a durable backend state transition and execution result are available.</p><div className="policy-points"><span><CheckCircle2 size={14} /> External sends remain disabled</span><span><CheckCircle2 size={14} /> Kill switch remains respected</span><span><AlertTriangle size={14} /> Lead and outreach audit records are not implemented</span></div></aside></div><div className="surface-panel approval-history-panel"><div className="panel-heading"><div><span className="section-eyebrow">DECISION HISTORY</span><h2>Past decisions</h2></div><span className="section-muted">{approvalHistory.length} recorded</span></div>{approvalHistory.length ? <div className="approval-history-list">{approvalHistory.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.action}</strong><small>{item.detail}</small></div><span className={item.status === "approved" ? "history-approved" : "history-rejected"}>{item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No approval decisions recorded yet</span></div>}</div></section>
+    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">APPROVAL CENTER</span><h1>Your decision, <em>always.</em></h1><p>Review the exact next step before any connected service acts on your behalf.</p></div><span className="approval-count-large"><strong>{approvals.length}</strong> pending</span></div><div className="approval-layout"><div className="surface-panel approval-queue-panel"><div className="panel-heading"><div><span className="section-eyebrow">WAITING FOR REVIEW</span><h2>Pending actions</h2></div><span className="section-muted">Agent steps resume only after approval</span></div>{approvals.length ? <div className="approval-queue-list">{approvals.map(item => { const Icon = item.icon; return <div className="approval-queue-item" key={item.id}><div className="approval-queue-icon"><Icon size={18} /></div><div className="approval-queue-copy"><div className="approval-queue-meta"><span>{item.tag}</span><span className={item.risk === "Sensitive" ? "sensitive" : "review"}>{item.risk}</span></div><h3>{item.action}</h3><p>{item.detail}</p><div className="approval-queue-actions"><button className="approve-action" onClick={() => resolveApproval(item, true)}><Check size={14} /> Approve</button><button className="reject-action" onClick={() => resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action">Review details <ChevronRight size={13} /></button></div></div><time>Submitted today</time></div>; })}</div> : <div className="empty-state"><CheckCircle2 size={30} /><strong>No persisted approvals</strong><span>Nothing is currently waiting for your review.</span></div>}</div><aside className="approval-policy surface-panel"><div className="policy-icon"><ShieldCheck size={22} /></div><span className="section-eyebrow">OPERATOR POLICY</span><h2>Human control stays in the loop.</h2><p>Approval decisions are not claimed as complete until a durable backend state transition and execution result are available.</p><div className="policy-points"><span><CheckCircle2 size={14} /> External sends require explicit owner approval</span><span><CheckCircle2 size={14} /> Kill switch remains respected</span><span><AlertTriangle size={14} /> Lead and outreach audit records are not implemented</span></div></aside></div><div className="surface-panel approval-history-panel"><div className="panel-heading"><div><span className="section-eyebrow">DECISION HISTORY</span><h2>Past decisions</h2></div><span className="section-muted">{approvalHistory.length} recorded</span></div>{approvalHistory.length ? <div className="approval-history-list">{approvalHistory.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.action}</strong><small>{item.detail}</small></div><span className={item.status === "approved" ? "history-approved" : "history-rejected"}>{item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No approval decisions recorded yet</span></div>}</div></section>
   );
 
   const saveEnvironment = () => {

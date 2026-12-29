@@ -11,6 +11,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const cap = Math.max(5, Math.min(500, Math.floor(maximum)));
   let remaining = cap;
   const results: Array<{ city: string; country: string; found: number; saved: number }> = [];
+  const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
 
   for (const market of markets.slice(0, 20)) {
     if (remaining < 5) break;
@@ -75,9 +76,10 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
           ${"Discovered via OpenStreetMap. No website tag was present. Public-facing language hint: " + languageHint + ". Verify from the business's own public pages before outreach. Qualification: " + scored.reasons.join("; ")}
         )
         ON CONFLICT (user_id, source_key) DO NOTHING
-        RETURNING id
+        RETURNING id, name, city, country, phone, email, score, source_url AS "sourceUrl"
       `);
-      if ((inserted.rows ?? []).length) saved += 1;
+      const insertedLead = (inserted.rows ?? [])[0] as typeof savedLeads[number] | undefined;
+      if (insertedLead) { saved += 1; savedLeads.push(insertedLead); }
       if (saved >= remaining) break;
     }
     remaining = Math.max(0, remaining - saved);
@@ -90,5 +92,5 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     message: `Chat Lead Hunter saved ${totalSaved} restaurant prospects across ${results.length} markets.`,
     metadata: JSON.stringify({ maximum: cap, totalSaved, markets: results }),
   });
-  return { requestedMaximum: cap, totalSaved, remainingCapacity: remaining, source: "OpenStreetMap / Overpass", markets: results, note: "Saved to the existing Lead Hunter database. No outreach was sent." };
+  return { requestedMaximum: cap, totalSaved, remainingCapacity: remaining, source: "OpenStreetMap / Overpass", markets: results, leads: savedLeads, note: "Saved to the existing Lead Hunter database. No outreach was sent." };
 }
