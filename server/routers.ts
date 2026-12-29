@@ -302,9 +302,11 @@ export const appRouter = router({
         const gmailChatTools = [
           { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
+          { type: "function" as const, function: { name: "gmail.send_message", description: "Prepare an email for owner approval. Never claim it is sent until approved. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
+          { type: "function" as const, function: { name: "gmail.reply_message", description: "Prepare a reply to an existing Gmail message for owner approval. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
         ];
         const chatMessages: Message[] = [
-          { role: "system" as const, content: "Gmail tool policy: use gmail.search_messages and gmail.get_message for real inbox information when relevant. If Gmail is not connected or a tool errors, explain the actual error. Never pretend you searched or read mail if you did not. You may draft email text in chat, but sending or replying requires the existing explicit approval workflow; do not call any unapproved send operation." },
+          { role: "system" as const, content: "Gmail tool policy: use gmail.search_messages and gmail.get_message for real inbox information when relevant. Use gmail.send_message when the user explicitly asks to send a new email, and gmail.reply_message when the user explicitly asks to reply to a message. Those tools create an owner approval request; they do not send immediately. Never claim an email was sent until the owner approves and the tool confirms success. If Gmail is not connected or a tool errors, explain the actual error. Never pretend you searched or read mail if you did not." },
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
         ];
@@ -332,12 +334,26 @@ export const appRouter = router({
           console.info("[JARVIS chat timing]", { requestId, stage: "tool_calls_started", round: round + 1, toolCount: calls.length });
           chatMessages.push({ role: "assistant", content: typeof assistantMessage.content === "string" ? assistantMessage.content : "", tool_calls: calls });
           for (const call of calls) {
-            if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message") {
-              chatMessages.push({ role: "tool", tool_call_id: call.id, content: "This chat tool is not permitted. Use the explicit approval workflow for external actions." });
-              continue;
-            }
             try {
               const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+              if (call.function.name === "gmail.send_message" || call.function.name === "gmail.reply_message") {
+                const recipient = call.function.name === "gmail.send_message" ? String(args.to ?? "") : "reply to selected message";
+                const subject = call.function.name === "gmail.send_message" ? String(args.subject ?? "") : "Gmail reply";
+                const approval = await createApprovalRequest({
+                  userId: ctx.user.id,
+                  action: (call.function.name === "gmail.send_message" ? "Approve Gmail send: " : "Approve Gmail reply: ") + (recipient || subject).slice(0, 120),
+                  detail: JSON.stringify({ kind: "gmail_chat", toolName: call.function.name, input: args }),
+                  tag: "gmail_chat",
+                  risk: "sensitive",
+                  idempotencyKey: `gmail-chat:${requestId}:${call.id}`,
+                });
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, message: approval.status === "approved" ? "Approval recorded; the email action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Email action is waiting for your approval in the Approval Center. Nothing has been sent yet." }) });
+                continue;
+              }
+              if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message") {
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: "Unsupported Gmail action." });
+                continue;
+              }
               const output = await executeAgentTool(call.function.name, args, { userId: ctx.user.id, stepId: 0 });
               chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
             } catch (error) {
@@ -921,6 +937,25 @@ export const appRouter = router({
             } else if (result.status === "rejected") {
               await updateAgentRunStep(step.id, ctx.user.id, { status: "failed", error: "The required action was rejected." });
               await updateAgentRun(run.id, ctx.user.id, { status: "failed", error: "An agent action was rejected during approval." });
+            }
+          }
+          if (result.tag === "gmail_chat") {
+            let payload: { kind?: string; toolName?: string; input?: Record<string, unknown> };
+            try { payload = JSON.parse(result.detail) as typeof payload; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is malformed." }); }
+            if (payload.kind !== "gmail_chat" ||
+              (payload.toolName !== "gmail.send_message" && payload.toolName !== "gmail.reply_message") ||
+              !payload.input || typeof payload.input !== "object" || Array.isArray(payload.input)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
+            }
+            if (result.status === "approved") {
+              try {
+                const sent = await executeAgentTool(payload.toolName, payload.input, { userId: ctx.user.id, stepId: 0 });
+                await createActivityEvent({ userId: ctx.user.id, kind: "success", message: payload.toolName === "gmail.send_message" ? "Approved Gmail email sent." : "Approved Gmail reply sent.", metadata: JSON.stringify({ approvalId: result.id, result: sent }) });
+              } catch (error) {
+                await createActivityEvent({ userId: ctx.user.id, kind: "error", message: "Approved Gmail action failed; no success was reported.", metadata: JSON.stringify({ approvalId: result.id, error: error instanceof Error ? error.message : "Gmail action failed." }) });
+                throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Approved Gmail action failed." });
+              }
             }
           }
           if (result.tag === "lead_outreach") {
