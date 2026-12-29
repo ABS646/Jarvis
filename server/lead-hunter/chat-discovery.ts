@@ -1,0 +1,91 @@
+import { sql } from "drizzle-orm";
+import { getDb, createActivityEvent } from "../db";
+import { scoreLead } from "./scoring";
+
+export type RestaurantLeadMarket = { city: string; country: string };
+
+export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available.");
+  const cap = Math.max(5, Math.min(500, Math.floor(maximum)));
+  let remaining = cap;
+  const results: Array<{ city: string; country: string; found: number; saved: number }> = [];
+
+  for (const market of markets.slice(0, 20)) {
+    if (remaining < 5) break;
+    const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
+    geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
+    const geoResponse = await fetch(geocodeUrl, {
+      headers: { "User-Agent": "JARVIS-LeadHunter/1.0", "Accept-Language": "en,ar;q=0.9" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!geoResponse.ok) throw new Error("Location lookup failed for " + market.city + ", " + market.country + " (HTTP " + geoResponse.status + ").");
+    const geo = await geoResponse.json() as Array<{ boundingbox?: string[] }>;
+    const bounds = geo[0]?.boundingbox?.map(Number);
+    if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
+      results.push({ city: market.city, country: market.country, found: 0, saved: 0 });
+      continue;
+    }
+    const [south, north, west, east] = bounds;
+    const bbox = `${south},${west},${north},${east}`;
+    const query = `[out:json][timeout:25];(nwr["amenity"~"restaurant|cafe"]["name"](${bbox}););out center tags ${Math.min(remaining * 3, 1500)};`;
+    const response = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
+      body: new URLSearchParams({ data: query }),
+      signal: AbortSignal.timeout(35000),
+    });
+    if (!response.ok) throw new Error("Restaurant map search failed for " + market.city + " (HTTP " + response.status + ").");
+    const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
+    const candidates = (payload.elements ?? []).filter(item => {
+      const tags = item.tags ?? {};
+      return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url &&
+        Boolean(tags.phone || tags["contact:phone"] || tags.email || tags["contact:email"]);
+    }).slice(0, remaining);
+    let saved = 0;
+    for (const item of candidates) {
+      const tags = item.tags ?? {};
+      const phone = tags.phone ?? tags["contact:phone"] ?? null;
+      const email = tags.email ?? tags["contact:email"] ?? null;
+      const sourceKey = `${item.type}/${item.id}`;
+      const sourceUrl = `https://www.openstreetmap.org/${item.type}/${item.id}`;
+      const hasArabicName = Boolean(tags["name:ar"]) || /[\u0600-\u06FF]/.test(tags.name);
+      const hasEnglishName = Boolean(tags["name:en"]) || /[A-Za-z]/.test(tags.name);
+      const languageHint = hasArabicName && hasEnglishName ? "Arabic and English" : hasArabicName ? "Arabic" : hasEnglishName ? "English" : "Needs manual verification";
+      const scored = scoreLead({
+        hasWebsite: false,
+        hasActiveSocial: Boolean(tags.facebook || tags.instagram || tags["contact:facebook"] || tags["contact:instagram"]),
+        hasReachableContact: Boolean(phone || email),
+        industryFit: true,
+        hasAiChat: Boolean(tags.chatbot || tags["contact:chatbot"]),
+      });
+      if (!scored.qualified) continue;
+      const normalizedName = tags.name.trim().toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ");
+      const inserted = await db.execute(sql`
+        INSERT INTO lead_prospects (
+          user_id, source_key, name, category, city, country, website, phone, email, contact_page,
+          source_url, score, status, qualification_reason, normalized_name, notes
+        ) VALUES (
+          ${userId}, ${sourceKey}, ${tags.name}, ${tags.amenity === "cafe" ? "Restaurant · cafe" : "Restaurant · restaurant"},
+          ${market.city}, ${market.country}, NULL, ${phone}, ${email}, NULL, ${sourceUrl},
+          ${scored.score}, 'discovered', ${scored.reasons.join("; ")}, ${normalizedName},
+          ${"Discovered via OpenStreetMap. No website tag was present. Public-facing language hint: " + languageHint + ". Verify from the business's own public pages before outreach."}
+        )
+        ON CONFLICT (user_id, source_key) DO NOTHING
+        RETURNING id
+      `);
+      if ((inserted.rows ?? []).length) saved += 1;
+      if (saved >= remaining) break;
+    }
+    remaining = Math.max(0, remaining - saved);
+    results.push({ city: market.city, country: market.country, found: candidates.length, saved });
+  }
+  const totalSaved = cap - remaining;
+  await createActivityEvent({
+    userId,
+    kind: "success",
+    message: `Chat Lead Hunter saved ${totalSaved} restaurant prospects across ${results.length} markets.`,
+    metadata: JSON.stringify({ maximum: cap, totalSaved, markets: results }),
+  });
+  return { requestedMaximum: cap, totalSaved, remainingCapacity: remaining, source: "OpenStreetMap / Overpass", markets: results, note: "Saved to the existing Lead Hunter database. No outreach was sent." };
+}
