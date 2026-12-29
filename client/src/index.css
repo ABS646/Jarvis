@@ -1221,3 +1221,11 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
   .jarvis-welcome-orb { width: 124px; height: 124px; }
   .ai-message .ai-bubble { max-width: calc(100% - 36px); }
 }
+
+/* Final viewport sizing: account for the persistent app header above chat. */
+.chat-focus-mode .shell-main { height: calc(100dvh - 72px); min-height: 0; }
+.chat-focus-mode .workspace-page.jarvis-full-chat { position: relative; height: 100%; min-height: 0; }
+@media (max-width: 760px) {
+  .chat-focus-mode .shell-main { height: calc(100dvh - 58px); }
+  .chat-focus-mode .workspace-page.jarvis-full-chat { height: 100%; }
+}
