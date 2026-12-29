@@ -105,7 +105,7 @@ export function registerChatStreamRoute(app: Express) {
       ];
       const latestText = latestUser?.content ?? "";
       const normalizedText = latestText.toLowerCase();
-      const hasEmailIntent = /\b(email|emails|gmail|inbox|mail)\b/.test(normalizedText);
+      const hasEmailIntent = /\b(gmail|inbox|mailbox)\b/.test(normalizedText) || /\b(?:search|find|check|read|show|summari[sz]e|reply to)\s+(?:my\s+)?(?:emails?|messages?)\b/.test(normalizedText) || /\b(?:email|reply)\s+(?:from|to|about|regarding)\b/.test(normalizedText);
       const isReplyIntent = /\b(reply|respond)\b/.test(normalizedText) && (hasEmailIntent || /\breply to\b/.test(normalizedText));
       const isSearchIntent = hasEmailIntent && /\b(search|find|check|read|show|summari[sz]e|unread|latest)\b/.test(normalizedText);
       const isDraftIntent = /\b(draft|create|save|make|prepare)\b/.test(normalizedText) && /\b(draft|email)\b/.test(normalizedText);
