@@ -64,6 +64,13 @@
       "when": 1799060000000,
       "tag": "0008_lead_hunter_complete",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1799060100000,
+      "tag": "0009_outbound_kill_switch",
+      "breakpoints": true
     }
   ]
 }

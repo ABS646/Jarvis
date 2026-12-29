@@ -3,6 +3,7 @@ import { createWorkflowTaskFromAgentStep, getServiceConnectionByProvider, listWo
 import { decryptSecret, encryptSecret } from "./connectors";
 import { getGmailMessage, listGmailMessages, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { extractPublicPageMarkdown } from "./cloudflare-browser";
+import { assertOutboundEnabled } from "./outbound-gate";
 
 export type AgentToolContext = { userId: number; stepId: number };
 type AgentToolDefinition = {
@@ -143,6 +144,7 @@ export const agentToolRegistry = {
     approval: "required",
     validate: (input: unknown) => gmailReplyInput.parse(input),
     execute: async (input: Record<string, unknown>, context: AgentToolContext) => {
+      await assertOutboundEnabled();
       const token = await connectedAccessToken("gmail", context.userId);
       const original = await getGmailMessage(token, String(input.messageId));
       const address = /<([^<>\s]+@[^<>\s]+)>/.exec(original.from)?.[1] ?? original.from.trim();
@@ -165,6 +167,7 @@ export const agentToolRegistry = {
     approval: "required",
     validate: (input: unknown) => gmailSendInput.parse(input),
     execute: async (input: Record<string, unknown>, context: AgentToolContext) => {
+      await assertOutboundEnabled();
       const token = await connectedAccessToken("gmail", context.userId);
       const result = await sendGmailMessage(token, { to: String(input.to), subject: String(input.subject), body: String(input.body) });
       return { sent: true, messageId: result.id, threadId: result.threadId, recipient: input.to, subject: input.subject };
