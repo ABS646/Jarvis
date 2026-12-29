@@ -55,8 +55,9 @@ export function createApp(options: AppOptions = {}): Express {
       }
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
-      const gmailAutoReply = await processOwnerGmailAutoReplies();
-      // Drain immediately-available jobs in the same invocation. Campaign jobs
+      // Drain background jobs before the optional inbox monitor so Gmail polling
+      // cannot consume the worker's execution window ahead of queued campaigns.
+      // Campaign jobs
       // enqueue their next market batch as soon as the previous batch completes.
       let processed = 0;
       while (processed < 6 && Date.now() - startedAt < 45_000) {
@@ -65,6 +66,9 @@ export function createApp(options: AppOptions = {}): Express {
         results.push(result);
         processed += 1;
       }
+      const gmailAutoReply = processed === 0
+        ? await processOwnerGmailAutoReplies()
+        : { status: "deferred" as const, reason: "Background jobs were prioritized in this run." };
       res.status(200).json({ ok: true, gmailAutoReply, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
