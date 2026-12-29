@@ -6,7 +6,7 @@ import { getOutboundKillSwitchState } from "./outbound-gate";
 import { sql } from "drizzle-orm";
 
 const DAILY_REPLY_LIMIT = 20;
-const MAX_MESSAGES_PER_RUN = 1;
+const MAX_MESSAGES_PER_RUN = 5;
 
 type ReplyDecision = { classification?: string; confidence?: number; reply?: string; reason?: string };
 
