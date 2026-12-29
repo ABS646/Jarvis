@@ -7,6 +7,7 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
+import { appRouter } from "./routers";
 
 const streamInput = z.object({
   requestId: z.string().uuid(),
@@ -91,6 +92,16 @@ export function registerChatStreamRoute(app: Express) {
       console.info("[JARVIS chat timing]", { requestId, stage: "stream_knowledge_retrieval", durationMs: Date.now() - ragStartedAt, contextIncluded: Boolean(knowledgeContext) });
       writeEvent(res, { type: "status", status: "thinking" });
 
+      const leadHunterTools = [
+        { type: "function" as const, function: {
+          name: "leads.discover_restaurants",
+          description: "Discover and save publicly listed restaurants and cafes without a website into the authenticated owner Lead Hunter database. Search only supplied cities and countries. Hard maximum 500 saved leads total for this chat request. Do not contact businesses. Input: {markets:[{city:string,country:string}],limit:number}. Each market batch is at most 100. Prefer Arab-country markets and major cities.",
+          parameters: { type: "object", properties: {
+            markets: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { city: { type: "string" }, country: { type: "string" } }, required: ["city","country"], additionalProperties: false } },
+            limit: { type: "integer", minimum: 5, maximum: 500 }
+          }, required: ["markets","limit"], additionalProperties: false }
+        } }
+      ];
       const gmailChatTools = [
         { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
@@ -99,7 +110,7 @@ export function registerChatStreamRoute(app: Express) {
         { type: "function" as const, function: { name: "gmail.reply_message", description: "Request owner approval to reply to a Gmail message. Never send directly. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
       ];
       const messages: Message[] = [
-        { role: "system", content: "Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
+        { role: "system", content: "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Save results into the existing Lead Hunter database, respect the 500 maximum, report actual saved counts, and never send outreach. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
         ...input.messages,
       ];
@@ -129,7 +140,7 @@ export function registerChatStreamRoute(app: Express) {
           billingUserId: context.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           messages,
-          tools: gmailChatTools,
+          tools: [...gmailChatTools, ...leadHunterTools],
           toolChoice: round === 0 ? toolChoice : "auto",
           reasoning: { enabled: false },
           maxTokens: 1800,
@@ -146,8 +157,8 @@ export function registerChatStreamRoute(app: Express) {
         if (!toolCalls.length) { if (round === 0 && selectedTool) throw new Error("The model did not return the required Gmail tool call. No Gmail action was performed."); break; }
         messages.push({ role: "assistant", content: "", tool_calls: toolCalls });
         const results = await Promise.all(toolCalls.map(async call => {
-          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message"].includes(call.function.name);
-          const title = call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
+          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message", "leads.discover_restaurants"].includes(call.function.name);
+          const title = call.function.name === "leads.discover_restaurants" ? "Finding restaurant leads" : call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
           writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: allowed ? title : "Blocked unapproved tool action", status: "running" } });
           if (!allowed) {
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: "Blocked unapproved tool action", status: "failed" } });
@@ -169,7 +180,22 @@ export function registerChatStreamRoute(app: Express) {
               writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: "Approval request created", status: "completed" } });
               return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, recipient, subject, message: approval.status === "approved" ? "Approval recorded; action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Waiting for owner approval. Nothing has been sent." }) };
             }
-            const output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
+            let output: unknown;
+                        if (call.function.name === "leads.discover_restaurants") {
+                          const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
+                          const caller = appRouter.createCaller(context);
+                          let remaining = parsed.limit;
+                          const markets: Array<{ city: string; country: string; found: number; saved: number }> = [];
+                          for (const market of parsed.markets) {
+                            if (remaining < 5) break;
+                            const result = await caller.leads.discover({ city: market.city, country: market.country, category: "amenity", limit: Math.min(100, remaining) });
+                            remaining = Math.max(0, remaining - result.saved);
+                            markets.push({ city: market.city, country: market.country, found: result.found, saved: result.saved });
+                          }
+                          output = { requestedMaximum: parsed.limit, totalSaved: parsed.limit - remaining, remainingCapacity: remaining, source: "OpenStreetMap / Overpass", markets, note: "Saved to existing Lead Hunter. No outreach was sent." };
+                        } else {
+                          output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
+                        }
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title, status: "completed" } });
             return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify(output) };
           } catch (error) {
