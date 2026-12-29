@@ -1,5 +1,5 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob, createApprovalRequest } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
 import { listPlatformUsers } from "./db";
@@ -60,6 +60,22 @@ export async function processNextBackgroundJob() {
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 500);
+      for (const lead of batch.leads ?? []) {
+        if (!lead.email) continue;
+        const arabic = /[\\u0600-\\u06FF]/.test(lead.name);
+        const subject = arabic ? "اقتراح لتطوير حضور نشاطكم على الإنترنت" : "A website and AI assistant idea for your restaurant";
+        const body = arabic
+          ? `مرحباً ${lead.name}،\n\nوجدنا نشاطكم ${lead.name} ضمن دليل الأعمال العام في ${lead.city}، ولم يظهر لنا موقع إلكتروني رسمي مرتبط به.\n\nنساعد المطاعم على إنشاء مواقع سريعة ومتوافقة مع الهواتف، ويمكن إضافة مساعد ذكاء اصطناعي للرد على أسئلة العملاء ومساعدتهم في معرفة الخدمات وساعات العمل.\n\nهل ترغبون في الاطلاع على تصور مختصر دون أي التزام؟\n\nمع التحية،\nفريق J.A.R.V.I.S`
+          : `Hello ${lead.name} team,\n\nI came across ${lead.name} in ${lead.city} while reviewing public business listings. I couldn't find an official website linked to the listing.\n\nWe help restaurants build fast, mobile-friendly websites and can add an AI assistant to answer common customer questions and help visitors find key information.\n\nWould you be open to seeing a short concept for your business? There is no obligation.\n\nRegards,\nJ.A.R.V.I.S team`;
+        await createApprovalRequest({
+          userId: job.userId,
+          action: "Approve Gmail outreach: " + lead.name.slice(0, 120),
+          detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.send_message", input: { to: lead.email, subject, body } }),
+          tag: "gmail_chat",
+          risk: "sensitive",
+          idempotencyKey: `lead-hunter-email:${campaign.taskId}:${lead.id}`,
+        });
+      }
       const nextIndex = campaign.marketIndex + 1;
       const complete = remaining < 5 || nextIndex >= campaign.markets.length;
       const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
