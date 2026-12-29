@@ -1243,3 +1243,7 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
 .chat-approval-body { max-height: 190px; overflow: auto; white-space: pre-wrap; color: #d3e7ef; line-height: 1.55; font-size: 11px; padding: 9px; border: 1px solid rgba(89,231,255,.12); background: rgba(3,12,24,.6); }
 .lead-campaign-chat-card .approval-queue-actions { flex-wrap: wrap; }
 @media (max-width: 640px) { .lead-campaign-chat-card { max-width: calc(100% - 42px); } .lead-campaign-chat-list { max-height: 340px; } }
+
+/* Keep every chat column inside the phone screen. */
+.jarvis-full-chat, .jarvis-full-chat .ai-conversation, .jarvis-full-chat-messages, .jarvis-full-chat-composer { min-width: 0; max-width: 100%; }
+.jarvis-full-chat .ai-conversation { grid-template-columns: minmax(0, 1fr); }
