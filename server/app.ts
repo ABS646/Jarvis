@@ -5,7 +5,7 @@ import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { registerChatStreamRoute } from "./chat-stream";
 import { createContext } from "./_core/context";
-import { processNextBackgroundJob } from "./worker";
+import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
@@ -33,12 +33,13 @@ export function createApp(options: AppOptions = {}): Express {
       }
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
+      const gmailAutoReply = await processOwnerGmailAutoReplies();
       for (let index = 0; index < 6 && Date.now() - startedAt < 45_000; index++) {
         const result = await processNextBackgroundJob();
         results.push(result);
         if (result.status === "idle") break;
       }
-      res.status(200).json({ ok: true, processed: results.filter(result => result.status !== "idle").length, results });
+      res.status(200).json({ ok: true, gmailAutoReply, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled worker failed" });
