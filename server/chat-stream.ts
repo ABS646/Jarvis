@@ -7,7 +7,7 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
-import { appRouter } from "./routers";
+import { discoverRestaurantLeads } from "./lead-hunter/chat-discovery";
 
 const streamInput = z.object({
   requestId: z.string().uuid(),
@@ -183,6 +183,7 @@ export function registerChatStreamRoute(app: Express) {
             let output: unknown;
                         if (call.function.name === "leads.discover_restaurants") {
                           const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
+              output = await discoverRestaurantLeads(context.user!.id, parsed.markets, parsed.limit);
                           const caller = appRouter.createCaller(context);
                           let remaining = parsed.limit;
                           const markets: Array<{ city: string; country: string; found: number; saved: number }> = [];
