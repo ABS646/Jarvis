@@ -33,12 +33,37 @@ function headerValue(headers: Array<{ name?: string; value?: string }>, name: st
   return headers.find(item => item.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
-function collectText(payload: any): string {
+function collectPart(payload: any, wanted: string): string {
   if (!payload) return "";
   const mime = String(payload.mimeType ?? "").toLowerCase();
-  if (mime === "text/plain" && payload.body?.data) return decodeBase64Url(payload.body.data);
+  if (mime === wanted && payload.body?.data) return decodeBase64Url(payload.body.data);
   const children = Array.isArray(payload.parts) ? payload.parts : [];
-  return children.map(collectText).filter(Boolean).join("\n").slice(0, 16000);
+  return children.map((part: any) => collectPart(part, wanted)).filter(Boolean).join("\n");
+}
+
+// Many customer emails are HTML only, so fall back to the HTML body as plain text.
+function collectText(payload: any): string {
+  const plain = collectPart(payload, "text/plain");
+  if (plain) return plain.slice(0, 16000);
+  return collectPart(payload, "text/html")
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(br|\/p|\/div|\/tr|\/li)[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/\n\s*\n\s*/g, "\n\n")
+    .trim()
+    .slice(0, 16000);
+}
+
+// Arabic and other non-English subjects must be MIME encoded or they arrive garbled.
+export function encodeSubject(subject: string): string {
+  if (/^[\x20-\x7e]*$/.test(subject)) return subject;
+  const chunks: string[] = [""];
+  for (const char of subject) {
+    if (Buffer.byteLength(chunks[chunks.length - 1] + char, "utf8") > 42) chunks.push("");
+    chunks[chunks.length - 1] += char;
+  }
+  return chunks.map(chunk => `=?UTF-8?B?${Buffer.from(chunk, "utf8").toString("base64")}?=`).join("\r\n ");
 }
 
 async function gmailRequest<T>(accessToken: string, path: string, init: RequestInit = {}): Promise<T> {
@@ -116,7 +141,7 @@ export async function sendGmailReply(accessToken: string, input: {
   if (!input.subject || /[\r\n]/.test(input.subject)) throw new Error("Invalid Gmail subject.");
   const headers = [
     `To: ${input.to}`,
-    `Subject: ${input.subject.startsWith("Re:") ? input.subject : `Re: ${input.subject}`}`,
+    `Subject: ${encodeSubject(input.subject.startsWith("Re:") ? input.subject : `Re: ${input.subject}`)}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
     ...(input.inReplyTo ? [`In-Reply-To: ${input.inReplyTo}`] : []),
@@ -150,7 +175,7 @@ export async function createGmailDraft(accessToken: string, input: { to: string;
   if (!input.subject || /[\r\n]/.test(input.subject)) throw new Error("Invalid Gmail subject.");
   const headers = [
     `To: ${input.to}`,
-    `Subject: ${input.subject}`,
+    `Subject: ${encodeSubject(input.subject)}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
   ];
@@ -168,7 +193,7 @@ export async function sendGmailMessage(accessToken: string, input: { to: string;
   if (!input.subject || /[\r\n]/.test(input.subject)) throw new Error("Invalid Gmail subject.");
   const headers = [
     `To: ${input.to}`,
-    `Subject: ${input.subject}`,
+    `Subject: ${encodeSubject(input.subject)}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
   ];
