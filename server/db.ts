@@ -336,7 +336,7 @@ export async function recoverStaleBackgroundJobs() {
   }).where(and(
     eq(backgroundJobs.status, "running"),
     lt(backgroundJobs.lockedAt, cutoff),
-    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check', 'agent_run')`,
+    sql`${backgroundJobs.kind} IN ('sync_connection', 'health_check', 'agent_run', 'lead_hunter_campaign')`,
     sql`${backgroundJobs.attempts} < 4`
   )).returning({ id: backgroundJobs.id });
 
