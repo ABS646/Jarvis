@@ -109,7 +109,7 @@ export function registerChatStreamRoute(app: Express) {
       const isReplyIntent = /\b(reply|respond)\b/.test(normalizedText) && (hasEmailIntent || /\breply to\b/.test(normalizedText));
       const isSearchIntent = hasEmailIntent && /\b(search|find|check|read|show|summari[sz]e|unread|latest)\b/.test(normalizedText);
       const isDraftIntent = /\b(draft|create|save|make|prepare)\b/.test(normalizedText) && /\b(draft|email)\b/.test(normalizedText);
-      const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestText);
+      const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(latestText);
       const hasSubject = /\bsubject\s*:/i.test(latestText);
       const hasBody = /\b(body|message)\s*:/i.test(latestText);
       const isSendIntent = /\b(send|email)\b/.test(normalizedText) && hasRecipient && hasBody;
