@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createContext } from "./_core/context";
 import { selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
 import { streamLLM, type Message, type ToolCall } from "./_core/llm";
-import { createApprovalRequest, searchKnowledgeChunks } from "./db";
+import { createApprovalRequest, searchKnowledgeChunks, createWorkflowTask, queueBackgroundJob } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { discoverRestaurantLeads } from "./lead-hunter/chat-discovery";
@@ -188,14 +188,29 @@ export function registerChatStreamRoute(app: Express) {
               if (effectiveLimit < 5) {
                 output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 500-lead chat request cap has already been reached." };
               } else {
-                leadHunterRemainingForRequest -= effectiveLimit;
-                try {
-                  output = await discoverRestaurantLeads(context.user!.id, parsed.markets, effectiveLimit);
-                  leadHunterRemainingForRequest += Math.max(0, effectiveLimit - Number((output as { totalSaved?: number }).totalSaved ?? 0));
-                } catch (error) {
-                  leadHunterRemainingForRequest += effectiveLimit;
-                  throw error;
-                }
+                const markets = parsed.markets.slice(0, 20);
+                const task = await createWorkflowTask({
+                  userId: context.user!.id,
+                  title: "Lead Hunter restaurant campaign",
+                  detail: JSON.stringify({ requestedMaximum: effectiveLimit, markets, completedMarkets: 0, totalMarkets: markets.length, totalSaved: 0, status: "queued" }),
+                  status: "pending",
+                  progress: 0,
+                  approvalRequired: 0,
+                });
+                await queueBackgroundJob({
+                  userId: context.user!.id,
+                  kind: "lead_hunter_campaign",
+                  payload: JSON.stringify({ taskId: task.id, markets, marketIndex: 0, remaining: effectiveLimit, totalSaved: 0, requestId }),
+                  idempotencyKey: `lead-hunter:${requestId}:0`,
+                });
+                output = {
+                  accepted: true,
+                  taskId: task.id,
+                  requestedMaximum: effectiveLimit,
+                  marketsQueued: markets.length,
+                  status: "queued",
+                  message: "Your Lead Hunter campaign has been saved as a background job. It will continue independently of this chat connection. Progress is available in Tasks & Workflows.",
+                };
               }
             } else {
               output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
