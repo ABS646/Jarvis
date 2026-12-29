@@ -1,0 +1,35 @@
+name: J.A.R.V.I.S Gmail inbox monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: jarvis-gmail-inbox-monitor
+  cancel-in-progress: false
+
+jobs:
+  poll-inbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request GitHub OIDC token
+        id: oidc
+        shell: bash
+        run: |
+          token_response="$(curl -fsS "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=jarvis-gmail-monitor" -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}")"
+          token="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])' <<< "$token_response")"
+          test -n "$token"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - name: Run J.A.R.V.I.S scheduled worker
+        shell: bash
+        env:
+          JARVIS_CRON_TOKEN: ${{ steps.oidc.outputs.token }}
+        run: |
+          curl --fail --show-error --silent --max-time 55 -H "Authorization: Bearer ${JARVIS_CRON_TOKEN}" "https://jarvis-abs-bbb7.vercel.app/api/scheduled/worker"

@@ -10,6 +10,7 @@ import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRu
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
+import { processOwnerGmailInbox } from "./gmail-auto-replies";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -1700,78 +1701,7 @@ export const appRouter = router({
       }),
     processRoutineReplies: adminProcedure
       .input(z.object({ maxMessages: z.number().int().min(1).max(10).default(5) }).optional())
-      .mutation(async ({ ctx, input }) => {
-        const outbound = await getOutboundKillSwitchState();
-        if (outbound.paused) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outbound.reason || "Outbound sending is paused." });
-        const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
-        if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail in J.A.R.V.I.S first." });
-        if (!ENV.gmailClientId || !ENV.gmailClientSecret) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail OAuth credentials are not configured." });
-        let accessToken = decryptSecret(connection.encryptedAccessToken);
-        if (!connection.expiresAt || connection.expiresAt.getTime() < Date.now() + 60_000) {
-          if (!connection.encryptedRefreshToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail needs to be reconnected to refresh access." });
-          const refreshed = await refreshGmailAccessToken(decryptSecret(connection.encryptedRefreshToken));
-          accessToken = refreshed.accessToken;
-          await updateServiceConnectionTokens(connection.id, ctx.user.id, { encryptedAccessToken: encryptSecret(accessToken), expiresAt: refreshed.expiresAt ?? null });
-        }
-        const metadata = connection.metadata ? JSON.parse(connection.metadata) as { email?: string } : {};
-        const ownEmail = metadata.email?.toLowerCase();
-        if (!ownEmail) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "J.A.R.V.I.S could not verify the connected Gmail address." });
-        const batch = await listGmailMessages(accessToken, "in:inbox is:unread newer_than:7d", input?.maxMessages ?? 5);
-        let sent = 0;
-        let escalated = 0;
-        let skipped = 0;
-        for (const item of (batch.messages ?? []).slice(0, input?.maxMessages ?? 5)) {
-          const message = await getGmailMessage(accessToken, item.id);
-          const thread = await getGmailThread(accessToken, message.threadId);
-          const incomingTime = Date.parse(message.date);
-          const alreadyAnswered = (thread.messages ?? []).some(entry => {
-            if (!entry.labelIds?.includes("SENT")) return false;
-            const from = entry.payload?.headers?.find((header: { name?: string }) => header.name?.toLowerCase() === "from")?.value?.toLowerCase() ?? "";
-            return from.includes(ownEmail) && Number(entry.internalDate ?? 0) >= (Number.isFinite(incomingTime) ? incomingTime : 0);
-          });
-          if (alreadyAnswered) { await markGmailMessageRead(accessToken, message.id); skipped++; continue; }
-          const sender = message.from.match(/<([^>]+)>/)?.[1] ?? message.from.trim();
-          const normalizedSender = sender.trim().toLowerCase();
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedSender) || normalizedSender === ownEmail) { skipped++; continue; }
-          // Honor prior opt-outs and standard unsubscribe requests; never auto-reply to these senders.
-          let optedOut = false;
-          try { optedOut = await isEmailOptedOut(ctx.user.id, normalizedSender); } catch { optedOut = true; }
-          const bodyLower = message.body.slice(0, 4000).toLowerCase();
-          const unsubscribeSignal = /unsubscribe|opt[ -]?out|remove me|stop emailing|do not email/.test(bodyLower);
-          if (optedOut || unsubscribeSignal) {
-            if (unsubscribeSignal && !optedOut) {
-              try { await addEmailOptOut(ctx.user.id, normalizedSender); } catch { /* Reply remains suppressed even if recording fails. */ }
-            }
-            await markGmailMessageRead(accessToken, message.id);
-            await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Skipped auto-reply: ${normalizedSender} asked not to be emailed or is opted out.`, metadata: JSON.stringify({ messageId: message.id, sender: normalizedSender }) });
-            skipped++;
-            continue;
-          }
-          const result = await invokeLLM({
-            messages: [
-              { role: "system", content: "You are J.A.R.V.I.S handling ordinary business email correspondence. Classify the incoming email. Only routine, low-risk conversation may receive an automatic reply: greetings, thanks, simple acknowledgements, and non-committal requests for general information. Escalate anything involving price, discounts, proposals, quotations, invoices, payment, bank details, contracts, legal matters, complaints, refunds, deadlines, delivery promises, accepting/rejecting a deal, personal or sensitive data, security, or uncertainty. Never make commitments, quote prices, claim work is complete, or disclose private information. Return JSON only: {\"classification\":\"routine\"|\"important\",\"confidence\":number,\"reply\":string,\"reason\":string}. If uncertain classify important." },
-              { role: "user", content: JSON.stringify({ from: message.from, subject: message.subject, body: message.body.slice(0, 5000) }) },
-            ],
-            responseFormat: { type: "json_object" },
-            maxTokens: 500,
-            billingUserId: ctx.user.id,
-          });
-          const content = result.choices?.[0]?.message?.content;
-          let decision: { classification?: string; confidence?: number; reply?: string; reason?: string };
-          try { decision = JSON.parse(typeof content === "string" ? content : ""); }
-          catch { decision = { classification: "important", reason: "AI classification response was invalid." }; }
-          if (decision.classification !== "routine" || Number(decision.confidence) < 0.9 || !decision.reply?.trim() || decision.reply.length > 1500) {
-            await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: `Gmail needs your attention: ${message.subject || "No subject"}`, metadata: JSON.stringify({ sender, reason: decision.reason ?? "Important or uncertain email", messageId: message.id, threadId: message.threadId }) });
-            escalated++;
-            continue;
-          }
-          await sendGmailReply(accessToken, { to: sender, subject: message.subject || "Your message", body: decision.reply.trim(), threadId: message.threadId, inReplyTo: message.messageId, references: message.references || message.messageId });
-          await markGmailMessageRead(accessToken, message.id);
-          await createActivityEvent({ userId: ctx.user.id, kind: "success", message: `J.A.R.V.I.S replied to a routine email from ${sender}.`, metadata: JSON.stringify({ messageId: message.id, threadId: message.threadId, subject: message.subject }) });
-          sent++;
-        }
-        return { checked: (batch.messages ?? []).length, sent, escalated, skipped };
-      }),
+      .mutation(({ ctx, input }) => processOwnerGmailInbox(ctx.user.id, input?.maxMessages ?? 5)),
   }),
 
   emailOptOuts: router({

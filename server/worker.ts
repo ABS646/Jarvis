@@ -2,6 +2,9 @@ import { decryptSecret, fetchProviderIdentity, type Provider } from "./connector
 import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
+import { getUserByOpenId } from "./db";
+import { ENV } from "./_core/env";
+import { processOwnerGmailInbox } from "./gmail-auto-replies";
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -75,5 +78,20 @@ export async function processNextBackgroundJob() {
     }
     await finishBackgroundJob(job.id, "failed", message);
     return { status: "failed" as const, jobId: job.id, error: message, manualReconciliationRequired: job.kind === "n8n_webhook" };
+  }
+}
+
+
+/** Scheduled inbox monitor. Only the configured platform owner's Gmail is eligible. */
+export async function processOwnerGmailAutoReplies() {
+  if (!ENV.ownerOpenId) return { status: "disabled" as const, reason: "Owner identity is not configured." };
+  const owner = await getUserByOpenId(ENV.ownerOpenId);
+  if (!owner || owner.role !== "admin") return { status: "disabled" as const, reason: "Owner account is unavailable." };
+  try {
+    const result = await processOwnerGmailInbox(owner.id, 5);
+    return { status: "checked" as const, ...result };
+  } catch (error) {
+    console.error("[Gmail auto-reply] Scheduled inbox processing failed", error instanceof Error ? error.message : "unknown error");
+    return { status: "failed" as const, error: error instanceof Error ? error.message : "Gmail auto-reply failed." };
   }
 }

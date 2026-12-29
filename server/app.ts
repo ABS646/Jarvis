@@ -1,11 +1,12 @@
 import express, { type Express } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { registerChatStreamRoute } from "./chat-stream";
 import { createContext } from "./_core/context";
-import { processNextBackgroundJob } from "./worker";
+import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
@@ -13,6 +14,28 @@ import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 type AppOptions = {
   serveFrontend?: boolean;
 };
+
+const githubActionsJwks = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
+
+async function isAuthorizedScheduledWorker(req: express.Request): Promise<boolean> {
+  const authorization = req.header("authorization") ?? "";
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && authorization === `Bearer ${cronSecret}`) return true;
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return false;
+  try {
+    const { payload } = await jwtVerify(token, githubActionsJwks, {
+      issuer: "https://token.actions.githubusercontent.com",
+      audience: "jarvis-gmail-monitor",
+    });
+    return payload.repository === "ABS646/Jarvis"
+      && payload.ref === "refs/heads/main"
+      && payload.workflow_ref === "ABS646/Jarvis/.github/workflows/gmail-inbox-monitor.yml@refs/heads/main"
+      && (payload.event_name === "schedule" || payload.event_name === "workflow_dispatch");
+  } catch {
+    return false;
+  }
+}
 
 export function createApp(options: AppOptions = {}): Express {
   const app = express();
@@ -26,19 +49,19 @@ export function createApp(options: AppOptions = {}): Express {
 
   const runScheduledWorker = async (req: express.Request, res: express.Response) => {
     try {
-      const cronSecret = process.env.CRON_SECRET;
-      if (!cronSecret || req.header("authorization") !== `Bearer ${cronSecret}`) {
+      if (!(await isAuthorizedScheduledWorker(req))) {
         res.status(401).json({ error: "scheduled worker authentication required" });
         return;
       }
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
+      const gmailAutoReply = await processOwnerGmailAutoReplies();
       for (let index = 0; index < 6 && Date.now() - startedAt < 45_000; index++) {
         const result = await processNextBackgroundJob();
         results.push(result);
         if (result.status === "idle") break;
       }
-      res.status(200).json({ ok: true, processed: results.filter(result => result.status !== "idle").length, results });
+      res.status(200).json({ ok: true, gmailAutoReply, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled worker failed" });
