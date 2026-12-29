@@ -1434,6 +1434,8 @@ export const appRouter = router({
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
+        const outbound = await getOutboundKillSwitchState();
+        if (outbound.paused) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outbound.reason || "Outbound sending is paused." });
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
         const leadResult = await db.execute(sql`
