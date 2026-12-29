@@ -126,7 +126,7 @@ export function registerChatStreamRoute(app: Express) {
           ...(selection.model ? { model: selection.model } : {}),
           messages,
           tools: gmailChatTools,
-          toolChoice,
+          toolChoice: round === 0 ? toolChoice : "auto",
           reasoning: { enabled: false },
           maxTokens: 1800,
         })) {
