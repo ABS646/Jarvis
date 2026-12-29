@@ -1,4 +1,4 @@
-import { decryptSecret } from "./connectors";
+import { decryptSecret, encryptSecret } from "./connectors";
 import { addEmailOptOut, createActivityEvent, getDb, getServiceConnectionByProvider, isEmailOptedOut, listActivityEvents, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailReply } from "./gmail";
 import { invokeLLM } from "./_core/llm";
@@ -6,7 +6,7 @@ import { getOutboundKillSwitchState } from "./outbound-gate";
 import { sql } from "drizzle-orm";
 
 const DAILY_REPLY_LIMIT = 20;
-const MAX_MESSAGES_PER_RUN = 5;
+const MAX_MESSAGES_PER_RUN = 1;
 
 type ReplyDecision = { classification?: string; confidence?: number; reply?: string; reason?: string };
 
@@ -60,7 +60,7 @@ export async function processOwnerGmailInbox(userId: number, maxMessages = MAX_M
     const refreshed = await refreshGmailAccessToken(decryptSecret(connection.encryptedRefreshToken));
     accessToken = refreshed.accessToken;
     await updateServiceConnectionTokens(connection.id, userId, {
-      encryptedAccessToken: (await import("./connectors")).encryptSecret(accessToken),
+      encryptedAccessToken: encryptSecret(accessToken),
       expiresAt: refreshed.expiresAt ?? null,
     });
   }
