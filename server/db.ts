@@ -652,7 +652,7 @@ export async function listApprovalRequests(userId: number) {
     .from(approvalRequests)
     .where(eq(approvalRequests.userId, userId))
     .orderBy(desc(approvalRequests.updatedAt))
-    .limit(100);
+    .limit(600);
 }
 export async function createApprovalRequest(values: InsertApprovalRequest) {
   const db = await getDb();
