@@ -230,6 +230,19 @@ const chatMessageText = (content: ChatMessage["content"]) => typeof content === 
   ? content
   : content.filter(part => part.type === "text").map(part => part.type === "text" ? part.text : "").join("\n");
 
+const parseLeadCampaignDetail = (detail: string) => {
+  try { return JSON.parse(detail) as { requestedMaximum?: number; totalSaved?: number; remainingCapacity?: number; completedMarkets?: number; totalMarkets?: number; status?: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> }; }
+  catch { return null; }
+};
+
+const parseGmailApproval = (detail: string) => {
+  try {
+    const payload = JSON.parse(detail) as { input?: { to?: string; subject?: string; body?: string } };
+    const input = payload.input;
+    return input?.to && input.subject && input.body ? input : null;
+  } catch { return null; }
+};
+
 const workspaceRoutes: Record<View, string> = {
   "Overview": "/dashboard",
   "AI Assistant": "/assistant",
@@ -753,11 +766,11 @@ export default function Home() {
   const knowledgeDocumentsQuery = trpc.knowledge.list.useQuery(undefined, { enabled: !isPublicPreview });
   const knowledgeAdd = trpc.knowledge.addText.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); setKnowledgeTitle(""); setKnowledgeContent(""); flash("Knowledge saved", "J.A.R.V.I.S can now retrieve this information when it is relevant."); }, onError: error => flash("Knowledge could not be saved", error.message) });
   const knowledgeDelete = trpc.knowledge.delete.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); flash("Knowledge removed", "The source was removed from your private Knowledge Base."); }, onError: error => flash("Knowledge could not be removed", error.message) });
-  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const workflowTasksQuery = trpc.workflows.tasks.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 5000, refetchIntervalInBackground: true });
   const workflowTaskCreate = trpc.workflows.tasks.create.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); setNewTaskTitle(""); setNewTaskDetail(""); flash("Task saved", "The task was persisted to your workspace."); }, onError: error => flash("Task could not be saved", error.message) });
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
   const workflowTaskDelete = trpc.workflows.tasks.delete.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); flash("Task deleted", "The task was removed from your workspace."); }, onError: error => flash("Task could not be deleted", error.message) });
-  const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 5000, refetchIntervalInBackground: true });
   const approvalDecide = trpc.workflows.approvals.decide.useMutation({
     onSuccess: async () => {
       await approvalsQuery.refetch();
@@ -1602,6 +1615,19 @@ export default function Home() {
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
           {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign").slice(0, 3).map(task => {
+            const campaign = parseLeadCampaignDetail(task.detail);
+            if (!campaign) return null;
+            const total = campaign.totalSaved ?? 0;
+            const requested = campaign.requestedMaximum ?? 0;
+            const progress = task.progress ?? 0;
+            return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{task.error && <span>{task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
+          })}
+          {approvals.filter(item => item.tag === "gmail_chat").map(item => {
+            const draft = parseGmailApproval(item.detail);
+            if (!draft) return null;
+            return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
+          })}
           {activeVideoJobId && <div className="chat-video-status" role="status"><strong>VIDEO JOB · {videoStatus.data?.status ?? "SUBMITTED"}</strong><span>{videoStatus.data?.error || (videoStatus.data?.status === "completed" ? "Your generated video is ready." : "J.A.R.V.I.S is checking the provider job.")}</span>{videoStatus.data?.videoUrl && <video controls playsInline src={videoStatus.data.videoUrl} />}</div>}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
