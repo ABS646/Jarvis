@@ -2,7 +2,7 @@ import { decryptSecret, fetchProviderIdentity, type Provider } from "./connector
 import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
-import { getUserByOpenId } from "./db";
+import { listPlatformUsers } from "./db";
 import { ENV } from "./_core/env";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
 
@@ -84,9 +84,11 @@ export async function processNextBackgroundJob() {
 
 /** Scheduled inbox monitor. Only the configured platform owner's Gmail is eligible. */
 export async function processOwnerGmailAutoReplies() {
-  if (!ENV.ownerOpenId) return { status: "disabled" as const, reason: "Owner identity is not configured." };
-  const owner = await getUserByOpenId(ENV.ownerOpenId);
-  if (!owner || owner.role !== "admin") return { status: "disabled" as const, reason: "Owner account is unavailable." };
+  const ownerEmail = ENV.adminEmail.trim().toLowerCase();
+  if (!ownerEmail) return { status: "disabled" as const, reason: "Owner email is not configured." };
+  const admins = await listPlatformUsers(200);
+  const owner = admins.find(user => user.role === "admin" && user.email?.trim().toLowerCase() === ownerEmail);
+  if (!owner) return { status: "disabled" as const, reason: "Owner admin account is unavailable." };
   try {
     const result = await processOwnerGmailInbox(owner.id, 5);
     return { status: "checked" as const, ...result };
