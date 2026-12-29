@@ -1143,3 +1143,16 @@ html,body,#root { width:100%; max-width:100%; overflow-x:clip; }
 .chat-progress-steps li[data-status="completed"] { color: #77dcb0; }
 .chat-progress-steps li[data-status="failed"] { color: #ff9292; }
 .chat-progress-steps li span { display: inline-grid; width: 14px; height: 14px; flex: 0 0 14px; place-items: center; border-radius: 50%; background: rgba(255,255,255,.07); }
+
+
+/* Mobile chat: keep assistant and user messages inside the viewport. */
+.ai-message { min-width: 0; width: 100%; }
+.ai-message .ai-bubble { min-width: 0; max-width: calc(100% - 40px); overflow-wrap: anywhere; word-break: normal; }
+.ai-message-markdown { min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.ai-message-markdown table { display: block; max-width: 100%; overflow-x: auto; }
+.ai-message-markdown img, .ai-message-markdown video { max-width: 100%; height: auto; }
+@media (max-width: 760px) {
+  .jarvis-full-chat-messages { box-sizing: border-box; width: 100%; min-width: 0; padding-left: 12px; padding-right: 12px; }
+  .jarvis-full-chat-messages .ai-message { min-width: 0; width: 100%; }
+  .jarvis-full-chat-messages .ai-bubble { min-width: 0; max-width: calc(100% - 40px); }
+}
