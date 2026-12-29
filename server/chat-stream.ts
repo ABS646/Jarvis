@@ -99,24 +99,24 @@ export function registerChatStreamRoute(app: Express) {
         { type: "function" as const, function: { name: "gmail.reply_message", description: "Request owner approval to reply to a Gmail message. Never send directly. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
       ];
       const messages: Message[] = [
-        { role: "system", content: "Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and requesting approval to send or reply. Use the tools for real Gmail actions instead of claiming Gmail is inaccessible. Draft creation saves to Gmail Drafts but does not send. Sending and replying must only create an Approval Center request containing the exact recipient and full message; never call Gmail send APIs from this chat. If a tool returns an error, report that actual error without claiming the action succeeded. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
+        { role: "system", content: "Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and requesting approval to send or reply. Earlier assistant messages may contain outdated claims about integrations; verify capabilities with the currently available tools and report their actual errors. Use the tools for real Gmail actions instead of claiming Gmail is inaccessible. Draft creation saves to Gmail Drafts but does not send. Sending and replying must only create an Approval Center request containing the exact recipient and full message; never call Gmail send APIs from this chat. If a tool returns an error, report that actual error without claiming the action succeeded. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
         ...input.messages,
       ];
       const latestText = latestUser?.content ?? "";
       const normalizedText = latestText.toLowerCase();
-      const hasEmailIntent = /\\b(email|emails|gmail|inbox|mail)\\b/.test(normalizedText);
-      const isSearchIntent = hasEmailIntent && /\\b(search|find|check|read|show|summari[sz]e|unread|latest)\\b/.test(normalizedText);
-      const isDraftIntent = /\\b(create|save|make|prepare)\\b/.test(normalizedText) && /\\b(draft|email)\\b/.test(normalizedText);
+      const hasEmailIntent = /\b(email|emails|gmail|inbox|mail)\b/.test(normalizedText);
+      const isSearchIntent = hasEmailIntent && /\b(search|find|check|read|show|summari[sz]e|unread|latest)\b/.test(normalizedText);
+      const isDraftIntent = /\b(create|save|make|prepare)\b/.test(normalizedText) && /\b(draft|email)\b/.test(normalizedText);
       const hasRecipient = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestText);
-      const hasSubject = /\\bsubject\\s*:/i.test(latestText);
-      const hasBody = /\\b(body|message)\\s*:/i.test(latestText);
-      const isSendIntent = /\\b(send|email)\\b/.test(normalizedText) && hasRecipient && hasSubject && hasBody;
+      const hasSubject = /\bsubject\\s*:/i.test(latestText);
+      const hasBody = /\b(body|message)\\s*:/i.test(latestText);
+      const isSendIntent = /\b(send|email)\b/.test(normalizedText) && hasRecipient && hasSubject && hasBody;
       const selectedTool = isSendIntent ? "gmail.send_message"
         : isDraftIntent && hasRecipient && hasSubject && hasBody ? "gmail.create_draft"
         : isSearchIntent ? "gmail.search_messages" : undefined;
       const toolChoice = selectedTool ? { name: selectedTool } as const : "auto" as const;
-      if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, model: selection.model ?? "configured-economy" });
+      if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, availableTools: gmailChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
       let finished = false;
       for (let round = 0; round < 5; round++) {
         const toolCalls: ToolCall[] = [];
