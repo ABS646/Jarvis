@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
 import { publicPlatformScript } from "./_core/publicConfig";
@@ -14,6 +15,28 @@ type AppOptions = {
   serveFrontend?: boolean;
 };
 
+const githubActionsJwks = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
+
+async function isAuthorizedScheduledWorker(req: express.Request): Promise<boolean> {
+  const authorization = req.header("authorization") ?? "";
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && authorization === `Bearer ${cronSecret}`) return true;
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return false;
+  try {
+    const { payload } = await jwtVerify(token, githubActionsJwks, {
+      issuer: "https://token.actions.githubusercontent.com",
+      audience: "jarvis-gmail-monitor",
+    });
+    return payload.repository === "ABS646/Jarvis"
+      && payload.ref === "refs/heads/main"
+      && payload.workflow_ref === "ABS646/Jarvis/.github/workflows/gmail-inbox-monitor.yml@refs/heads/main"
+      && payload.event_name === "schedule";
+  } catch {
+    return false;
+  }
+}
+
 export function createApp(options: AppOptions = {}): Express {
   const app = express();
 
@@ -26,8 +49,7 @@ export function createApp(options: AppOptions = {}): Express {
 
   const runScheduledWorker = async (req: express.Request, res: express.Response) => {
     try {
-      const cronSecret = process.env.CRON_SECRET;
-      if (!cronSecret || req.header("authorization") !== `Bearer ${cronSecret}`) {
+      if (!(await isAuthorizedScheduledWorker(req))) {
         res.status(401).json({ error: "scheduled worker authentication required" });
         return;
       }
