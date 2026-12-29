@@ -56,10 +56,14 @@ export function createApp(options: AppOptions = {}): Express {
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
       const gmailAutoReply = await processOwnerGmailAutoReplies();
-      for (let index = 0; index < 6 && Date.now() - startedAt < 45_000; index++) {
+      // Drain immediately-available jobs in the same invocation. Campaign jobs
+      // enqueue their next market batch as soon as the previous batch completes.
+      let processed = 0;
+      while (processed < 6 && Date.now() - startedAt < 45_000) {
         const result = await processNextBackgroundJob();
-        results.push(result);
         if (result.status === "idle") break;
+        results.push(result);
+        processed += 1;
       }
       res.status(200).json({ ok: true, gmailAutoReply, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
