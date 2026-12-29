@@ -139,7 +139,7 @@ export function registerChatStreamRoute(app: Express) {
           }
         }
         if (res.destroyed || finished) break;
-        if (!toolCalls.length) break;
+        if (!toolCalls.length) { if (round === 0 && selectedTool) throw new Error("The model did not return the required Gmail tool call. No Gmail action was performed."); break; }
         messages.push({ role: "assistant", content: "", tool_calls: toolCalls });
         const results = await Promise.all(toolCalls.map(async call => {
           const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message"].includes(call.function.name);
