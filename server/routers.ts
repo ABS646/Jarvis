@@ -341,7 +341,7 @@ export const appRouter = router({
               : {}),
           messages: chatMessages,
           tools: gmailChatTools,
-          toolChoice: "auto",
+          toolChoice: chatToolChoice,
           maxTokens: 1800,
         });
         logTiming("first_model_response_complete", firstModelStartedAt, { model: result.model });
