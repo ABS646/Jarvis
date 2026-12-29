@@ -18,6 +18,7 @@ import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
 import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
+import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
 import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
@@ -1355,6 +1356,8 @@ export const appRouter = router({
         body: z.string().trim().min(20).max(8000),
       }))
       .mutation(async ({ ctx, input }) => {
+        const outbound = await getOutboundKillSwitchState();
+        if (outbound.paused) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outbound.reason || "Outbound sending is paused." });
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
         const leadResult = await db.execute(sql`
@@ -1596,6 +1599,24 @@ export const appRouter = router({
       }),
   }),
 
+  outbound: router({
+    killSwitch: router({
+      status: adminProcedure.query(() => getOutboundKillSwitchState()),
+      set: adminProcedure
+        .input(z.object({ paused: z.boolean(), reason: z.string().trim().max(500).default("") }))
+        .mutation(async ({ ctx, input }) => {
+          const state = await setOutboundKillSwitchState(input.paused, input.reason, ctx.user.id);
+          await createActivityEvent({
+            userId: ctx.user.id,
+            kind: input.paused ? "wait" : "success",
+            message: input.paused ? "Owner paused all outbound email sending." : "Owner resumed outbound email sending.",
+            metadata: JSON.stringify({ paused: input.paused, reason: input.reason }),
+          });
+          return state;
+        }),
+    }),
+  }),
+
   gmail: router({
     status: adminProcedure.query(async ({ ctx }) => {
       const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
@@ -1624,6 +1645,8 @@ export const appRouter = router({
     processRoutineReplies: adminProcedure
       .input(z.object({ maxMessages: z.number().int().min(1).max(10).default(5) }).optional())
       .mutation(async ({ ctx, input }) => {
+        const outbound = await getOutboundKillSwitchState();
+        if (outbound.paused) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outbound.reason || "Outbound sending is paused." });
         const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
         if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail in J.A.R.V.I.S first." });
         if (!ENV.gmailClientId || !ENV.gmailClientSecret) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gmail OAuth credentials are not configured." });
