@@ -31,7 +31,7 @@ async function isAuthorizedScheduledWorker(req: express.Request): Promise<boolea
     return payload.repository === "ABS646/Jarvis"
       && payload.ref === "refs/heads/main"
       && payload.workflow_ref === "ABS646/Jarvis/.github/workflows/gmail-inbox-monitor.yml@refs/heads/main"
-      && payload.event_name === "schedule";
+      && (payload.event_name === "schedule" || payload.event_name === "workflow_dispatch");
   } catch {
     return false;
   }
