@@ -1,10 +1,11 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
 import { listPlatformUsers } from "./db";
 import { ENV } from "./_core/env";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
+import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunter/chat-discovery";
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -51,6 +52,34 @@ export async function processNextBackgroundJob() {
       const result = await processAgentRun(payload.runId, job.userId);
       await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify(result));
       return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result };
+    } else if (job.kind === "lead_hunter_campaign") {
+      const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string };
+      if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
+      const market = campaign.markets[campaign.marketIndex];
+      const batch = await discoverRestaurantLeads(job.userId, [market], Math.min(campaign.remaining, 75));
+      const totalSaved = campaign.totalSaved + batch.totalSaved;
+      const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
+      const nextIndex = campaign.marketIndex + 1;
+      const complete = remaining < 5 || nextIndex >= campaign.markets.length;
+      const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
+      await updateWorkflowTask(campaign.taskId, job.userId, {
+        status: complete ? "completed" : "running",
+        progress,
+        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, lastMarket: market, latestBatch: batch.markets[0], status: complete ? "completed" : "running" }),
+      });
+      if (complete) {
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ totalSaved, completedMarkets: nextIndex }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex } };
+      }
+      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ marketCompleted: market, totalSaved }));
+      await queueBackgroundJob({
+        userId: job.userId,
+        kind: "lead_hunter_campaign",
+        payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved }),
+        idempotencyKey: `lead-hunter:${campaign.requestId}:${nextIndex}`,
+        runAfter: new Date(Date.now() + 1000),
+      });
+      return { status: "batch_succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex, totalMarkets: campaign.markets.length } };
     } else if (job.kind === "n8n_webhook") {
       await dispatchN8nWebhook(job);
       return { status: "waiting_callback" as const, jobId: job.id, kind: job.kind };
@@ -63,12 +92,16 @@ export async function processNextBackgroundJob() {
     const message = error instanceof Error ? error.message : "Background job failed";
     // Only replay idempotent internal work. Never automatically replay an external
     // webhook after an ambiguous response because the remote side may have acted.
-    const retryable = job.kind === "sync_connection" || job.kind === "health_check" || job.kind === "agent_run";
+    const retryable = job.kind === "sync_connection" || job.kind === "health_check" || job.kind === "agent_run" || job.kind === "lead_hunter_campaign";
     if (retryable && job.attempts < MAX_BACKGROUND_JOB_ATTEMPTS) {
       const delayMs = backgroundRetryDelayMs(job.attempts);
       const retryAt = new Date(Date.now() + delayMs);
       await retryBackgroundJob(job.id, retryAt, message);
       return { status: "retry_scheduled" as const, jobId: job.id, kind: job.kind, attempts: job.attempts, retryAt: retryAt.toISOString() };
+    }
+    if (job.kind === "lead_hunter_campaign") {
+      const campaign = JSON.parse(job.payload) as { taskId?: number };
+      if (Number.isSafeInteger(campaign.taskId) && campaign.taskId) await updateWorkflowTask(campaign.taskId, job.userId, { status: "failed", error: message.slice(0, 4000) });
     }
     if (job.kind === "agent_run") {
       const payload = JSON.parse(job.payload) as { runId?: number };
