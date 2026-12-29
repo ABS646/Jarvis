@@ -188,8 +188,14 @@ export function registerChatStreamRoute(app: Express) {
               if (effectiveLimit < 5) {
                 output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 500-lead chat request cap has already been reached." };
               } else {
-                output = await discoverRestaurantLeads(context.user!.id, parsed.markets, effectiveLimit);
-                leadHunterRemainingForRequest = Math.max(0, leadHunterRemainingForRequest - Number((output as { totalSaved?: number }).totalSaved ?? 0));
+                leadHunterRemainingForRequest -= effectiveLimit;
+                try {
+                  output = await discoverRestaurantLeads(context.user!.id, parsed.markets, effectiveLimit);
+                  leadHunterRemainingForRequest += Math.max(0, effectiveLimit - Number((output as { totalSaved?: number }).totalSaved ?? 0));
+                } catch (error) {
+                  leadHunterRemainingForRequest += effectiveLimit;
+                  throw error;
+                }
               }
             } else {
               output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
