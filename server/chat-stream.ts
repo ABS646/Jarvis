@@ -132,6 +132,7 @@ export function registerChatStreamRoute(app: Express) {
         : isSearchIntent ? "gmail.search_messages" : undefined;
       const toolChoice = selectedTool ? { name: selectedTool } as const : "auto" as const;
       if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, availableTools: gmailChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
+      let leadHunterRemainingForRequest = 500;
       let finished = false;
       for (let round = 0; round < 5; round++) {
         const toolCalls: ToolCall[] = [];
@@ -183,7 +184,13 @@ export function registerChatStreamRoute(app: Express) {
             let output: unknown;
                         if (call.function.name === "leads.discover_restaurants") {
               const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
-              output = await discoverRestaurantLeads(context.user!.id, parsed.markets, parsed.limit);
+              const effectiveLimit = Math.min(parsed.limit, leadHunterRemainingForRequest);
+              if (effectiveLimit < 5) {
+                output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 500-lead chat request cap has already been reached." };
+              } else {
+                output = await discoverRestaurantLeads(context.user!.id, parsed.markets, effectiveLimit);
+                leadHunterRemainingForRequest = Math.max(0, leadHunterRemainingForRequest - Number((output as { totalSaved?: number }).totalSaved ?? 0));
+              }
             } else {
               output = await executeAgentTool(call.function.name, args, { userId: context.user!.id, stepId: 0 });
             }
