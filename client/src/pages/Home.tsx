@@ -1585,7 +1585,7 @@ export default function Home() {
     try {
       await approvalDecide.mutateAsync({ id: Number(item.id), status: approved ? "approved" : "rejected" });
       flash(approved ? "Approval recorded" : "Action rejected", approved
-        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : `${item.action} is approved, but execution is tracked separately.`
+        ? item.tag === "agent_tool" ? "The agent run has been queued to resume this approved step." : item.tag === "gmail_chat" ? "The approved email was sent through your connected Gmail account." : `${item.action} is approved and recorded.`
         : item.tag === "agent_tool" ? "The agent run has been stopped. The rejected action will not execute." : "The workflow remains paused and no action was sent.");
     } catch (error) {
       flash("Approval could not be saved", error instanceof Error ? error.message : "The approval service is unavailable.");
