@@ -63,7 +63,7 @@ export async function processNextBackgroundJob() {
       const complete = remaining < 5 || nextIndex >= campaign.markets.length;
       const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
       await updateWorkflowTask(campaign.taskId, job.userId, {
-        status: complete ? "completed" : "in_progress",
+        status: complete ? "completed" : "running",
         progress,
         detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, lastMarket: market, latestBatch: batch.markets[0], status: complete ? "completed" : "running" }),
       });
