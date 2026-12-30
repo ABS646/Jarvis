@@ -1657,8 +1657,10 @@ export default function Home() {
           {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign").slice(0, 3).map(task => {
             const campaign = parseLeadCampaignDetail(task.detail);
             if (!campaign) return null;
-            const total = campaign.totalSaved ?? 0;
-            const requested = campaign.requestedMaximum ?? 0;
+            const total = Math.min(100, Math.max(0, campaign.totalSaved ?? 0));
+            // Older persisted campaigns may still contain the retired 500-lead target.
+            // The current product limit is 100, so never display a larger target.
+            const requested = Math.min(100, Math.max(total, campaign.requestedMaximum ?? 100));
             const progress = task.progress ?? 0;
             return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.error === "Stopped by you" ? "STOPPED" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{(task.status === "pending" || task.status === "running") && <button type="button" className="secondary-action" onClick={async () => { await leadStop.mutateAsync(); await workflowTasksQuery.refetch(); }}>Stop search</button>}{task.error && <span>{task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
           })}
