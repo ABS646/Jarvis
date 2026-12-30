@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent } from "./campaigns";
+import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent, isLeadHunterOwner } from "./campaigns";
 
 describe("Lead Hunter stop intent", () => {
   it("allows an explicit request to stop the campaign", () => {
@@ -28,5 +28,15 @@ describe("Lead Hunter status intent", () => {
   it("does not classify unrelated requests as campaign status", () => {
     expect(hasLeadCampaignStatusIntent("Continue the Lead Hunter campaign")).toBe(false);
     expect(hasLeadCampaignStatusIntent("Find restaurants in Amman")).toBe(false);
+  });
+});
+
+
+describe("Lead Hunter owner authorization", () => {
+  it("requires both the admin role and the configured owner email", () => {
+    expect(isLeadHunterOwner({ role: "admin", email: "owner@example.com" }, "owner@example.com")).toBe(true);
+    expect(isLeadHunterOwner({ role: "user", email: "owner@example.com" }, "owner@example.com")).toBe(false);
+    expect(isLeadHunterOwner({ role: "admin", email: "other@example.com" }, "owner@example.com")).toBe(false);
+    expect(isLeadHunterOwner({ role: "admin", email: "owner@example.com" }, "")).toBe(false);
   });
 });
