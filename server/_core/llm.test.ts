@@ -54,10 +54,11 @@ describe("OpenRouter-only AI routing and customer billing", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
     vi.stubEnv("GEMINI_API_KEY", "legacy-gemini-key");
     vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
+    reserveMock.mockResolvedValue({ id: 41, reservedUsd: 0.02 });
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 402 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(invokeLLM({ messages: [{ role: "user", content: "Hello" }] }))
+    await expect(invokeLLM({ billingUserId: 4, messages: [{ role: "user", content: "Hello" }] }))
       .rejects.toThrow("OpenRouter has insufficient credits");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toContain("openrouter.ai/api/v1/chat/completions");
@@ -186,7 +187,7 @@ describe("OpenRouter-only AI routing and customer billing", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(invokeLLM({ messages: [{ role: "user", content: "Hello" }] }))
+    await expect(invokeLLM({ billingUserId: 16, messages: [{ role: "user", content: "Hello" }] }))
       .rejects.toThrow("LLM_PROVIDER must be set to openrouter");
     expect(fetchMock).not.toHaveBeenCalled();
   });
