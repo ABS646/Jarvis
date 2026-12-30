@@ -66,6 +66,9 @@ export function quoteProviderCostCredits(providerCostUsd: number, fxRateOverride
   if (!Number.isFinite(providerCostUsd) || providerCostUsd < 0 || providerCostUsd > 100) {
     throw new Error("Provider cost is outside the supported billing range.");
   }
+  if (providerCostUsd === 0) {
+    return { estimatedCredits: 0, fxRateNgnPerUsd: fxRateOverride ?? null, providerCostUsd };
+  }
   const fxRateNgnPerUsd = fxRateOverride ?? getUsdNgnRate();
   if (!Number.isFinite(fxRateNgnPerUsd) || fxRateNgnPerUsd < 500 || fxRateNgnPerUsd > 5000) {
     throw new Error("The stored USD/NGN billing rate is invalid.");
