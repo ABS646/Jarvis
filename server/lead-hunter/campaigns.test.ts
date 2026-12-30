@@ -22,6 +22,7 @@ describe("Lead Hunter status intent", () => {
   it("detects requests for actual campaign progress", () => {
     expect(hasLeadCampaignStatusIntent("What is the Lead Hunter campaign status?")).toBe(true);
     expect(hasLeadCampaignStatusIntent("How many leads has the campaign found?")).toBe(true);
+    expect(hasLeadCampaignStatusIntent("How many leads have you found?")).toBe(true);
     expect(hasLeadCampaignStatusIntent("Show Lead Hunter progress")).toBe(true);
   });
 
