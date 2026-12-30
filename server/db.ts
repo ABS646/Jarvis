@@ -270,7 +270,7 @@ export async function queueBackgroundJob(values: InsertBackgroundJob) {
       .limit(1)
   )[0];
 }
-export async function claimNextBackgroundJob() {
+export async function claimNextBackgroundJob(only?: { userId: number; kind: string }) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   const now = new Date();
@@ -280,7 +280,8 @@ export async function claimNextBackgroundJob() {
     .where(
       and(
         eq(backgroundJobs.status, "queued"),
-        lte(backgroundJobs.runAfter, now)
+        lte(backgroundJobs.runAfter, now),
+        ...(only ? [eq(backgroundJobs.userId, only.userId), eq(backgroundJobs.kind, only.kind as typeof backgroundJobs.$inferSelect.kind)] : [])
       )
     )
     .orderBy(asc(backgroundJobs.runAfter))

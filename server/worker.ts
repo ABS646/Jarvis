@@ -6,6 +6,10 @@ import { listPlatformUsers } from "./db";
 import { ENV } from "./_core/env";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
 import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunter/chat-discovery";
+import { isCampaignStopped } from "./lead-hunter/campaigns";
+
+// Two at a time, started 1.1s apart, to stay polite to the free OpenStreetMap services.
+const MARKETS_PER_BATCH = 2;
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -34,9 +38,9 @@ async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgr
   await markBackgroundJobWaiting(job.id);
 }
 
-export async function processNextBackgroundJob() {
+export async function processNextBackgroundJob(only?: { userId: number; kind: string }) {
   await recoverStaleBackgroundJobs();
-  const job = await claimNextBackgroundJob();
+  const job = await claimNextBackgroundJob(only);
   if (!job) return { status: "idle" as const };
 
   try {
@@ -55,7 +59,13 @@ export async function processNextBackgroundJob() {
     } else if (job.kind === "lead_hunter_campaign") {
       const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
-      const market = campaign.markets[campaign.marketIndex];
+      if (await isCampaignStopped(job.userId, campaign.taskId)) {
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
+      }
+      const size = Math.max(1, Math.min(MARKETS_PER_BATCH, Math.floor(campaign.remaining / 5)));
+      const batchMarkets = campaign.markets.slice(campaign.marketIndex, campaign.marketIndex + size);
+      const market = batchMarkets[0];
       // Publish the active market before the network lookup so chat never leaves
       // a queued campaign looking frozen while the worker is searching.
       await updateWorkflowTask(campaign.taskId, job.userId, {
@@ -72,7 +82,19 @@ export async function processNextBackgroundJob() {
           status: "searching",
         }),
       });
-      const batch = await discoverRestaurantLeads(job.userId, [market], Math.min(campaign.remaining, 75));
+      const quota = Math.min(75, Math.floor(campaign.remaining / batchMarkets.length));
+      const settled = await Promise.allSettled(batchMarkets.map(async (item, index) => {
+        if (index) await new Promise(resolve => setTimeout(resolve, index * 1100));
+        return discoverRestaurantLeads(job.userId, [item], quota);
+      }));
+      const succeeded = settled.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+      // One failing city is skipped; if every city fails, the job is retried.
+      if (!succeeded.length) throw (settled[0] as PromiseRejectedResult).reason;
+      const batch = {
+        totalSaved: succeeded.reduce((sum, result) => sum + result.totalSaved, 0),
+        leads: succeeded.flatMap(result => result.leads),
+        markets: succeeded.flatMap(result => result.markets),
+      };
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
@@ -92,7 +114,11 @@ export async function processNextBackgroundJob() {
           idempotencyKey: `lead-hunter-email:${campaign.taskId}:${lead.id}`,
         });
       }
-      const nextIndex = campaign.marketIndex + 1;
+      const nextIndex = campaign.marketIndex + batchMarkets.length;
+      if (await isCampaignStopped(job.userId, campaign.taskId)) {
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
+      }
       const complete = remaining < 5 || nextIndex >= campaign.markets.length;
       const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
       await updateWorkflowTask(campaign.taskId, job.userId, {
