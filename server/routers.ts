@@ -102,7 +102,7 @@ async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promi
   const inputBytes = Math.floor(rawBase64.length * 3 / 4);
   if (inputBytes > 2.5 * 1024 * 1024) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Audio files must be 2.5 MiB or smaller." });
   if (!ENV.openRouterApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription requires the configured OpenRouter provider." });
-  if (process.env.JARVIS_AUDIO_TRANSCRIPTION_BILLING_READY !== "true") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid audio transcription is temporarily paused until duration-based provider pricing and a request-level spending ceiling are verified." });
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription remains paused until duration-based provider pricing and customer-wallet reservation/settlement are implemented. The readiness flag cannot bypass this billing gate." });
   const reservation = await reserveProviderSpend({ userId, model: "openai/whisper-large-v3", inputBytes, outputTokens: 600 });
   try {
     const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
