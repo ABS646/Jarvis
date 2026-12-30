@@ -20,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -91,40 +91,11 @@ function estimateOpenRouterVideoCost(
   return Math.ceil(estimate * 1_000_000) / 1_000_000;
 }
 
-async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promise<string> {
-  const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
-  if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
-  const subtype = match[1].toLowerCase();
-  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype === "mp4" ? "m4a" : subtype.replace(/^x-/, "");
-  const supported = new Set(["wav", "mp3", "flac", "m4a", "ogg", "webm", "aac"]);
-  if (!supported.has(format)) throw new TRPCError({ code: "BAD_REQUEST", message: "Supported audio formats are WAV, MP3, FLAC, M4A, OGG, WebM and AAC." });
-  const rawBase64 = match[2];
-  const inputBytes = Math.floor(rawBase64.length * 3 / 4);
-  if (inputBytes > 2.5 * 1024 * 1024) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Audio files must be 2.5 MiB or smaller." });
-  if (!ENV.openRouterApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription requires the configured OpenRouter provider." });
-  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription remains paused until duration-based provider pricing and customer-wallet reservation/settlement are implemented. The readiness flag cannot bypass this billing gate." });
-  const reservation = await reserveProviderSpend({ userId, model: "openai/whisper-large-v3", inputBytes, outputTokens: 600 });
-  try {
-    const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + ENV.openRouterApiKey },
-      body: JSON.stringify({ model: "openai/whisper-large-v3", input_audio: { data: rawBase64, format } }),
-      signal: AbortSignal.timeout(55_000),
-    });
-    if (!response.ok) {
-      const status = response.status;
-      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      throw new Error("OpenRouter transcription failed (HTTP " + status + ").");
-    }
-    const result = await response.json() as { text?: string; usage?: { cost?: number; total_tokens?: number } };
-    const transcript = typeof result.text === "string" ? result.text.trim() : "";
-    if (!transcript) throw new Error("The audio provider returned an empty transcript.");
-    await settleProviderSpend(reservation.id, Number.isFinite(result.usage?.cost) ? Number(result.usage?.cost) : reservation.reservedUsd, "succeeded", Number(result.usage?.total_tokens ?? 0));
-    return transcript;
-  } catch (error) {
-    await settleProviderSpend(reservation.id, 0, "failed");
-    throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Audio transcription failed." });
-  }
+async function transcribeOpenRouterAudio(_dataUrl: string, _userId: number): Promise<string> {
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: "Audio transcription remains paused until duration-based provider pricing and customer-wallet reservation/settlement are implemented. The readiness flag cannot bypass this billing gate.",
+  });
 }
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
