@@ -919,7 +919,7 @@ export const appRouter = router({
           const approvalMeta = await db.execute(sql`SELECT tag, detail FROM approval_requests
             WHERE id = ${input.id} AND "userId" = ${ctx.user.id} LIMIT 1`);
           const meta = (approvalMeta.rows ?? [])[0] as { tag: string; detail: string } | undefined;
-          if (meta?.tag === "lead_outreach") {
+          if (input.status === "approved" && meta?.tag === "lead_outreach") {
             let pendingPayload: { channel?: string };
             try { pendingPayload = JSON.parse(meta.detail) as { channel?: string }; }
             catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
