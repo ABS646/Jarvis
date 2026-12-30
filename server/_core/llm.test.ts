@@ -143,7 +143,7 @@ describe("OpenRouter-only AI routing and customer billing", () => {
     await expect(invokeLLM({ billingUserId: 8, messages: [{ role: "user", content: "Hello" }] }))
       .rejects.toThrow("OpenRouter has insufficient credits");
     expect(settleCustomerMock).toHaveBeenCalledWith(43, 0);
-    expect(settleMock).toHaveBeenCalledWith(43, 0, "failed");
+    expect(settleMock).toHaveBeenCalledWith(43, 0, "failed", 0);
   });
 
   it("settles streamed customer usage using OpenRouter's reported cost", async () => {
