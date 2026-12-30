@@ -24,7 +24,7 @@ export function isLeadHunterOwner(user: { role?: string | null; email?: string |
 /** Detect a direct request for persisted Lead Hunter campaign progress. */
 export function hasLeadCampaignStatusIntent(message: string) {
   const text = message.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-  return /\b(lead hunter|lead search|campaign)\b/.test(text) &&
+  return (/\b(lead hunter|lead search|campaign)\b/.test(text) || /\b(how many leads|leads found|leads saved|lead count)\b/.test(text)) &&
     /\b(status|progress|how many|found|results|searching|running|complete|completed)\b/.test(text);
 }
 
