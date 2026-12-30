@@ -522,6 +522,7 @@ function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: stri
       <div className="metric-card"><span>SPENT</span><strong>{money(budget.data.spentUsd)}</strong><small>Settled AI and video usage</small></div>
       <div className="metric-card"><span>RESERVED</span><strong>{money(budget.data.reservedUsd)}</strong><small>Requests and video jobs in progress</small></div>
       <div className="metric-card"><span>AVAILABLE</span><strong>{money(budget.data.remainingUsd)}</strong><small>Remaining shared capacity</small></div>
+      <div className="metric-card"><span>CUSTOMER BILLING REVIEW</span><strong>{budget.data.customerBillingReviewRequired}</strong><small>Settlements needing owner reconciliation</small></div>
     </div>
     <div className="surface-panel settings-card">
       <div className="panel-heading"><div><span className="section-eyebrow">OWNER SPEND CONTROL</span><h2>Shared AI + video budget</h2></div><ShieldCheck size={18} /></div>
@@ -534,7 +535,7 @@ function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: stri
     </div>
     <div className="surface-panel approval-history-panel">
       <div className="panel-heading"><div><span className="section-eyebrow">USAGE LEDGER</span><h2>Recent provider activity</h2></div><button className="text-action" onClick={() => void budget.refetch()}><RefreshCw size={14} /> Refresh</button></div>
-      {budget.data.usage.length ? <div className="approval-history-list">{budget.data.usage.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.provider} · {item.model}</strong><small>{new Date(item.createdAt).toLocaleString()} · User {item.userId ?? "unknown"} · Reserved {money(item.reservedUsd)}</small></div><span className={item.status === "succeeded" ? "history-approved" : item.status === "failed" ? "history-rejected" : "history-pending"}>{item.status === "succeeded" ? money(item.actualUsd) : item.status.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No provider usage has been recorded yet.</span></div>}
+      {budget.data.usage.length ? <div className="approval-history-list">{budget.data.usage.map(item => <div className="approval-history-row" key={item.id}><div><strong>{item.provider} · {item.model}</strong><small>{new Date(item.createdAt).toLocaleString()} · User {item.userId ?? "unknown"} · Provider {money(item.actualUsd)} · Customer credits {item.actualCredits}/{item.reservedCredits}</small></div><span className={item.billingStatus === "review_required" ? "history-rejected" : item.status === "succeeded" ? "history-approved" : item.status === "failed" ? "history-rejected" : "history-pending"}>{item.billingStatus === "review_required" ? "BILLING REVIEW REQUIRED" : item.billingStatus.toUpperCase()}</span></div>)}</div> : <div className="empty-state compact"><Clock3 size={20} /><span>No provider usage has been recorded yet.</span></div>}
     </div>
   </div>;
 }
