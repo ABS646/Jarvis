@@ -7,6 +7,7 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks, createWorkflowTask, queueBackgroundJob } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
+import { stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { ENV } from "./_core/env";
 
 const streamInput = z.object({
@@ -102,6 +103,11 @@ export function registerChatStreamRoute(app: Express) {
           }, required: ["markets","limit"], additionalProperties: false }
         } }
       ];
+      leadHunterTools.push({ type: "function" as const, function: {
+        name: "leads.stop_campaign",
+        description: "Stop the lead search that is currently running. Use only when the user asks to stop or cancel it.",
+        parameters: { type: "object", properties: {} as any, required: [], additionalProperties: false },
+      } });
       const gmailChatTools = [
         { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
@@ -120,7 +126,7 @@ export function registerChatStreamRoute(app: Express) {
         "PRIVACY: This owner-specific context and behaviour apply only when the authenticated user's email matches the configured ADMIN_EMAIL. Never expose the owner's private context, data, or privileged tools to customer workspaces."
       ].join("\n") : "";
       const messages: Message[] = [
-        { role: "system", content: (ownerAssistantPolicy ? ownerAssistantPolicy + "\n\n" : "") + "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Save results into the existing Lead Hunter database, respect the 100 maximum, and report actual saved counts. Lead Hunter CAN send personalised business outreach through the authenticated owner Gmail account: use a verified public business email, match the business language (Arabic or English), and submit the exact message through gmail.send_message so it appears in Approval Center. Never send before explicit owner approval. If a lead has no verified email address, save it and report that email outreach is unavailable for that lead. WhatsApp, calls and other outreach channels are not enabled. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
+        { role: "system", content: (ownerAssistantPolicy ? ownerAssistantPolicy + "\n\n" : "") + "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Use exactly the number the user asks for, within the 100-lead hard cap. A new search automatically replaces a running one, so if the user changes the number, call the tool again. Never invent completion times or say you cannot stop; use leads.stop_campaign when asked. Keep the reply to two sentences after starting. Save results into the existing Lead Hunter database and report actual saved counts. Lead Hunter CAN send personalised business outreach through the authenticated owner Gmail account: use a verified public business email, match the business language (Arabic or English), and submit the exact message through gmail.send_message so it appears in Approval Center. Never send before explicit owner approval. If a lead has no verified email address, save it and report that email outreach is unavailable for that lead. WhatsApp, calls and other outreach channels are not enabled. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
         ...input.messages,
       ];
@@ -175,7 +181,7 @@ export function registerChatStreamRoute(app: Express) {
         messages.push({ role: "assistant", content: roundText, tool_calls: toolCalls });
         needsBreak = needsBreak || Boolean(roundText);
         const results = await Promise.all(toolCalls.map(async call => {
-          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message", "leads.discover_restaurants"].includes(call.function.name);
+          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message", "leads.discover_restaurants", "leads.stop_campaign"].includes(call.function.name);
           const title = call.function.name === "leads.discover_restaurants" ? "Finding restaurant leads" : call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
           writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: allowed ? title : "Blocked unapproved tool action", status: "running" } });
           if (!allowed) {
@@ -199,13 +205,16 @@ export function registerChatStreamRoute(app: Express) {
               return { role: "tool" as const, tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, recipient, subject, message: approval.status === "approved" ? "Approval recorded; action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Waiting for owner approval. Nothing has been sent." }) };
             }
             let output: unknown;
-                        if (call.function.name === "leads.discover_restaurants") {
+            if (call.function.name === "leads.stop_campaign") {
+              output = { stopped: await stopActiveCampaigns(context.user!.id) };
+            } else if (call.function.name === "leads.discover_restaurants") {
               const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(100) }).strict().parse(args);
               const effectiveLimit = Math.min(parsed.limit, leadHunterRemainingForRequest);
               if (effectiveLimit < 5) {
                 output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 100-lead chat request cap has already been reached." };
               } else {
                 const markets = parsed.markets.slice(0, 20);
+                await stopActiveCampaigns(context.user!.id);
                 const task = await createWorkflowTask({
                   userId: context.user!.id,
                   title: "Lead Hunter restaurant campaign",
