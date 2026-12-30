@@ -59,6 +59,10 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
     } else if (job.kind === "lead_hunter_campaign") {
       const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
+      // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
+      // before any discovery call so legacy payloads cannot continue past 100.
+      campaign.totalSaved = Math.min(100, Math.max(0, Number(campaign.totalSaved) || 0));
+      campaign.remaining = Math.min(campaign.remaining, 100 - campaign.totalSaved);
       if (await isCampaignStopped(job.userId, campaign.taskId)) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
@@ -91,8 +95,8 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       // One failing city is skipped; if every city fails, the job is retried.
       if (!succeeded.length) throw (settled[0] as PromiseRejectedResult).reason;
       const batch = {
-        totalSaved: succeeded.reduce((sum, result) => sum + result.totalSaved, 0),
-        leads: succeeded.flatMap(result => result.leads),
+        totalSaved: Math.min(campaign.remaining, succeeded.reduce((sum, result) => sum + result.totalSaved, 0)),
+        leads: succeeded.flatMap(result => result.leads).slice(0, campaign.remaining),
         markets: succeeded.flatMap(result => result.markets),
       };
       const totalSaved = campaign.totalSaved + batch.totalSaved;
