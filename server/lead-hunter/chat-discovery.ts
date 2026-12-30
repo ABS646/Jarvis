@@ -22,7 +22,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
 
   for (const market of markets.slice(0, 20)) {
-    if (remaining < 5) break;
+    if (remaining < 1) break;
     const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
     geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
     const geoResponse = await fetch(geocodeUrl, {
