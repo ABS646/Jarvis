@@ -56,7 +56,7 @@ export function createApp(options: AppOptions = {}): Express {
       }
       let creditReconciliation = { checked: 0, settled: 0, reviewRequired: 0 };
       try {
-        creditReconciliation = await reconcileSettledCustomerCredits(50);
+        creditReconciliation = await reconcileSettledCustomerCredits(10);
       } catch (error) {
         console.error("[J.A.R.V.I.S billing] Scheduled customer-credit reconciliation failed", error instanceof Error ? error.message : "unknown error");
       }
