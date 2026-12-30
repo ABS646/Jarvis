@@ -14,6 +14,13 @@ export function hasExplicitLeadStopIntent(message: string) {
     /\b(do not|dont|don't)\s+(continue|keep going)\b/.test(text);
 }
 
+/** Server-side owner identity check for privileged Lead Hunter tools. */
+export function isLeadHunterOwner(user: { role?: string | null; email?: string | null }, adminEmail: string) {
+  const configuredOwner = adminEmail.trim().toLowerCase();
+  return user.role === "admin" && configuredOwner.length > 0 &&
+    user.email?.trim().toLowerCase() === configuredOwner;
+}
+
 /** Detect a direct request for persisted Lead Hunter campaign progress. */
 export function hasLeadCampaignStatusIntent(message: string) {
   const text = message.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
