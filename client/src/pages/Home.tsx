@@ -770,6 +770,28 @@ export default function Home() {
   const workflowTaskCreate = trpc.workflows.tasks.create.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); setNewTaskTitle(""); setNewTaskDetail(""); flash("Task saved", "The task was persisted to your workspace."); }, onError: error => flash("Task could not be saved", error.message) });
   const workflowTaskUpdate = trpc.workflows.tasks.update.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); }, onError: error => flash("Task update failed", error.message) });
   const workflowTaskDelete = trpc.workflows.tasks.delete.useMutation({ onSuccess: async () => { await workflowTasksQuery.refetch(); flash("Task deleted", "The task was removed from your workspace."); }, onError: error => flash("Task could not be deleted", error.message) });
+  const leadAdvance = trpc.leadCampaigns.advance.useMutation();
+  const leadStop = trpc.leadCampaigns.stop.useMutation();
+  const advancingRef = useRef(false);
+  const hasActiveCampaign = (workflowTasksQuery.data ?? []).some(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running"));
+  useEffect(() => {
+    if (!hasActiveCampaign) return;
+    const run = async () => {
+      if (advancingRef.current) return;
+      advancingRef.current = true;
+      try {
+        await leadAdvance.mutateAsync();
+        await workflowTasksQuery.refetch();
+      } catch (error) {
+        console.warn("[Lead Hunter] advance failed", error);
+      } finally {
+        advancingRef.current = false;
+      }
+    };
+    void run();
+    const timer = window.setInterval(() => void run(), 2000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveCampaign]);
   const approvalsQuery = trpc.workflows.approvals.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 5000, refetchIntervalInBackground: true });
   const approvalDecide = trpc.workflows.approvals.decide.useMutation({
     onSuccess: async () => {
@@ -1491,7 +1513,6 @@ export default function Home() {
         addLog("success", streamedText);
         speakAssistant(streamedText);
         setLastAction("SYSTEM READY");
-        flash("J.A.R.V.I.S responded", "The response was streamed as it was generated.");
         return;
       }
       const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: safeMessages });
@@ -1639,7 +1660,7 @@ export default function Home() {
             const total = campaign.totalSaved ?? 0;
             const requested = campaign.requestedMaximum ?? 0;
             const progress = task.progress ?? 0;
-            return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{task.error && <span>{task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
+            return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.error === "Stopped by you" ? "STOPPED" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{(task.status === "pending" || task.status === "running") && <button type="button" className="secondary-action" onClick={async () => { await leadStop.mutateAsync(); await workflowTasksQuery.refetch(); }}>Stop search</button>}{task.error && <span>{task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
           })}
           {approvals.filter(item => item.tag === "gmail_chat").map(item => {
             const draft = parseGmailApproval(item.detail);
