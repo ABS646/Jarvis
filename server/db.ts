@@ -87,6 +87,19 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   }
 }
 
+export async function isConfiguredPlatformOwner(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available while checking billing privileges.");
+  const configuredEmail = ENV.adminEmail.trim().toLowerCase();
+  if (!configuredEmail) return false;
+  const result = await db.select({ role: users.role, email: users.email })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const user = result[0];
+  return Boolean(user && user.role === "admin" && user.email?.trim().toLowerCase() === configuredEmail);
+}
+
 export async function getUserByOpenId(openId: string) {
   const db = await getDb();
   if (!db) {
