@@ -143,28 +143,28 @@ export async function reserveCustomerCreditsForUsage(id: number, userId: number,
   const db = await getDb();
   if (!db) throw new Error("Customer credit reservation is blocked because the database is unavailable.");
   await db.transaction(async tx => {
-    const locked = await tx.execute(sql\`SELECT user_id, reserved_credits, billing_status
-      FROM provider_usage WHERE id = \${id} FOR UPDATE\`);
+    const locked = await tx.execute(sql`SELECT user_id, reserved_credits, billing_status
+      FROM provider_usage WHERE id = ${id} FOR UPDATE`);
     const row = (locked as unknown as { rows?: Array<{ user_id: number; reserved_credits: number; billing_status: string }> }).rows?.[0];
     if (!row || Number(row.user_id) !== userId) throw new Error("Provider usage reservation could not be verified.");
     if (row.billing_status === "reserved") return;
     if (row.billing_status !== "pending" || Number(row.reserved_credits) !== credits) {
       throw new Error("Provider usage credit reservation is not in a reservable state.");
     }
-    await tx.execute(sql\`INSERT INTO credit_wallets ("userId", balance) VALUES (\${userId}, 0)
-      ON CONFLICT ("userId") DO NOTHING\`);
-    const updated = await tx.execute(sql\`UPDATE credit_wallets
-      SET balance = balance - \${credits}, "updatedAt" = NOW()
-      WHERE "userId" = \${userId} AND balance >= \${credits}
-      RETURNING balance\`);
+    await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance) VALUES (${userId}, 0)
+      ON CONFLICT ("userId") DO NOTHING`);
+    const updated = await tx.execute(sql`UPDATE credit_wallets
+      SET balance = balance - ${credits}, "updatedAt" = NOW()
+      WHERE "userId" = ${userId} AND balance >= ${credits}
+      RETURNING balance`);
     const updatedRows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
     if (!updatedRows[0]) throw new Error("Insufficient credits. Add credits before using paid AI.");
-    await tx.execute(sql\`INSERT INTO credit_transactions
+    await tx.execute(sql`INSERT INTO credit_transactions
       ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-      VALUES (\${userId}, \${-credits}, \${updatedRows[0].balance}, 'usage',
-        'Reserved maximum AI provider cost', \${"provider-usage:" + id + ":reserve"})
-      ON CONFLICT ("idempotencyKey") DO NOTHING\`);
-    await tx.execute(sql\`UPDATE provider_usage SET billing_status = 'reserved' WHERE id = \${id} AND billing_status = 'pending'\`);
+      VALUES (${userId}, ${-credits}, ${updatedRows[0].balance}, 'usage',
+        'Reserved maximum AI provider cost', ${"provider-usage:" + id + ":reserve"})
+      ON CONFLICT ("idempotencyKey") DO NOTHING`);
+    await tx.execute(sql`UPDATE provider_usage SET billing_status = 'reserved' WHERE id = ${id} AND billing_status = 'pending'`);
   });
 }
 
@@ -172,8 +172,8 @@ export async function reserveCustomerCreditsForUsage(id: number, userId: number,
 export async function rejectCustomerCreditsForUsage(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Billing database unavailable while releasing customer reservation.");
-  await db.execute(sql\`UPDATE provider_usage SET billing_status = 'rejected'
-    WHERE id = \${id} AND billing_status = 'pending'\`);
+  await db.execute(sql`UPDATE provider_usage SET billing_status = 'rejected'
+    WHERE id = ${id} AND billing_status = 'pending'`);
 }
 
 /**
@@ -186,8 +186,8 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
   if (!db) throw new Error("Billing database unavailable while settling customer credits.");
   const safeCost = Number.isFinite(actualProviderCostUsd) ? Math.max(0, actualProviderCostUsd) : 0;
   return db.transaction(async tx => {
-    const locked = await tx.execute(sql\`SELECT user_id, reserved_credits, billing_fx_rate, billing_status
-      FROM provider_usage WHERE id = \${id} FOR UPDATE\`);
+    const locked = await tx.execute(sql`SELECT user_id, reserved_credits, billing_fx_rate, billing_status
+      FROM provider_usage WHERE id = ${id} FOR UPDATE`);
     const row = (locked as unknown as { rows?: Array<{
       user_id: number | null; reserved_credits: number; billing_fx_rate: string | number | null; billing_status: string;
     }> }).rows?.[0];
@@ -197,7 +197,7 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
     const fxRate = Number(row.billing_fx_rate);
     if (!Number.isSafeInteger(userId) || userId <= 0 || !Number.isSafeInteger(reservedCredits) ||
         reservedCredits <= 0 || !Number.isFinite(fxRate) || fxRate < 500 || fxRate > 5000) {
-      await tx.execute(sql\`UPDATE provider_usage SET billing_status = 'review_required' WHERE id = \${id}\`);
+      await tx.execute(sql`UPDATE provider_usage SET billing_status = 'review_required' WHERE id = ${id}`);
       return { status: "review_required" as const };
     }
 
@@ -205,41 +205,41 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
     try {
       settlement = calculateCreditSettlement(reservedCredits, safeCost, fxRate);
     } catch {
-      await tx.execute(sql\`UPDATE provider_usage SET billing_status = 'review_required' WHERE id = \${id}\`);
+      await tx.execute(sql`UPDATE provider_usage SET billing_status = 'review_required' WHERE id = ${id}`);
       return { status: "review_required" as const };
     }
 
     let billingStatus: "settled" | "review_required" = "settled";
     if (settlement.refundCredits > 0) {
-      const updated = await tx.execute(sql\`UPDATE credit_wallets
-        SET balance = balance + \${settlement.refundCredits}, "updatedAt" = NOW()
-        WHERE "userId" = \${userId} RETURNING balance\`);
+      const updated = await tx.execute(sql`UPDATE credit_wallets
+        SET balance = balance + ${settlement.refundCredits}, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} RETURNING balance`);
       const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
       if (!rows[0]) throw new Error("Customer wallet missing during provider credit refund.");
-      await tx.execute(sql\`INSERT INTO credit_transactions
+      await tx.execute(sql`INSERT INTO credit_transactions
         ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-        VALUES (\${userId}, \${settlement.refundCredits}, \${rows[0].balance}, 'refund',
-          'Refunded unused AI provider reservation', \${"provider-usage:" + id + ":refund"})
-        ON CONFLICT ("idempotencyKey") DO NOTHING\`);
+        VALUES (${userId}, ${settlement.refundCredits}, ${rows[0].balance}, 'refund',
+          'Refunded unused AI provider reservation', ${"provider-usage:" + id + ":refund"})
+        ON CONFLICT ("idempotencyKey") DO NOTHING`);
     } else if (settlement.additionalCredits > 0) {
-      const updated = await tx.execute(sql\`UPDATE credit_wallets
-        SET balance = balance - \${settlement.additionalCredits}, "updatedAt" = NOW()
-        WHERE "userId" = \${userId} AND balance >= \${settlement.additionalCredits}
-        RETURNING balance\`);
+      const updated = await tx.execute(sql`UPDATE credit_wallets
+        SET balance = balance - ${settlement.additionalCredits}, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} AND balance >= ${settlement.additionalCredits}
+        RETURNING balance`);
       const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
       if (!rows[0]) {
         billingStatus = "review_required";
       } else {
-        await tx.execute(sql\`INSERT INTO credit_transactions
+        await tx.execute(sql`INSERT INTO credit_transactions
           ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-          VALUES (\${userId}, \${-settlement.additionalCredits}, \${rows[0].balance}, 'usage',
-            'Settled additional AI provider cost', \${"provider-usage:" + id + ":overage"})
-          ON CONFLICT ("idempotencyKey") DO NOTHING\`);
+          VALUES (${userId}, ${-settlement.additionalCredits}, ${rows[0].balance}, 'usage',
+            'Settled additional AI provider cost', ${"provider-usage:" + id + ":overage"})
+          ON CONFLICT ("idempotencyKey") DO NOTHING`);
       }
     }
-    await tx.execute(sql\`UPDATE provider_usage
-      SET actual_credits = \${settlement.actualCredits}, billing_status = \${billingStatus}
-      WHERE id = \${id} AND billing_status = 'reserved'\`);
+    await tx.execute(sql`UPDATE provider_usage
+      SET actual_credits = ${settlement.actualCredits}, billing_status = ${billingStatus}
+      WHERE id = ${id} AND billing_status = 'reserved'`);
     return { status: billingStatus, actualCredits: settlement.actualCredits, refundCredits: settlement.refundCredits, additionalCredits: settlement.additionalCredits };
   });
 }
