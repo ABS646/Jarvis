@@ -13,6 +13,12 @@ const MARKETS_PER_BATCH = 2;
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
+export function clampLeadCampaignCapacity(totalSaved: number, remaining: number) {
+  const saved = Math.min(100, Math.max(0, Math.floor(Number.isFinite(totalSaved) ? totalSaved : 0)));
+  const available = Math.max(0, Math.floor(Number.isFinite(remaining) ? remaining : 0));
+  return { totalSaved: saved, remaining: Math.min(available, 100 - saved) };
+}
+
 export function backgroundRetryDelayMs(attempt: number) {
   const safeAttempt = Math.max(1, Math.min(Math.floor(attempt), MAX_BACKGROUND_JOB_ATTEMPTS));
   return Math.min(15 * 60_000, 30_000 * 2 ** (safeAttempt - 1));
@@ -61,8 +67,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
       // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
       // before any discovery call so legacy payloads cannot continue past 100.
-      campaign.totalSaved = Math.min(100, Math.max(0, Number(campaign.totalSaved) || 0));
-      campaign.remaining = Math.min(campaign.remaining, 100 - campaign.totalSaved);
+      Object.assign(campaign, clampLeadCampaignCapacity(campaign.totalSaved, campaign.remaining));
       if (await isCampaignStopped(job.userId, campaign.taskId)) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
