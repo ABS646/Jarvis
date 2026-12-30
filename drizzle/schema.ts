@@ -184,7 +184,7 @@ export const creditWallets = pgTable(
   },
   table => ({
     userUnique: uniqueIndex("credit_wallets_user_unique").on(table.userId),
-    balanceNonnegative: check("credit_wallets_balance_nonnegative", sql`${"${"}table.balance} >= 0`),
+    balanceNonnegative: check("credit_wallets_balance_nonnegative", sql`${table.balance} >= 0`),
   })
 );
 
