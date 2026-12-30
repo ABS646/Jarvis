@@ -7,7 +7,7 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks, createWorkflowTask, queueBackgroundJob } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
-import { stopActiveCampaigns } from "./lead-hunter/campaigns";
+import { hasExplicitLeadStopIntent, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { ENV } from "./_core/env";
 
 const streamInput = z.object({
@@ -206,7 +206,11 @@ export function registerChatStreamRoute(app: Express) {
             }
             let output: unknown;
             if (call.function.name === "leads.stop_campaign") {
-              output = { stopped: await stopActiveCampaigns(context.user!.id) };
+              if (!hasExplicitLeadStopIntent(latestText)) {
+                output = { stopped: 0, ignored: true, reason: "The latest user message did not explicitly ask to stop or cancel the Lead Hunter campaign." };
+              } else {
+                output = { stopped: await stopActiveCampaigns(context.user!.id) };
+              }
             } else if (call.function.name === "leads.discover_restaurants") {
               const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(100) }).strict().parse(args);
               const effectiveLimit = Math.min(parsed.limit, leadHunterRemainingForRequest);
