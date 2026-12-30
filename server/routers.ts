@@ -420,13 +420,15 @@ export const appRouter = router({
         reserved_credits, actual_credits, billing_fx_rate, billing_status, total_tokens, status, created_at
         FROM provider_usage ORDER BY created_at DESC LIMIT 50`);
       const usageRows = (usageResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+      const reviewResult = await db.execute(sql`SELECT COUNT(*)::int AS count FROM provider_usage WHERE billing_status = 'review_required'`);
+      const reviewRows = (reviewResult as unknown as { rows?: Array<{ count: number | string }> }).rows ?? [];
       const budgetUsd = Number(row.budget_usd);
       const spentUsd = Number(row.spent_usd);
       const reservedUsd = Number(row.reserved_usd);
       return {
         budgetUsd, spentUsd, reservedUsd,
         remainingUsd: Math.max(0, budgetUsd - spentUsd - reservedUsd),
-        customerBillingReviewRequired: usageRows.filter(item => item.billing_status === "review_required").length,
+        customerBillingReviewRequired: Number(reviewRows[0]?.count ?? 0),
         updatedAt: row.updated_at,
         usage: usageRows.map(item => ({
           id: Number(item.id), userId: item.user_id === null ? null : Number(item.user_id),
