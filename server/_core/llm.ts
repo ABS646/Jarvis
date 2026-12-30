@@ -267,17 +267,17 @@ async function reserveLlmProviderSpend(input: {
       throw error;
     }
   }
-  return reservation;
+  return { ...reservation, customerCreditsReserved: Boolean(customerQuote && customerQuote.estimatedCredits > 0) };
 }
 
 async function settleLlmProviderSpend(
-  reservation: { id: number; reservedUsd: number },
+  reservation: { id: number; reservedUsd: number; customerCreditsReserved: boolean },
   actualUsd: number,
   status: "succeeded" | "failed",
   totalTokens = 0,
 ) {
   try {
-    await settleCustomerCreditsForUsage(reservation.id, actualUsd);
+    if (reservation.customerCreditsReserved) await settleCustomerCreditsForUsage(reservation.id, actualUsd);
   } catch (error) {
     // Keep the provider ledger accurate even if customer settlement needs reconciliation.
     console.error("[J.A.R.V.I.S billing] Customer credit settlement requires review", {
