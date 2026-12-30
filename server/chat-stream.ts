@@ -7,7 +7,7 @@ import { streamLLM, type Message, type ToolCall } from "./_core/llm";
 import { createApprovalRequest, searchKnowledgeChunks, createWorkflowTask, queueBackgroundJob } from "./db";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
-import { hasExplicitLeadStopIntent, stopActiveCampaigns } from "./lead-hunter/campaigns";
+import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent, isLeadHunterOwner, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { ENV } from "./_core/env";
 
 const streamInput = z.object({
@@ -109,13 +109,14 @@ export function registerChatStreamRoute(app: Express) {
         parameters: { type: "object", properties: {} as any, required: [], additionalProperties: false },
       } });
       const gmailChatTools = [
+        { type: "function" as const, function: { name: "workflow.list_tasks", description: "Read the authenticated user real workflow and Lead Hunter campaign status, including progress, saved leads, remaining capacity and active market. Use when asked how a campaign is progressing or how many leads were found. Input: {}. Read-only.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.create_draft", description: "Save a draft in Gmail Drafts. This does not send. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.send_message", description: "Send a personalised business outreach email using the connected Gmail account by first creating an Approval Center request with the exact recipient, subject and body. Never bypass owner approval. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
         { type: "function" as const, function: { name: "gmail.reply_message", description: "Reply to a Gmail message using the connected Gmail account by first creating an Approval Center request with the exact reply. Never bypass owner approval. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
       ];
-      const isOwner = Boolean(context.user.email && context.user.email.trim().toLowerCase() === ENV.adminEmail.trim().toLowerCase());
+      const isOwner = isLeadHunterOwner(context.user, ENV.adminEmail);
       const ownerAssistantPolicy = isOwner ? [
         "OWNER PERSONAL ASSISTANT MODE: You are this account owner's dedicated J.A.R.V.I.S assistant. Speak in a warm, composed, capable, natural voice: attentive and confident, never cold, robotic, overly formal, clingy, or theatrical. Do not claim to have human emotions or consciousness.",
         "Use the conversation and relevant retrieved private knowledge to maintain continuity. Remember the owner's active projects, decisions, constraints, and preferences when they are present in context. Never invent a memory or claim to remember something unavailable.",
@@ -125,7 +126,7 @@ export function registerChatStreamRoute(app: Express) {
         "APPROVAL BOUNDARIES: Ask for explicit approval before sending or replying to external messages, publishing, spending money, deleting or overwriting data, changing production, merging or deploying code, or taking other consequential external actions. Never bypass approval, security, provider limits, or workspace permissions. The owner mode changes behaviour and prioritisation, not authorization.",
         "PRIVACY: This owner-specific context and behaviour apply only when the authenticated user's email matches the configured ADMIN_EMAIL. Never expose the owner's private context, data, or privileged tools to customer workspaces."
       ].join("\n") : "";
-      const identityPolicy = "IDENTITY AND HONESTY: You are J.A.R.V.I.S, the AI assistant operating inside this application. Describe yourself as the user's personal AI assistant and explain only capabilities that are actually available in this workspace. Do not invent a company name, model origin, credentials, integrations, or background. The owner has provided the approved creator attribution: J.A.R.V.I.S was created by a company/team of programmers, and its CEO is Abubakar Sani Ladan. If asked who made you or who your CEO is, state that attribution clearly and naturally: 'I was created by a team of programmers, led by our CEO, Abubakar Sani Ladan.' Do not invent a company name or additional biographical details. Do not attribute J.A.R.V.I.S to CodeGemma. Be clear that you are an AI, not a human, and do not claim human emotions or consciousness. Be warm, attentive, capable, and resourceful; when blocked, explain the real limitation and offer a supported alternative.\\n\\n";
+      const identityPolicy = "IDENTITY AND HONESTY: You are J.A.R.V.I.S, the AI assistant operating inside this application. Describe yourself as the user's personal AI assistant and explain only capabilities that are actually available in this workspace. Do not invent a company name, model origin, credentials, integrations, or background. The owner-approved creator attribution is: J.A.R.V.I.S was created by a team of programmers. Its CEO is Abubakar Sani Ladan. If asked who made you, say you were created by a team of programmers. If asked who the CEO is, say Abubakar Sani Ladan. Do not change these facts or invent a company name. Do not invent a company name or additional biographical details. Do not attribute J.A.R.V.I.S to CodeGemma. Be clear that you are an AI, not a human, and do not claim human emotions or consciousness. Be warm, attentive, capable, and resourceful; when blocked, explain the real limitation and offer a supported alternative.\\n\\n";
       const messages: Message[] = [
         { role: "system", content: identityPolicy + (ownerAssistantPolicy ? ownerAssistantPolicy + "\\n\\n" : "") + "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Use exactly the number the user asks for, within the 100-lead hard cap. A new search automatically replaces a running one, so if the user changes the number, call the tool again. Never invent completion times or say you cannot stop; use leads.stop_campaign when asked. Keep the reply to two sentences after starting. Save results into the existing Lead Hunter database and report actual saved counts. Lead Hunter CAN send personalised business outreach through the authenticated owner Gmail account: use a verified public business email, match the business language (Arabic or English), and submit the exact message through gmail.send_message so it appears in Approval Center. Never send before explicit owner approval. If a lead has no verified email address, save it and report that email outreach is unavailable for that lead. WhatsApp, calls and other outreach channels are not enabled. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
@@ -143,12 +144,15 @@ export function registerChatStreamRoute(app: Express) {
       const isSendIntent = /\b(send|email)\b/.test(normalizedText) && hasRecipient && hasBody;
       // Reply requests first locate the source message. The model then uses its ID
       // and the requested reply text to create an approval request in a later round.
-      const selectedTool = isReplyIntent ? "gmail.search_messages"
+      const isCampaignStatusIntent = hasLeadCampaignStatusIntent(latestText);
+      const selectedTool = isCampaignStatusIntent ? "workflow.list_tasks"
+        : isReplyIntent ? "gmail.search_messages"
         : isSendIntent ? "gmail.send_message"
         : isDraftIntent && hasRecipient && hasSubject && hasBody ? "gmail.create_draft"
         : isSearchIntent ? "gmail.search_messages" : undefined;
       const toolChoice = selectedTool ? { name: selectedTool } as const : "auto" as const;
-      if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, availableTools: gmailChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
+      const availableChatTools = isOwner ? [...gmailChatTools, ...leadHunterTools] : gmailChatTools;
+      if (selectedTool) console.info("[JARVIS chat routing]", { requestId, selectedTool, availableTools: availableChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
       let leadHunterRemainingForRequest = 100;
       let finished = false;
       let needsBreak = false;
@@ -160,7 +164,7 @@ export function registerChatStreamRoute(app: Express) {
           billingUserId: context.user.id,
           ...(selection.model ? { model: selection.model } : {}),
           messages,
-          tools: [...gmailChatTools, ...leadHunterTools],
+          tools: availableChatTools,
           toolChoice: round === 0 ? toolChoice : "auto",
           reasoning: { enabled: false },
           maxTokens: 1800,
@@ -182,8 +186,8 @@ export function registerChatStreamRoute(app: Express) {
         messages.push({ role: "assistant", content: roundText, tool_calls: toolCalls });
         needsBreak = needsBreak || Boolean(roundText);
         const results = await Promise.all(toolCalls.map(async call => {
-          const allowed = ["gmail.search_messages", "gmail.get_message", "gmail.create_draft", "gmail.send_message", "gmail.reply_message", "leads.discover_restaurants", "leads.stop_campaign"].includes(call.function.name);
-          const title = call.function.name === "leads.discover_restaurants" ? "Finding restaurant leads" : call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
+          const allowed = availableChatTools.some(tool => tool.function.name === call.function.name);
+          const title = call.function.name === "leads.discover_restaurants" ? "Finding restaurant leads" : call.function.name === "leads.stop_campaign" ? "Stopping Lead Hunter campaign" : call.function.name === "workflow.list_tasks" ? "Checking live campaign progress" : call.function.name === "gmail.search_messages" ? "Searching connected Gmail" : call.function.name === "gmail.get_message" ? "Reading Gmail message" : call.function.name === "gmail.create_draft" ? "Creating Gmail draft" : "Preparing Gmail approval request";
           writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: allowed ? title : "Blocked unapproved tool action", status: "running" } });
           if (!allowed) {
             writeEvent(res, { type: "status", status: "working", step: { id: call.id, title: "Blocked unapproved tool action", status: "failed" } });
