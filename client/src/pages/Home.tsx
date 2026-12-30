@@ -237,9 +237,13 @@ const parseLeadCampaignDetail = (detail: string) => {
 
 const parseGmailApproval = (detail: string) => {
   try {
-    const payload = JSON.parse(detail) as { input?: { to?: string; subject?: string; body?: string } };
+    const payload = JSON.parse(detail) as { toolName?: string; input?: { to?: string; subject?: string; body?: string; messageId?: string }; display?: { to?: string; subject?: string } };
     const input = payload.input;
-    return input?.to && input.subject && input.body ? input : null;
+    if (input?.to && input.subject && input.body) return input;
+    if (payload.toolName === "gmail.reply_message" && input?.messageId && input.body) {
+      return { to: payload.display?.to ?? "Reply to selected message", subject: payload.display?.subject ?? "Gmail reply", body: input.body };
+    }
+    return null;
   } catch { return null; }
 };
 
