@@ -6,7 +6,9 @@ export const STOPPED_MESSAGE = "Stopped by you";
 /** Only treat an unambiguous user cancellation request as permission to stop a campaign. */
 export function hasExplicitLeadStopIntent(message: string) {
   const text = message.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-  if (/\b(continue|resume|keep going|carry on|restart|start|run|search|find)\b/.test(text)) return false;
+  // Continuation language must never authorize cancellation. Do not block words
+  // like "search" here: they are valid targets in explicit "cancel the search" requests.
+  if (/\b(continue|resume|keep going|carry on|restart)\b/.test(text)) return false;
   return /\b(stop|cancel|halt|pause|abort)\b.{0,35}\b(lead hunter|lead search|campaign|search|it|this)\b/.test(text) ||
     /\b(lead hunter|lead search|campaign|search)\b.{0,35}\b(stop|cancel|halt|pause|abort)\b/.test(text) ||
     /\b(do not|dont|don't)\s+(continue|keep going)\b/.test(text);
