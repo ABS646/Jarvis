@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backgroundRetryDelayMs, MAX_BACKGROUND_JOB_ATTEMPTS } from "./worker";
+import { backgroundRetryDelayMs, clampLeadCampaignCapacity, MAX_BACKGROUND_JOB_ATTEMPTS } from "./worker";
 
 describe("background job retry policy", () => {
   it("uses bounded exponential backoff", () => {
@@ -13,5 +13,20 @@ describe("background job retry policy", () => {
     expect(MAX_BACKGROUND_JOB_ATTEMPTS).toBe(4);
     expect(backgroundRetryDelayMs(100)).toBe(240_000);
     expect(backgroundRetryDelayMs(0)).toBe(30_000);
+  });
+});
+
+
+describe("Lead Hunter campaign capacity", () => {
+  it("clamps legacy 500-lead jobs to the current 100-lead limit", () => {
+    expect(clampLeadCampaignCapacity(0, 500)).toEqual({ totalSaved: 0, remaining: 100 });
+  });
+
+  it("does not allow a resumed campaign to exceed 100 total leads", () => {
+    expect(clampLeadCampaignCapacity(60, 80)).toEqual({ totalSaved: 60, remaining: 40 });
+  });
+
+  it("returns no remaining capacity once 100 leads have been saved", () => {
+    expect(clampLeadCampaignCapacity(120, 20)).toEqual({ totalSaved: 100, remaining: 0 });
   });
 });
