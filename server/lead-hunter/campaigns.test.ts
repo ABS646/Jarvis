@@ -18,6 +18,14 @@ describe("Lead Hunter stop intent", () => {
 });
 
 
+describe("Lead Hunter outreach channel policy", () => {
+  it("permits Gmail email only; WhatsApp and calls stay disabled", () => {
+    expect(LEAD_OUTREACH_CHANNELS).toEqual(["email"]);
+    expect(LEAD_OUTREACH_CHANNELS).not.toContain("whatsapp");
+    expect(LEAD_OUTREACH_CHANNELS).not.toContain("call");
+  });
+});
+
 describe("Lead Hunter status intent", () => {
   it("detects requests for actual campaign progress", () => {
     expect(hasLeadCampaignStatusIntent("What is the Lead Hunter campaign status?")).toBe(true);
