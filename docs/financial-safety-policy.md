@@ -1,6 +1,6 @@
 # J.A.R.V.I.S Financial Safety and Profit Protection Policy
 
-**Status:** Approved specification; implementation and production activation require tests and owner review.  
+**Status:** Approved specification; implementation is being added behind the existing customer-wallet and provider-budget gates. Production activation still requires staging migration, reconciliation, tests and owner review.  
 **Currency:** NGN (₦), with provider costs converted using a monitored USD/NGN rate.  
 **Timezone:** Africa/Lagos.
 
@@ -51,7 +51,7 @@ Target at least 50% usage gross margin after the listed variable costs and fees.
 Before any paid call:
 1. Identify the provider, model/operation, current rate card and currency.
 2. Estimate the maximum billable cost for the requested operation, including output limits and any provider-billable retry.
-3. Convert the maximum cost to credits using 10 credits per ₦1 and the monitored exchange rate; round up.
+3. Convert the maximum cost to credits using exactly 10 credits per ₦1 and the stored, monitored exchange rate; round up. Do not add a second markup, contingency multiplier or cost-share divisor to this conversion.
 4. Atomically reserve sufficient credits from the wallet and verify the user, plan, per-task limit, daily/monthly limit, owner budget and provider budget.
 5. Submit the provider call only after all checks pass.
 6. Settle the reservation against actual provider cost and release unused reserved credits.
@@ -100,4 +100,4 @@ Before production activation:
 7. Run a usage-based profitability simulation including payment fees, applicable taxes, variable costs and separately allocated hosting.
 8. Obtain owner approval of final plan allowances and prices.
 
-**No production billing or paid feature should be enabled solely because this document exists.** Implementation must pass the release gates above.
+**No production billing or paid feature should be enabled solely because this document exists.** LLM wallet reservation and settlement code is now wired to the provider-usage ledger, but it remains unverified against staging until migration 0011 is applied and the concurrency, refund and reconciliation release gates above pass.
