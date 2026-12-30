@@ -1,6 +1,7 @@
 import { listWorkflowTasks, updateWorkflowTask } from "../db";
 
 export const CAMPAIGN_TITLE = "Lead Hunter restaurant campaign";
+export const LEAD_OUTREACH_CHANNELS = ["email"] as const;
 export const STOPPED_MESSAGE = "Stopped by you";
 
 /** Only treat an unambiguous user cancellation request as permission to stop a campaign. */
