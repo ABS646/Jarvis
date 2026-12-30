@@ -250,7 +250,7 @@ async function reserveLlmProviderSpend(input: {
   );
   const ownerExempt = await isConfiguredPlatformOwner(input.userId);
   if (input.hasUnpricedMedia) {
-    throw new Error("File and video AI inputs are not yet priced for customer billing. Use a text or image request until their maximum provider cost is verified.");
+    throw new Error("File and video AI inputs are not yet priced within the provider spending ceiling. Use a text or image request until their maximum provider cost is verified.");
   }
   const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
   const reservation = await reserveProviderSpend({
