@@ -585,7 +585,7 @@ export async function listWorkflowTasks(userId: number) {
     .select()
     .from(workflowTasks)
     .where(eq(workflowTasks.userId, userId))
-    .orderBy(desc(workflowTasks.updatedAt))
+    .orderBy(desc(workflowTasks.updatedAt), desc(workflowTasks.id))
     .limit(100);
 }
 export async function createWorkflowTask(values: InsertWorkflowTask) {
