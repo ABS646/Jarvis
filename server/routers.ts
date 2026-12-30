@@ -416,7 +416,8 @@ export const appRouter = router({
       const budgetRows = (budgetResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
       const row = budgetRows[0];
       if (!row) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Provider budget record could not be loaded." });
-      const usageResult = await db.execute(sql`SELECT id, user_id, provider, model, reserved_usd, actual_usd, total_tokens, status, created_at
+      const usageResult = await db.execute(sql`SELECT id, user_id, provider, model, reserved_usd, actual_usd,
+        reserved_credits, actual_credits, billing_fx_rate, billing_status, total_tokens, status, created_at
         FROM provider_usage ORDER BY created_at DESC LIMIT 50`);
       const usageRows = (usageResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
       const budgetUsd = Number(row.budget_usd);
@@ -425,11 +426,15 @@ export const appRouter = router({
       return {
         budgetUsd, spentUsd, reservedUsd,
         remainingUsd: Math.max(0, budgetUsd - spentUsd - reservedUsd),
+        customerBillingReviewRequired: usageRows.filter(item => item.billing_status === "review_required").length,
         updatedAt: row.updated_at,
         usage: usageRows.map(item => ({
           id: Number(item.id), userId: item.user_id === null ? null : Number(item.user_id),
           provider: String(item.provider), model: String(item.model),
           reservedUsd: Number(item.reserved_usd), actualUsd: Number(item.actual_usd),
+          reservedCredits: Number(item.reserved_credits ?? 0), actualCredits: Number(item.actual_credits ?? 0),
+          billingFxRate: item.billing_fx_rate == null ? null : Number(item.billing_fx_rate),
+          billingStatus: String(item.billing_status ?? "not_applicable"),
           totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at instanceof Date ? item.created_at.toISOString() : String(item.created_at),
         })),
       };
