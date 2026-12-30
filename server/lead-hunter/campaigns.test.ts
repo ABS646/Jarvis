@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent, isLeadHunterOwner } from "./campaigns";
+import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent, isLeadHunterOwner, LEAD_OUTREACH_CHANNELS } from "./campaigns";
 
 describe("Lead Hunter stop intent", () => {
   it("allows an explicit request to stop the campaign", () => {
