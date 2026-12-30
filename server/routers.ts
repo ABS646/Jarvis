@@ -13,6 +13,7 @@ import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptS
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
+import { isConfiguredPlatformOwner } from "./db";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -555,7 +556,8 @@ export const appRouter = router({
         const reservedUsd = reserveVideoProviderCost(estimateUsd);
         // Calculate customer pricing before reserving provider budget so a missing/invalid
         // FX configuration cannot strand a provider-budget reservation.
-        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
+        const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
+        const creditsReserved = ownerExempt ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
         try {
           if (creditsReserved > 0) {
@@ -617,6 +619,7 @@ export const appRouter = router({
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
         const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number };
+        const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
         const pollingUrl = metadata.pollingUrl || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`;
@@ -631,7 +634,7 @@ export const appRouter = router({
         let billingStatus = "reserved";
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return true;
+          if (ownerExempt || reservedCredits === 0) return true;
           const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
           if (actualCredits > reservedCredits) {
             // Keep the customer reservation intact and report review_required, but still
@@ -648,7 +651,7 @@ export const appRouter = router({
         };
         const releaseCustomerCredits = async () => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          if (ownerExempt || reservedCredits === 0) return;
           await grantCredits({
             userId: ctx.user.id, amount: reservedCredits,
             description: "Refunded video credits because the provider cancelled or expired the job",
