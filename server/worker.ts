@@ -75,7 +75,7 @@ export async function processNextBackgroundJob() {
       const batch = await discoverRestaurantLeads(job.userId, [market], Math.min(campaign.remaining, 75));
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
-      const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 500);
+      const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
       for (const lead of batch.leads ?? []) {
         if (!lead.email) continue;
         const arabic = /[\u0600-\u06FF]/.test(lead.name);
