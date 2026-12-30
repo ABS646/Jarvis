@@ -8,7 +8,7 @@ export type RestaurantLeadMarket = { city: string; country: string };
 export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available.");
-  const cap = Math.max(5, Math.min(500, Math.floor(maximum)));
+  const cap = Math.max(5, Math.min(100, Math.floor(maximum)));
   let remaining = cap;
   const results: Array<{ city: string; country: string; found: number; saved: number }> = [];
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
