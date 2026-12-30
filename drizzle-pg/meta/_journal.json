@@ -75,7 +75,7 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1798656000000,
+      "when": 1799060200000,
       "tag": "0010_lead_hunter_legacy_cap_and_chat_status",
       "breakpoints": true
     }
