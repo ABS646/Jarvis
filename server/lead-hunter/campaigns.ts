@@ -14,6 +14,13 @@ export function hasExplicitLeadStopIntent(message: string) {
     /\b(do not|dont|don't)\s+(continue|keep going)\b/.test(text);
 }
 
+/** Detect a direct request for persisted Lead Hunter campaign progress. */
+export function hasLeadCampaignStatusIntent(message: string) {
+  const text = message.toLowerCase().replace(/[^\\p{L}\\p{N}\\s]/gu, " ").replace(/\\s+/g, " ").trim();
+  return /\\b(lead hunter|lead search|campaign)\\b/.test(text) &&
+    /\\b(status|progress|how many|found|results|searching|running|complete|completed)\\b/.test(text);
+}
+
 export async function stopActiveCampaigns(userId: number) {
   const tasks = await listWorkflowTasks(userId);
   const active = tasks.filter(task => task.title === CAMPAIGN_TITLE && (task.status === "pending" || task.status === "running"));
