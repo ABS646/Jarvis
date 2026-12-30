@@ -669,7 +669,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
       signal: AbortSignal.timeout(PROVIDER_DEADLINE_MS),
     });
   } catch (error) {
-    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+    if (reservation) await settleLlmProviderSpend(reservation, reservation.reservedUsd, "failed");
     throw error;
   }
   console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_provider_headers", durationMs: Date.now() - providerStartedAt, status: response.status });
