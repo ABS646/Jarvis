@@ -67,7 +67,7 @@ function ChartContainer({
   );
 }
 
-const SAFE_CHART_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{1,20}|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\\([\\w\\s.,%/+*-]+\\)|var\\(--[a-z0-9_-]+\\)|(?:rgb|hsl)\\(\\s*var\\(--[a-z0-9_-]+\\)\\s*\\))$/i;
+const SAFE_CHART_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{1,20}|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\([\w\s.,%/+*-]+\)|var\(--[a-z0-9_-]+\)|(?:rgb|hsl)\(\s*var\(--[a-z0-9_-]+\)\s*\))$/i;
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
   const safeChartId = id.replace(/[^a-zA-Z0-9_-]/g, "_");
