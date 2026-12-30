@@ -68,6 +68,27 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
       // before any discovery call so legacy payloads cannot continue past 100.
       Object.assign(campaign, clampLeadCampaignCapacity(campaign.totalSaved, campaign.remaining));
+      if (campaign.remaining <= 0) {
+        await updateWorkflowTask(campaign.taskId, job.userId, {
+          status: "completed",
+          progress: 100,
+          detail: JSON.stringify({
+            requestedMaximum: campaign.totalSaved,
+            totalSaved: campaign.totalSaved,
+            remainingCapacity: 0,
+            completedMarkets: campaign.markets.length,
+            totalMarkets: campaign.markets.length,
+            leads: (campaign.leads ?? []).slice(0, 100),
+            status: "complete",
+          }),
+          error: null,
+        });
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({
+          totalSaved: campaign.totalSaved,
+          completedMarkets: campaign.markets.length,
+        }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
+      }
       if (await isCampaignStopped(job.userId, campaign.taskId)) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
