@@ -1401,7 +1401,7 @@ export const appRouter = router({
     requestOutreachApproval: adminProcedure
       .input(z.object({
         id: z.number().int().positive(),
-        channel: z.enum(["email", "whatsapp", "manual"]),
+        channel: z.literal("email"),
         subject: z.string().trim().min(3).max(191).optional(),
         body: z.string().trim().min(20).max(8000),
       }))
@@ -1428,9 +1428,6 @@ export const appRouter = router({
           if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
             throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email is on your opt-out list." });
           }
-        }
-        if (input.channel === "whatsapp" && !lead.phone) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no public phone number for WhatsApp outreach." });
         }
         const claimedForReview = await db.execute(sql`
           UPDATE lead_prospects SET status = 'awaiting_review', updated_at = now()
