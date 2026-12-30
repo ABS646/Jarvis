@@ -200,7 +200,7 @@ describe("OpenRouter-only AI routing and customer billing", () => {
     await expect(invokeLLM({
       billingUserId: 15,
       messages: [{ role: "user", content: [{ type: "video_url", video_url: { url: "https://example.com/video.mp4" } }] }],
-    })).rejects.toThrow(/not yet priced for customer billing/);
+    })).rejects.toThrow(/not yet priced within the provider spending ceiling/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(reserveMock).not.toHaveBeenCalled();
   });
