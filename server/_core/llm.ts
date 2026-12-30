@@ -546,7 +546,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   try {
     result = (await response.json()) as InvokeResult;
   } catch {
-    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+    if (reservation) await settleLlmProviderSpend(reservation, reservation.reservedUsd, "failed");
     throw new Error("OpenRouter returned an invalid response. Please try again.");
   }
   if (reservation) {
@@ -555,7 +555,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     const actualUsd = typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0
       ? reportedCost
       : reservation.reservedUsd;
-    await settleProviderSpend(reservation.id, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
+    await settleLlmProviderSpend(reservation, actualUsd, "succeeded", result.usage?.total_tokens ?? 0);
     console.info("[JARVIS chat timing]", { requestId, stage: "spend_settlement", durationMs: Date.now() - settlementStartedAt });
   }
   console.info("[JARVIS chat timing]", { requestId, stage: "llm_complete", totalDurationMs: Date.now() - requestStartedAt, model: selectedModel });
@@ -676,7 +676,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
   if (!response.ok || !response.body) {
     const status = response.status;
     try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-    if (reservation) await settleProviderSpend(reservation.id, status >= 500 ? reservation.reservedUsd : 0, "failed");
+    if (reservation) await settleLlmProviderSpend(reservation, status >= 500 ? reservation.reservedUsd : 0, "failed");
     throw new Error(status === 402 ? "OpenRouter has insufficient credits for this request."
       : status === 401 || status === 403 ? "OpenRouter rejected the server key."
       : status === 429 ? "OpenRouter rate-limited the request."
