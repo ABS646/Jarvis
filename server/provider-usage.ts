@@ -19,9 +19,8 @@ export function estimateMaximumRequestCost(inputBytes: number, outputTokens: num
     throw new Error("This request contains too many images for the current safe AI spending limit.");
   }
   const boundedOutput = Math.min(Math.max(1, Math.floor(outputTokens)), MAX_PROVIDER_OUTPUT_TOKENS);
-  // A UTF-8 byte upper bound is deliberately used for prompt tokens. This also
-  // covers base64 image, PDF, audio and video payloads in the unified chat request.
-  // OpenRouter provider.max_price then bounds the per-token rate for both directions.
+  // A UTF-8 byte upper bound is deliberately used for prompt tokens and base64 image payloads.
+  // File and video URL inputs are blocked before reservation until their provider cost can be bounded.
   const maximum = (
     inputBytes * MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION +
     boundedOutput * MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION
