@@ -144,11 +144,11 @@ const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
 
 export const appRouter = router({
   leadCampaigns: router({
-    advance: protectedProcedure.mutation(async ({ ctx }) => {
+    advance: adminProcedure.mutation(async ({ ctx }) => {
       const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
       return { status: result.status };
     }),
-    stop: protectedProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
+    stop: adminProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
   }),
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
