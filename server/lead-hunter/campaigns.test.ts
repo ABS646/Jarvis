@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasExplicitLeadStopIntent } from "./campaigns";
+import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent } from "./campaigns";
 
 describe("Lead Hunter stop intent", () => {
   it("allows an explicit request to stop the campaign", () => {
@@ -14,5 +14,19 @@ describe("Lead Hunter stop intent", () => {
 
   it("does not stop a campaign for an unrelated message", () => {
     expect(hasExplicitLeadStopIntent("How many leads have you found?")).toBe(false);
+  });
+});
+
+
+describe("Lead Hunter status intent", () => {
+  it("detects requests for actual campaign progress", () => {
+    expect(hasLeadCampaignStatusIntent("What is the Lead Hunter campaign status?")).toBe(true);
+    expect(hasLeadCampaignStatusIntent("How many leads has the campaign found?")).toBe(true);
+    expect(hasLeadCampaignStatusIntent("Show Lead Hunter progress")).toBe(true);
+  });
+
+  it("does not classify unrelated requests as campaign status", () => {
+    expect(hasLeadCampaignStatusIntent("Continue the Lead Hunter campaign")).toBe(false);
+    expect(hasLeadCampaignStatusIntent("Find restaurants in Amman")).toBe(false);
   });
 });
