@@ -94,10 +94,10 @@ export function registerChatStreamRoute(app: Express) {
       const leadHunterTools = [
         { type: "function" as const, function: {
           name: "leads.discover_restaurants",
-          description: "Discover and save publicly listed restaurants and cafes without a website into the authenticated owner Lead Hunter database. Search only supplied cities and countries. Hard maximum 500 saved leads total for this chat request. For each saved lead with a public email address, prepare a personalised English or Arabic outreach draft and create a Gmail approval request. Never send without owner approval. Do not use WhatsApp, calls, or other contact channels. Input: {markets:[{city:string,country:string}],limit:number}. Each market worker batch is at most 75. Prefer Arab-country markets and major cities.",
+          description: "Discover and save publicly listed restaurants and cafes without a website into the authenticated owner Lead Hunter database. Search only supplied cities and countries. Hard maximum 100 saved leads total for this chat request. For each saved lead with a public email address, prepare a personalised English or Arabic outreach draft and create a Gmail approval request. Never send without owner approval. Do not use WhatsApp, calls, or other contact channels. Input: {markets:[{city:string,country:string}],limit:number}. Each market worker batch is at most 75. Prefer Arab-country markets and major cities.",
           parameters: { type: "object", properties: {
             markets: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { city: { type: "string" }, country: { type: "string" } }, required: ["city","country"], additionalProperties: false } },
-            limit: { type: "integer", minimum: 5, maximum: 500 }
+            limit: { type: "integer", minimum: 5, maximum: 100 }
           }, required: ["markets","limit"], additionalProperties: false }
         } }
       ];
@@ -109,7 +109,7 @@ export function registerChatStreamRoute(app: Express) {
         { type: "function" as const, function: { name: "gmail.reply_message", description: "Reply to a Gmail message using the connected Gmail account by first creating an Approval Center request with the exact reply. Never bypass owner approval. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
       ];
       const messages: Message[] = [
-        { role: "system", content: "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Save results into the existing Lead Hunter database, respect the 500 maximum, and report actual saved counts. Lead Hunter CAN send personalised business outreach through the authenticated owner Gmail account: use a verified public business email, match the business language (Arabic or English), and submit the exact message through gmail.send_message so it appears in Approval Center. Never send before explicit owner approval. If a lead has no verified email address, save it and report that email outreach is unavailable for that lead. WhatsApp, calls and other outreach channels are not enabled. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
+        { role: "system", content: "Lead Hunter policy: For business lead research, use leads.discover_restaurants. Save results into the existing Lead Hunter database, respect the 100 maximum, and report actual saved counts. Lead Hunter CAN send personalised business outreach through the authenticated owner Gmail account: use a verified public business email, match the business language (Arabic or English), and submit the exact message through gmail.send_message so it appears in Approval Center. Never send before explicit owner approval. If a lead has no verified email address, save it and report that email outreach is unavailable for that lead. WhatsApp, calls and other outreach channels are not enabled. Gmail integration policy: this streaming chat has connected Gmail tools for searching and reading messages, creating saved drafts, and preparing send/reply requests in the owner's Approval Center. Never tell the user to set up Apps Script, Zapier, filters, or another external bridge; this app's server performs Gmail actions using the authenticated user's saved OAuth connection. Never claim Gmail is inaccessible merely because you are an AI. When a user asks to send an email but required details are missing, ask only for the missing recipient, subject, or message; once details are available, call gmail.send_message. When a user asks to reply to an email, locate the relevant message with Gmail search/read tools, compose the requested reply, then call gmail.reply_message. Sending and replying must create an Approval Center request containing the exact message and must not send directly from chat. Draft creation saves to Gmail Drafts but does not send. If a tool returns an error, report that actual error without claiming success. Never claim a mailbox was searched or read unless the corresponding tool returned results." },
         ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
         ...input.messages,
       ];
@@ -131,7 +131,7 @@ export function registerChatStreamRoute(app: Express) {
         : isSearchIntent ? "gmail.search_messages" : undefined;
       const toolChoice = selectedTool ? { name: selectedTool } as const : "auto" as const;
       if (selectedTool) console.info("[JARVIS Gmail routing]", { requestId, selectedTool, availableTools: gmailChatTools.map(tool => tool.function.name), model: selection.model ?? "configured-economy" });
-      let leadHunterRemainingForRequest = 500;
+      let leadHunterRemainingForRequest = 100;
       let finished = false;
       let needsBreak = false;
       for (let round = 0; round < 5; round++) {
@@ -189,10 +189,10 @@ export function registerChatStreamRoute(app: Express) {
             }
             let output: unknown;
                         if (call.function.name === "leads.discover_restaurants") {
-              const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(500) }).strict().parse(args);
+              const parsed = z.object({ markets: z.array(z.object({ city: z.string().trim().min(2).max(100), country: z.string().trim().min(2).max(80) }).strict()).min(1).max(20), limit: z.number().int().min(5).max(100) }).strict().parse(args);
               const effectiveLimit = Math.min(parsed.limit, leadHunterRemainingForRequest);
               if (effectiveLimit < 5) {
-                output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 500-lead chat request cap has already been reached." };
+                output = { requestedMaximum: parsed.limit, totalSaved: 0, remainingCapacity: 0, note: "The 100-lead chat request cap has already been reached." };
               } else {
                 const markets = parsed.markets.slice(0, 20);
                 const task = await createWorkflowTask({
