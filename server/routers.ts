@@ -1,5 +1,5 @@
 import { processNextBackgroundJob } from "./worker";
-import { stopActiveCampaigns } from "./lead-hunter/campaigns";
+import { hasLeadCampaignStatusIntent, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { COOKIE_NAME } from "@shared/const";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -310,12 +310,14 @@ export const appRouter = router({
         }
         logTiming("knowledge_retrieval", ragStartedAt, { contextIncluded: Boolean(knowledgeContext) });
         const gmailChatTools = [
+          { type: "function" as const, function: { name: "workflow.list_tasks", description: "Read real task and Lead Hunter campaign status for the authenticated user, including progress percentage, saved lead count, remaining capacity, active market and latest campaign detail. Use this when asked how a Lead Hunter campaign is progressing or how many leads have been found. Input JSON: {}. Read-only.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.send_message", description: "Prepare an email for owner approval. Never claim it is sent until approved. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.reply_message", description: "Prepare a reply to an existing Gmail message for owner approval. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
         ];
         const chatMessages: Message[] = [
+          { role: "system" as const, content: "Product identity: J.A.R.V.I.S was created by a team of programmers. The CEO is Abubakar Sani Ladan. If asked who created J.A.R.V.I.S, say it was created by a team of programmers; if asked who the CEO is, identify Abubakar Sani Ladan. Do not invent a company name or different creator attribution." },
           { role: "system" as const, content: "Gmail integration policy: J.A.R.V.I.S has real Gmail integration tools in this chat. Never claim that you cannot log into Gmail, cannot send emails, or can only provide copy/paste templates or Apps Script. The user does not need to paste scripts into Gmail. When the user asks whether Gmail automation is supported, explain that J.A.R.V.I.S can search/read connected Gmail and prepare new emails or replies through the connected account. When the user explicitly asks to send a new email, use gmail.send_message; when asked to reply to a message, use gmail.reply_message; when asked to find/check/summarize inbox messages, use gmail.search_messages and gmail.get_message. If required email details are missing, ask only for the missing details rather than inventing them. Sending and replying create an owner approval request in Approval Center and do not send immediately. Never claim an email was sent until the owner approves and the tool confirms success. If Gmail is not connected or a tool errors, explain the actual error and tell the user to connect/reconnect Gmail in J.A.R.V.I.S if needed. Never pretend you searched or read mail if you did not." },
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
@@ -332,12 +334,14 @@ export const appRouter = router({
           && /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestUserText)
           && /\\b(subject|subj:)\\b/i.test(latestUserText)
           && /\\b(body|message|say|write)\\b/i.test(normalizedLatestUserText);
-        const selectedGmailTool = explicitGmailSend
-          ? "gmail.send_message"
+        const explicitCampaignStatus = hasLeadCampaignStatusIntent(latestUserText);
+        const selectedChatTool = explicitCampaignStatus
+          ? "workflow.list_tasks"
+          : explicitGmailSend ? "gmail.send_message"
           : explicitGmailSearch ? "gmail.search_messages" : undefined;
-        const chatToolChoice = selectedGmailTool ? { name: selectedGmailTool } as const : "auto" as const;
-        if (selectedGmailTool) {
-          console.info("[JARVIS chat tools]", { requestId, selectedTool: selectedGmailTool, reason: "explicit Gmail intent" });
+        const chatToolChoice = selectedChatTool ? { name: selectedChatTool } as const : "auto" as const;
+        if (selectedChatTool) {
+          console.info("[JARVIS chat tools]", { requestId, selectedTool: selectedChatTool, reason: explicitCampaignStatus ? "explicit campaign status intent" : "explicit Gmail intent" });
         }
         const firstModelStartedAt = Date.now();
         let result = await invokeLLM({
@@ -379,7 +383,7 @@ export const appRouter = router({
                 chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, message: approval.status === "approved" ? "Approval recorded; the email action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Email action is waiting for your approval in the Approval Center. Nothing has been sent yet." }) });
                 continue;
               }
-              if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message") {
+              if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message" && call.function.name !== "workflow.list_tasks") {
                 chatMessages.push({ role: "tool", tool_call_id: call.id, content: "Unsupported Gmail action." });
                 continue;
               }
