@@ -914,6 +914,19 @@ export const appRouter = router({
       decide: protectedProcedure
         .input(z.object({ id: z.number().int().positive(), status: z.enum(["approved", "rejected"]) }))
         .mutation(async ({ ctx, input }) => {
+          const db = await getDb();
+          if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+          const approvalMeta = await db.execute(sql`SELECT tag, detail FROM approval_requests
+            WHERE id = ${input.id} AND "userId" = ${ctx.user.id} LIMIT 1`);
+          const meta = (approvalMeta.rows ?? [])[0] as { tag: string; detail: string } | undefined;
+          if (meta?.tag === "lead_outreach") {
+            let pendingPayload: { channel?: string };
+            try { pendingPayload = JSON.parse(meta.detail) as { channel?: string }; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
+            if (!LEAD_OUTREACH_CHANNELS.includes(pendingPayload.channel as typeof LEAD_OUTREACH_CHANNELS[number])) {
+              throw new TRPCError({ code: "PRECONDITION_FAILED", message: "WhatsApp, calls and manual external outreach are disabled. Only Gmail email outreach can be approved." });
+            }
+          }
           const result = await decideApprovalRequest(input.id, ctx.user.id, input.status);
           if (result.tag === "agent_tool") {
             let payload: { kind?: string; runId?: number; stepId?: number; toolName?: string; input?: Record<string, unknown> };
@@ -981,7 +994,7 @@ export const appRouter = router({
             let payload: { leadId: number; channel: string; subject?: string; body: string; email?: string | null; phone?: string | null };
             try { payload = JSON.parse(result.detail) as typeof payload; }
             catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
-            if (!Number.isInteger(payload.leadId) || !["email", "whatsapp", "manual"].includes(payload.channel) || typeof payload.body !== "string") {
+            if (!Number.isInteger(payload.leadId) || !LEAD_OUTREACH_CHANNELS.includes(payload.channel as typeof LEAD_OUTREACH_CHANNELS[number]) || typeof payload.body !== "string") {
               throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is invalid." });
             }
             if (result.status === "rejected") {
@@ -998,13 +1011,7 @@ export const appRouter = router({
                 RETURNING id
               `);
               if (!(changed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "The prospect is no longer awaiting this approval." });
-              if (payload.channel === "whatsapp" || payload.channel === "manual") {
-                await db.execute(sql`
-                  INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, approval_id, detail)
-                  VALUES (${ctx.user.id}, ${payload.leadId}, ${payload.channel}, 'approved_manual', ${result.id},
-                    ${"Owner approved manual outreach. J.A.R.V.I.S does not send WhatsApp or manual messages automatically."})
-                `);
-              }
+
             }
           }
 
