@@ -241,6 +241,7 @@ async function reserveLlmProviderSpend(input: {
   payload: Record<string, unknown>;
   outputTokens: number;
   imageCount: number;
+  hasUnpricedMedia: boolean;
 }) {
   const reservedUsd = estimateMaximumRequestCost(
     Buffer.byteLength(JSON.stringify(input.payload), "utf8"),
@@ -248,6 +249,9 @@ async function reserveLlmProviderSpend(input: {
     input.imageCount,
   );
   const ownerExempt = await isConfiguredPlatformOwner(input.userId);
+  if (!ownerExempt && input.hasUnpricedMedia) {
+    throw new Error("File and video AI inputs are not yet priced for customer billing. Use a text or image request until their maximum provider cost is verified.");
+  }
   const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
   const reservation = await reserveProviderSpend({
     userId: input.userId,
@@ -503,7 +507,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const imageCount = messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
   const reservationStartedAt = Date.now();
   const reservation = typeof billingUserId === "number" && Number.isSafeInteger(billingUserId) && billingUserId > 0
-    ? await reserveLlmProviderSpend({ userId: billingUserId, model: selectedModel, payload, outputTokens: resolvedMaxTokens, imageCount })
+    ? await reserveLlmProviderSpend({ userId: billingUserId, model: selectedModel, payload, outputTokens: resolvedMaxTokens, imageCount, hasUnpricedMedia: messages.some(message => ensureArray(message.content).some(part => typeof part !== "string" && (part.type === "file_url" || part.type === "video_url"))) })
     : null;
 
   if (reservation) console.info("[JARVIS chat timing]", { requestId, stage: "spend_reservation", durationMs: Date.now() - reservationStartedAt });
@@ -650,7 +654,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
   const imageCount = params.messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
   const reservationStartedAt = Date.now();
   const reservation = typeof params.billingUserId === "number" && Number.isSafeInteger(params.billingUserId) && params.billingUserId > 0
-    ? await reserveLlmProviderSpend({ userId: params.billingUserId, model: selectedModel, payload, outputTokens: maxTokens, imageCount })
+    ? await reserveLlmProviderSpend({ userId: params.billingUserId, model: selectedModel, payload, outputTokens: maxTokens, imageCount, hasUnpricedMedia: params.messages.some(message => ensureArray(message.content).some(part => typeof part !== "string" && (part.type === "file_url" || part.type === "video_url"))) })
     : null;
   console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_spend_reservation", durationMs: Date.now() - reservationStartedAt });
 
