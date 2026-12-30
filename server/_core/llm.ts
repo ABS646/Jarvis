@@ -249,7 +249,7 @@ async function reserveLlmProviderSpend(input: {
     input.imageCount,
   );
   const ownerExempt = await isConfiguredPlatformOwner(input.userId);
-  if (!ownerExempt && input.hasUnpricedMedia) {
+  if (input.hasUnpricedMedia) {
     throw new Error("File and video AI inputs are not yet priced for customer billing. Use a text or image request until their maximum provider cost is verified.");
   }
   const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
