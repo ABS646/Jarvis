@@ -1,5 +1,5 @@
 -- Clamp queued/in-flight legacy Lead Hunter jobs to the current hard maximum.
--- Preserve prior values in backup keys so this migration can be rolled back.
+-- Preserve prior values in backup keys so this data change can be rolled back.
 WITH parsed AS (
   SELECT id, payload::jsonb AS data
   FROM background_jobs
@@ -32,19 +32,38 @@ SET payload = jsonb_set(
 )::text
 FROM bounded
 WHERE jobs.id = bounded.id;
+--> statement-breakpoint
 
--- ROLLBACK:
--- Restore the pre-migration payload values where backups were added.
-UPDATE background_jobs
-SET payload = jsonb_set(
-  jsonb_set(payload::jsonb, '{totalSaved}', payload::jsonb->'legacyTotalSaved', true),
-  '{remaining}', payload::jsonb->'legacyRemaining', true
-)::text
-WHERE kind = 'lead_hunter_campaign'
-  AND payload::jsonb ? 'legacyRemaining'
-  AND payload::jsonb ? 'legacyTotalSaved';
+-- Prevent any future wallet write from producing a negative customer balance.
+-- Fail the migration rather than silently modifying an existing negative balance.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM credit_wallets WHERE balance < 0) THEN
+    RAISE EXCEPTION 'Negative credit wallet balances exist; reconcile them before applying migration 0010.';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'credit_wallets_balance_nonnegative'
+      AND conrelid = 'credit_wallets'::regclass
+  ) THEN
+    ALTER TABLE credit_wallets
+      ADD CONSTRAINT credit_wallets_balance_nonnegative CHECK (balance >= 0);
+  END IF;
+END $$;
 
-UPDATE background_jobs
-SET payload = (payload::jsonb - 'legacyTotalSaved' - 'legacyRemaining')::text
-WHERE kind = 'lead_hunter_campaign'
-  AND payload::jsonb ? 'legacyRemaining';
+-- ROLLBACK (manual only; do not run as part of the forward migration):
+-- UPDATE background_jobs
+-- SET payload = jsonb_set(
+--   jsonb_set(payload::jsonb, '{totalSaved}', payload::jsonb->'legacyTotalSaved', true),
+--   '{remaining}', payload::jsonb->'legacyRemaining', true
+-- )::text
+-- WHERE kind = 'lead_hunter_campaign'
+--   AND payload::jsonb ? 'legacyRemaining'
+--   AND payload::jsonb ? 'legacyTotalSaved';
+--
+-- UPDATE background_jobs
+-- SET payload = (payload::jsonb - 'legacyTotalSaved' - 'legacyRemaining')::text
+-- WHERE kind = 'lead_hunter_campaign'
+--   AND payload::jsonb ? 'legacyRemaining';
+--
+-- ALTER TABLE credit_wallets DROP CONSTRAINT IF EXISTS credit_wallets_balance_nonnegative;
