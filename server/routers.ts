@@ -557,7 +557,9 @@ export const appRouter = router({
         // Calculate customer pricing before reserving provider budget so a missing/invalid
         // FX configuration cannot strand a provider-budget reservation.
         const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
-        const creditsReserved = ownerExempt ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
+        const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
+        const creditsReserved = customerQuote?.estimatedCredits ?? 0;
+        const billingFxRate = customerQuote?.fxRateNgnPerUsd ?? null;
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
         try {
           if (creditsReserved > 0) {
@@ -574,7 +576,7 @@ export const appRouter = router({
         }
         const idempotencyKey = randomUUID();
         try {
-          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved }) });
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate }) });
         } catch (error) {
           if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
@@ -606,7 +608,7 @@ export const appRouter = router({
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, idempotencyKey }) });
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate, idempotencyKey }) });
         return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd, reservedUsd };
       }),
     status: protectedProcedure
@@ -618,7 +620,7 @@ export const appRouter = router({
           try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
-        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number };
+        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number; billingFxRate?: number | null };
         const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
@@ -635,7 +637,8 @@ export const appRouter = router({
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
           if (ownerExempt || reservedCredits === 0) return true;
-          const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
+          if (!Number.isFinite(metadata.billingFxRate) || Number(metadata.billingFxRate) < 500 || Number(metadata.billingFxRate) > 5000) return false;
+          const actualCredits = quoteProviderCostCredits(actualUsd, Number(metadata.billingFxRate)).estimatedCredits;
           if (actualCredits > reservedCredits) {
             // Keep the customer reservation intact and report review_required, but still
             // settle the provider ledger with its true cost so the shared cap stays accurate.
