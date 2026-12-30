@@ -190,4 +190,19 @@ describe("OpenRouter-only AI routing and customer billing", () => {
       .rejects.toThrow("LLM_PROVIDER must be set to openrouter");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+  it("blocks unpriced customer file and video inputs before OpenRouter", async () => {
+    vi.stubEnv("LLM_PROVIDER", "openrouter");
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(invokeLLM({
+      billingUserId: 15,
+      messages: [{ role: "user", content: [{ type: "video_url", video_url: { url: "https://example.com/video.mp4" } }] }],
+    })).rejects.toThrow(/not yet priced for customer billing/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(reserveMock).not.toHaveBeenCalled();
+  });
+
 });
