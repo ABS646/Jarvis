@@ -979,12 +979,24 @@ export const appRouter = router({
               throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
             }
             if (result.status === "approved") {
+              const claimed = await db.execute(sql`UPDATE approval_requests
+                SET "executionStatus" = 'running', "updatedAt" = now()
+                WHERE id = ${result.id} AND "userId" = ${ctx.user.id}
+                  AND status = 'approved' AND tag = 'gmail_chat' AND "executionStatus" = 'not_started'
+                RETURNING id`);
+              if (!(claimed.rows ?? []).length) {
+                throw new TRPCError({ code: "CONFLICT", message: "This Gmail approval has already been executed or is being processed. J.A.R.V.I.S will not send it twice." });
+              }
               try {
                 const sent = await executeAgentTool(payload.toolName, payload.input, { userId: ctx.user.id, stepId: 0 });
+                await db.execute(sql`UPDATE approval_requests SET "executionStatus" = 'succeeded', "updatedAt" = now()
+                  WHERE id = ${result.id} AND "userId" = ${ctx.user.id} AND "executionStatus" = 'running'`);
                 await createActivityEvent({ userId: ctx.user.id, kind: "success", message: payload.toolName === "gmail.send_message" ? "Approved Gmail email sent." : "Approved Gmail reply sent.", metadata: JSON.stringify({ approvalId: result.id, result: sent }) });
               } catch (error) {
-                await createActivityEvent({ userId: ctx.user.id, kind: "error", message: "Approved Gmail action failed; no success was reported.", metadata: JSON.stringify({ approvalId: result.id, error: error instanceof Error ? error.message : "Gmail action failed." }) });
-                throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Approved Gmail action failed." });
+                await db.execute(sql`UPDATE approval_requests SET "executionStatus" = 'uncertain', "updatedAt" = now()
+                  WHERE id = ${result.id} AND "userId" = ${ctx.user.id} AND "executionStatus" = 'running'`);
+                await createActivityEvent({ userId: ctx.user.id, kind: "error", message: "Approved Gmail action failed or has an uncertain provider result; verify Gmail before retrying.", metadata: JSON.stringify({ approvalId: result.id, error: error instanceof Error ? error.message : "Gmail action failed." }) });
+                throw new TRPCError({ code: "BAD_GATEWAY", message: "Gmail did not confirm the send. Its approval is marked uncertain to prevent duplicate messages; check Gmail Sent before retrying." });
               }
             }
           }
