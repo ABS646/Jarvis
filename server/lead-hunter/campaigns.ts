@@ -16,9 +16,9 @@ export function hasExplicitLeadStopIntent(message: string) {
 
 /** Detect a direct request for persisted Lead Hunter campaign progress. */
 export function hasLeadCampaignStatusIntent(message: string) {
-  const text = message.toLowerCase().replace(/[^\\p{L}\\p{N}\\s]/gu, " ").replace(/\\s+/g, " ").trim();
-  return /\\b(lead hunter|lead search|campaign)\\b/.test(text) &&
-    /\\b(status|progress|how many|found|results|searching|running|complete|completed)\\b/.test(text);
+  const text = message.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  return /\b(lead hunter|lead search|campaign)\b/.test(text) &&
+    /\b(status|progress|how many|found|results|searching|running|complete|completed)\b/.test(text);
 }
 
 export async function stopActiveCampaigns(userId: number) {
