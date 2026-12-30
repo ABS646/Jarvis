@@ -13,7 +13,7 @@ type ReplyDecision = { classification?: string; confidence?: number; reply?: str
 export function buildRoutineReplyApproval(userId: number, messageId: string, sender: string, subject: string, body: string) {
   return {
     userId,
-    action: \`Approve Gmail reply: \${sender}\`.slice(0, 191),
+    action: `Approve Gmail reply: ${sender}`.slice(0, 191),
     detail: JSON.stringify({
       kind: "gmail_chat",
       toolName: "gmail.reply_message",
@@ -22,7 +22,7 @@ export function buildRoutineReplyApproval(userId: number, messageId: string, sen
     }),
     tag: "gmail_chat",
     risk: "sensitive" as const,
-    idempotencyKey: \`gmail-auto-reply:\${userId}:\${messageId}\`,
+    idempotencyKey: `gmail-auto-reply:${userId}:${messageId}`,
   };
 }
 
@@ -87,13 +87,13 @@ export async function processOwnerGmailInbox(userId: number, maxMessages = MAX_M
 
   const db = await getDb();
   if (!db) throw new Error("Database unavailable; Gmail daily send limit cannot be checked.");
-  const dailyCount = await db.execute(sql\`
+  const dailyCount = await db.execute(sql`
     SELECT COUNT(*)::int AS count FROM approval_requests
-    WHERE "userId" = \${userId}
+    WHERE "userId" = ${userId}
       AND tag = 'gmail_chat'
       AND action LIKE 'Approve Gmail reply:%'
       AND "createdAt" >= CURRENT_DATE
-  \`);
+  `);
   const approvalsToday = Number((dailyCount.rows?.[0] as { count?: number | string } | undefined)?.count ?? 0);
   let sent = 0;
   let approvalQueued = 0;
@@ -172,7 +172,7 @@ export async function processOwnerGmailInbox(userId: number, maxMessages = MAX_M
       await createActivityEvent({
         userId,
         kind: "wait",
-        message: \`J.A.R.V.I.S prepared a reply to \${sender}; your approval is required before sending.\`,
+        message: `J.A.R.V.I.S prepared a reply to ${sender}; your approval is required before sending.`,
         metadata: JSON.stringify({ messageId: message.id, threadId: message.threadId, subject: message.subject, approvalId: approval.id }),
       });
       approvalQueued++;
