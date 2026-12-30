@@ -242,3 +242,25 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
     return { status: billingStatus, actualCredits: settlement.actualCredits, refundCredits: settlement.refundCredits, additionalCredits: settlement.additionalCredits };
   });
 }
+
+
+/** Retry customer settlement after a provider ledger was settled but wallet settlement hit a transient error. */
+export async function reconcileSettledCustomerCredits(limit = 50) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database unavailable during customer-credit reconciliation.");
+  const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  const result = await db.execute(sql`SELECT id, actual_usd
+    FROM provider_usage
+    WHERE billing_status = 'reserved' AND status IN ('succeeded', 'failed')
+    ORDER BY settled_at ASC NULLS FIRST, id ASC
+    LIMIT ${boundedLimit}`);
+  const rows = (result as unknown as { rows?: Array<{ id: number; actual_usd: string | number | null }> }).rows ?? [];
+  let settled = 0;
+  let reviewRequired = 0;
+  for (const row of rows) {
+    const outcome = await settleCustomerCreditsForUsage(Number(row.id), Number(row.actual_usd ?? 0));
+    if (outcome.status === "settled") settled++;
+    else if (outcome.status === "review_required") reviewRequired++;
+  }
+  return { checked: rows.length, settled, reviewRequired };
+}
