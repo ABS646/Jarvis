@@ -68,6 +68,10 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
       // before any discovery call so legacy payloads cannot continue past 100.
       Object.assign(campaign, clampLeadCampaignCapacity(campaign.totalSaved, campaign.remaining));
+      if (await isCampaignStopped(job.userId, campaign.taskId)) {
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
+      }
       if (campaign.remaining <= 0) {
         await updateWorkflowTask(campaign.taskId, job.userId, {
           status: "completed",
@@ -87,10 +91,6 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
           totalSaved: campaign.totalSaved,
           completedMarkets: campaign.markets.length,
         }));
-        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
-      }
-      if (await isCampaignStopped(job.userId, campaign.taskId)) {
-        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
       const size = Math.max(1, Math.min(MARKETS_PER_BATCH, Math.floor(campaign.remaining / 5)));
@@ -149,7 +149,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
-      const complete = remaining < 5 || nextIndex >= campaign.markets.length;
+      const complete = remaining <= 0 || nextIndex >= campaign.markets.length;
       const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
       await updateWorkflowTask(campaign.taskId, job.userId, {
         status: complete ? "completed" : "running",
