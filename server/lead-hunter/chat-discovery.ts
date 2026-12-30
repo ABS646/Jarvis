@@ -5,10 +5,18 @@ import { readJsonResponse } from "./http";
 
 export type RestaurantLeadMarket = { city: string; country: string };
 
+/** Clamp discovery to the caller's actual remaining capacity, including zero. */
+export function clampLeadDiscoveryLimit(maximum: number) {
+  return Number.isFinite(maximum) ? Math.max(0, Math.min(100, Math.floor(maximum))) : 0;
+}
+
 export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
+  const cap = clampLeadDiscoveryLimit(maximum);
+  if (cap === 0) {
+    return { requestedMaximum: 0, totalSaved: 0, remainingCapacity: 0, source: "OpenStreetMap / Overpass", markets: [], leads: [], note: "No discovery was run because the campaign has no remaining capacity." };
+  }
   const db = await getDb();
   if (!db) throw new Error("Database is not available.");
-  const cap = Math.max(5, Math.min(100, Math.floor(maximum)));
   let remaining = cap;
   const results: Array<{ city: string; country: string; found: number; saved: number }> = [];
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
