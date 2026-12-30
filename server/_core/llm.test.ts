@@ -171,7 +171,7 @@ describe("OpenRouter-only AI routing and customer billing", () => {
     vi.stubEnv("LLM_PROVIDER", "openrouter");
     vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
     vi.stubEnv("JARVIS_MODEL_ECONOMY", "deepseek/deepseek-v3.2");
-    vi.unstubAllEnvs();
+    vi.stubEnv("BILLING_USD_NGN_RATE", "");
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
