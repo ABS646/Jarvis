@@ -1,5 +1,5 @@
 import { processNextBackgroundJob } from "./worker";
-import { hasLeadCampaignStatusIntent, stopActiveCampaigns } from "./lead-hunter/campaigns";
+import { hasLeadCampaignStatusIntent, LEAD_OUTREACH_CHANNELS, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { COOKIE_NAME } from "@shared/const";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -1401,7 +1401,7 @@ export const appRouter = router({
     requestOutreachApproval: adminProcedure
       .input(z.object({
         id: z.number().int().positive(),
-        channel: z.literal("email"),
+        channel: z.enum(LEAD_OUTREACH_CHANNELS),
         subject: z.string().trim().min(3).max(191).optional(),
         body: z.string().trim().min(20).max(8000),
       }))
