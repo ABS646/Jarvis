@@ -1,6 +1,6 @@
 # J.A.R.V.I.S Financial Safety and Profit Protection Policy
 
-**Status:** Approved specification; implementation is being added behind the existing customer-wallet and provider-budget gates. Production activation still requires staging migration, reconciliation, tests and owner review.  
+**Status:** Approved specification; LLM wallet reservation and settlement code is implemented behind the existing customer-wallet and provider-budget gates. Production activation still requires staging migration, reconciliation, integration tests and owner review.  
 **Currency:** NGN (₦), with provider costs converted using a monitored USD/NGN rate.  
 **Timezone:** Africa/Lagos.
 
