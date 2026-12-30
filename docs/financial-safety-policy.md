@@ -100,4 +100,4 @@ Before production activation:
 7. Run a usage-based profitability simulation including payment fees, applicable taxes, variable costs and separately allocated hosting.
 8. Obtain owner approval of final plan allowances and prices.
 
-**No production billing or paid feature should be enabled solely because this document exists.** LLM wallet reservation and settlement code is now wired to the provider-usage ledger, but it remains unverified against staging until migration 0011 is applied and the concurrency, refund and reconciliation release gates above pass.
+**No production billing or paid feature should be enabled solely because this document exists.** Customer subscription checkout, recurring daily credit grants and top-up payment provisioning are still separate unfinished product work; the LLM wallet debit must not be mistaken for a complete customer billing lifecycle. LLM wallet reservation and settlement code is now wired to the provider-usage ledger, but it remains unverified against staging until migration 0011 is applied and the concurrency, refund and reconciliation release gates above pass.
