@@ -1,5 +1,18 @@
 import { ENV } from "./env";
-import { MAX_PROVIDER_OUTPUT_TOKENS, MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION, MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION, MAX_PROVIDER_IMAGE_PRICE_USD, reserveProviderSpend, settleProviderSpend } from "../provider-usage";
+import {
+  MAX_PROVIDER_OUTPUT_TOKENS,
+  MAX_PROVIDER_PROMPT_PRICE_USD_PER_MILLION,
+  MAX_PROVIDER_COMPLETION_PRICE_USD_PER_MILLION,
+  MAX_PROVIDER_IMAGE_PRICE_USD,
+  estimateMaximumRequestCost,
+  reserveProviderSpend,
+  reserveCustomerCreditsForUsage,
+  rejectCustomerCreditsForUsage,
+  settleCustomerCreditsForUsage,
+  settleProviderSpend,
+} from "../provider-usage";
+import { quoteProviderCostCredits } from "../billing-policy";
+import { isConfiguredPlatformOwner } from "../db";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -221,6 +234,60 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
+
+async function reserveLlmProviderSpend(input: {
+  userId: number;
+  model: string;
+  payload: Record<string, unknown>;
+  outputTokens: number;
+  imageCount: number;
+}) {
+  const reservedUsd = estimateMaximumRequestCost(
+    Buffer.byteLength(JSON.stringify(input.payload), "utf8"),
+    input.outputTokens,
+    input.imageCount,
+  );
+  const ownerExempt = await isConfiguredPlatformOwner(input.userId);
+  const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
+  const reservation = await reserveProviderSpend({
+    userId: input.userId,
+    model: input.model,
+    inputBytes: Buffer.byteLength(JSON.stringify(input.payload), "utf8"),
+    outputTokens: input.outputTokens,
+    imageCount: input.imageCount,
+    reservedCredits: customerQuote?.estimatedCredits ?? 0,
+    billingFxRate: customerQuote?.fxRateNgnPerUsd ?? null,
+  });
+  if (customerQuote && customerQuote.estimatedCredits > 0) {
+    try {
+      await reserveCustomerCreditsForUsage(reservation.id, input.userId, customerQuote.estimatedCredits);
+    } catch (error) {
+      try { await rejectCustomerCreditsForUsage(reservation.id); } catch { /* Preserve the original reservation error. */ }
+      await settleProviderSpend(reservation.id, 0, "failed");
+      throw error;
+    }
+  }
+  return reservation;
+}
+
+async function settleLlmProviderSpend(
+  reservation: { id: number; reservedUsd: number },
+  actualUsd: number,
+  status: "succeeded" | "failed",
+  totalTokens = 0,
+) {
+  try {
+    await settleCustomerCreditsForUsage(reservation.id, actualUsd);
+  } catch (error) {
+    // Keep the provider ledger accurate even if customer settlement needs reconciliation.
+    console.error("[J.A.R.V.I.S billing] Customer credit settlement requires review", {
+      usageId: reservation.id,
+      error: error instanceof Error ? error.message : "unknown error",
+    });
+  }
+  await settleProviderSpend(reservation.id, actualUsd, status, totalTokens);
+}
+
 const hasOpenRouterProvider = () => Boolean(ENV.openRouterApiKey.trim());
 type Provider = "openrouter" | "unconfigured";
 const resolveProvider = (): Provider => {
@@ -436,13 +503,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   const imageCount = messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
   const reservationStartedAt = Date.now();
   const reservation = typeof billingUserId === "number" && Number.isSafeInteger(billingUserId) && billingUserId > 0
-    ? await reserveProviderSpend({
-        userId: billingUserId,
-        model: selectedModel,
-        inputBytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
-        outputTokens: resolvedMaxTokens,
-        imageCount,
-      })
+    ? await reserveLlmProviderSpend({ userId: billingUserId, model: selectedModel, payload, outputTokens: resolvedMaxTokens, imageCount })
     : null;
 
   if (reservation) console.info("[JARVIS chat timing]", { requestId, stage: "spend_reservation", durationMs: Date.now() - reservationStartedAt });
@@ -461,7 +522,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       body: JSON.stringify(payload),
     }, false);
   } catch (error) {
-    if (reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+    if (reservation) await settleLlmProviderSpend(reservation, reservation.reservedUsd, "failed");
     throw error;
   }
 
@@ -477,7 +538,7 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
       : status >= 500 ? "OpenRouter is temporarily unavailable."
       : `OpenRouter returned HTTP ${status}.`;
     try { await response.body?.cancel(); } catch { /* Ignore a settled response body. */ }
-    if (reservation) await settleProviderSpend(reservation.id, status >= 500 ? reservation.reservedUsd : 0, "failed");
+    if (reservation) await settleLlmProviderSpend(reservation, status >= 500 ? reservation.reservedUsd : 0, "failed");
     throw new Error(message);
   }
 
@@ -589,13 +650,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
   const imageCount = params.messages.reduce((total, message) => total + ensureArray(message.content).filter(part => typeof part !== "string" && part.type === "image_url").length, 0);
   const reservationStartedAt = Date.now();
   const reservation = typeof params.billingUserId === "number" && Number.isSafeInteger(params.billingUserId) && params.billingUserId > 0
-    ? await reserveProviderSpend({
-        userId: params.billingUserId,
-        model: selectedModel,
-        inputBytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
-        outputTokens: maxTokens,
-        imageCount,
-      })
+    ? await reserveLlmProviderSpend({ userId: params.billingUserId, model: selectedModel, payload, outputTokens: maxTokens, imageCount })
     : null;
   console.info("[JARVIS chat timing]", { requestId: params.requestId, stage: "stream_spend_reservation", durationMs: Date.now() - reservationStartedAt });
 
@@ -683,7 +738,7 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
     if (reservation) {
       const actualUsd = typeof usage?.cost === "number" && Number.isFinite(usage.cost) && usage.cost >= 0
         ? usage.cost : reservation.reservedUsd;
-      await settleProviderSpend(reservation.id, actualUsd, "succeeded", usage?.total_tokens ?? 0);
+      await settleLlmProviderSpend(reservation, actualUsd, "succeeded", usage?.total_tokens ?? 0);
     }
     if (toolCalls.size) yield { type: "tool_calls", toolCalls: [...toolCalls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call) };
     completed = true;
@@ -691,6 +746,6 @@ export async function* streamLLM(params: InvokeParams): AsyncGenerator<LLMStream
     yield { type: "complete", model: selectedModel, usage };
   } finally {
     try { await reader.cancel(); } catch { /* Stream already closed. */ }
-    if (!completed && reservation) await settleProviderSpend(reservation.id, reservation.reservedUsd, "failed");
+    if (!completed && reservation) await settleLlmProviderSpend(reservation, reservation.reservedUsd, "failed");
   }
 }
