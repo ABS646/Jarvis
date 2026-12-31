@@ -28,7 +28,7 @@ import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
-import { initializePaystackCheckout, getBillingHistory, type PaystackProduct } from "./paystack";
+import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
 
 
 function estimateOpenRouterVideoCost(
@@ -414,6 +414,7 @@ export const appRouter = router({
         }
       }),
     history: protectedProcedure.query(({ ctx }) => getBillingHistory(ctx.user.id)),
+    manageSubscription: protectedProcedure.mutation(({ ctx }) => createSubscriptionManagementLink(ctx.user.id)),
   }),
 
   credits: router({
