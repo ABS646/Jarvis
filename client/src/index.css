@@ -1007,33 +1007,24 @@ html, body, #root {
 
 /* Inline chat video job feedback */
 .chat-video-status {
-  display: grid;
-  gap: 8px;
-  max-width: min(720px, calc(100% - 52px));
-  margin: 12px 0 14px 48px;
-  padding: 13px 15px;
-  border: 1px solid rgba(89, 231, 255, .24);
-  background: rgba(8, 25, 38, .72);
-  color: #d8f4ff;
-  font-size: 12px;
+  display: grid; gap: 12px; width: min(720px, calc(100% - 52px));
+  margin: 12px 0 14px 48px; padding: 18px;
+  border: 1px solid rgba(89, 231, 255, .28); border-radius: 14px;
+  background: linear-gradient(145deg, rgba(8, 30, 48, .94), rgba(5, 14, 29, .96));
+  box-shadow: 0 12px 36px rgba(0, 190, 255, .08), inset 0 1px rgba(255,255,255,.035);
+  color: #d8f4ff; font-size: 13px;
 }
-.chat-video-status strong {
-  color: var(--jarvis-cyan);
-  font: 600 9px 'IBM Plex Mono', monospace;
-  letter-spacing: .1em;
-}
+.chat-video-status .video-card-title { color: #dffaff; font: 600 14px 'IBM Plex Sans', sans-serif; letter-spacing: 0; }
+.chat-video-status .video-card-percent { color: #e8fbff; font: 700 clamp(42px, 10vw, 64px) 'IBM Plex Mono', monospace; line-height: 1; letter-spacing: -.06em; text-shadow: 0 0 24px rgba(0, 220, 255, .28); }
+.chat-video-status .video-card-progress { overflow: hidden; height: 9px; border-radius: 999px; background: rgba(122, 181, 205, .14); box-shadow: inset 0 1px 3px rgba(0,0,0,.45); }
+.chat-video-status .video-card-progress-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #00b8d9, #43efff, #00a6d2); box-shadow: 0 0 16px rgba(34, 225, 255, .65); transition: width .8s ease; animation: video-progress-glow 1.8s ease-in-out infinite alternate; }
+@keyframes video-progress-glow { from { filter: brightness(.88); } to { filter: brightness(1.3); } }
+.chat-video-status .video-card-eta { color: #91aebe; line-height: 1.5; }
+.chat-video-status .video-card-complete { color: #63f4d0; font: 600 12px 'IBM Plex Mono', monospace; }
+.chat-video-status video { display: block; width: 100%; max-height: 420px; border-radius: 9px; background: #02070c; }
+.chat-video-status a { justify-self: start; color: #03121d; background: var(--jarvis-cyan); border-radius: 8px; padding: 10px 15px; text-decoration: none; font-weight: 700; }
 .chat-video-status span { color: #91aebe; line-height: 1.5; }
-.chat-video-status video {
-  display: block;
-  width: 100%;
-  max-height: 420px;
-  border-radius: 3px;
-  background: #02070c;
-}
-@media (max-width: 640px) {
-  .chat-video-status { max-width: calc(100% - 42px); margin-left: 38px; }
-}
-
+@media (max-width: 640px) { .chat-video-status { width: calc(100% - 42px); margin-left: 38px; padding: 15px; } }
 
 /* Mobile-first J.A.R.V.I.S visual refresh */
 :root {

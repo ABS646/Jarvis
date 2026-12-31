@@ -522,7 +522,7 @@ export const appRouter = router({
       return events.filter(event => event.kind === "video_job" && event.metadata).flatMap(event => {
         try {
           const metadata = JSON.parse(event.metadata!) as { jobId?: string; model?: string; estimatedUsd?: number };
-          return metadata.jobId ? [{ jobId: metadata.jobId, model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null }] : [];
+          return metadata.jobId ? [{ jobId: metadata.jobId, model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null, createdAt: event.createdAt }] : [];
         } catch {
           return [];
         }
