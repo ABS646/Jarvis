@@ -165,21 +165,20 @@ async function processSuccessfulCharge(reference: string) {
   const rows = (orders as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
   const order = rows[0];
   if (!order) return { handled: false, reason: "No matching checkout order; recurring invoices are handled separately." };
-  if (order.status === "paid") return { handled: true, duplicate: true };
+  const productKey = String(order.product_key) as PaystackProduct;
+  const product = PAYSTACK_PRODUCTS[productKey];
+  if (!product) throw new Error("The checkout product is not recognized.");
   const verified = await verifyTransaction(reference);
   if (verified.status !== "success" || verified.reference !== reference ||
       verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN") {
     await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${reference}`);
     throw new Error("Paystack verification did not match the expected successful NGN payment.");
   }
-  const productKey = String(order.product_key) as PaystackProduct;
-  const product = PAYSTACK_PRODUCTS[productKey];
-  if (!product) throw new Error("The checkout product is not recognized.");
   const paid = await db.execute(sql`UPDATE billing_payments SET status = 'paid', paid_at = ${verified.paid_at ? new Date(verified.paid_at) : new Date()}, updated_at = now()
     WHERE reference = ${reference} AND status = 'pending' RETURNING user_id`);
   const paidRows = (paid as unknown as { rows?: Array<{ user_id: number }> }).rows ?? [];
-  if (!paidRows[0]) return { handled: true, duplicate: true };
-  const userId = Number(paidRows[0].user_id);
+  if (!paidRows[0] && order.status !== "paid") return { handled: true, duplicate: true };
+  const userId = Number(paidRows[0]?.user_id ?? order.user_id);
   if (productKey === "credit_topup") {
     await creditOnce(userId, product.credits, "Paystack credit top-up", "paystack:" + reference);
   } else {
