@@ -843,7 +843,7 @@ export default function Home() {
   const [currentChatId, setCurrentChatId] = useState(initialChat.id);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(initialChat.messages);
   const activeVideoJobId = [...chatHistory].reverse()
-    .map(message => message.role === "assistant" ? chatMessageText(message.content).match(/Job: (gen-vid-[\\w-]+)/)?.[1] : null)
+    .map(message => message.role === "assistant" ? chatMessageText(message.content).match(/Job: (gen-vid-[\w-]+)/)?.[1] : null)
     .find((jobId): jobId is string => Boolean(jobId)) ?? "";
   const videoStatus = trpc.video.status.useQuery({ jobId: activeVideoJobId }, {
     enabled: Boolean(activeVideoJobId),
@@ -1685,7 +1685,7 @@ export default function Home() {
             if (!draft) return null;
             return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
           })}
-          {activeVideoJobId && <ChatVideoCard jobId={activeVideoJobId} status={videoStatus.data?.status ?? "pending"} error={videoStatus.data?.error ?? videoStatus.error?.message} />}
+          {activeVideoJobId && <ChatVideoCard jobId={activeVideoJobId} status={videoStatus.data?.status ?? "pending"} error={videoStatus.data?.error ?? videoStatus.error?.message} onRetry={() => void videoStatus.refetch()} />}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
