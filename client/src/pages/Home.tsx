@@ -1357,8 +1357,12 @@ export default function Home() {
   const submitText = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || processingRef.current) return;
-    const requestId = crypto.randomUUID();
-    const sendStartedAt = performance.now();
+    // Some mobile webviews do not expose crypto.randomUUID even when the app is otherwise usable.
+    // Keep request creation inside a safe fallback so a tap can never fail before the send UI is updated.
+    const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `jarvis-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    const sendStartedAt = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
     processingRef.current = true;
     setProcessing(true);
     setChatStatus("thinking");
