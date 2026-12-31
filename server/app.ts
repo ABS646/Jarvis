@@ -7,6 +7,7 @@ import { appRouter } from "./routers";
 import { registerChatStreamRoute } from "./chat-stream";
 import { createContext } from "./_core/context";
 import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
+import { reconcileSettledCustomerCredits } from "./provider-usage";
 import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
@@ -53,6 +54,12 @@ export function createApp(options: AppOptions = {}): Express {
         res.status(401).json({ error: "scheduled worker authentication required" });
         return;
       }
+      let creditReconciliation = { checked: 0, settled: 0, reviewRequired: 0 };
+      try {
+        creditReconciliation = await reconcileSettledCustomerCredits(10);
+      } catch (error) {
+        console.error("[J.A.R.V.I.S billing] Scheduled customer-credit reconciliation failed", error instanceof Error ? error.message : "unknown error");
+      }
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
       // Drain background jobs before the optional inbox monitor so Gmail polling
@@ -69,7 +76,7 @@ export function createApp(options: AppOptions = {}): Express {
       const gmailAutoReply = processed === 0
         ? await processOwnerGmailAutoReplies()
         : { status: "deferred" as const, reason: "Background jobs were prioritized in this run." };
-      res.status(200).json({ ok: true, gmailAutoReply, processed: results.filter(result => result.status !== "idle").length, results });
+      res.status(200).json({ ok: true, gmailAutoReply, creditReconciliation, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled worker failed" });

@@ -483,18 +483,18 @@ export default function LeadHunter() {
                       <button className="secondary-action" onClick={() => copy(draft(lead))}>
                         <Copy size={13} /> Copy
                       </button>
-                      <button
+                      {lead.email && <button
                         className="secondary-action"
                         disabled={requestApproval.isPending}
                         onClick={() => requestApproval.mutate({
                           id: lead.id,
-                          channel: lead.email ? "email" : lead.phone ? "whatsapp" : "manual",
+                          channel: "email",
                           subject: `A quick question about ${lead.name}'s online presence`,
                           body: draft(lead),
                         })}
                       >
-                        <ShieldCheck size={13} /> Submit for approval
-                      </button>
+                        <ShieldCheck size={13} /> Submit email for approval
+                      </button>}
                       {lead.email && (() => {
                         const approvedRequest = (approvals.data ?? []).find(request => {
                           if (request.tag !== "lead_outreach" || request.status !== "approved" || request.executionStatus !== "not_started") return false;
@@ -525,17 +525,12 @@ export default function LeadHunter() {
                     </div>
                     {!lead.email && (
                       <span className="section-muted">
-                        No public email is listed. WhatsApp Cloud API is not configured — only use manual contact after the exact draft is approved, and respect opt-outs.
+                        No public email is listed. Gmail outreach is unavailable for this lead. WhatsApp and calls are disabled; keep this prospect for research only.
                       </span>
                     )}
                     {lead.status === "contact_pending" && (
                       <span className="section-muted">
                         Check Gmail Sent before any retry. Duplicate sends are blocked while the result is uncertain.
-                      </span>
-                    )}
-                    {lead.status === "approved_outreach" && lead.outreachChannel === "whatsapp" && (
-                      <span className="section-muted">
-                        WhatsApp outreach was approved. Cloud transport is not configured; send manually and update pipeline status.
                       </span>
                     )}
                   </div>

@@ -72,6 +72,27 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
+      if (campaign.remaining <= 0) {
+        await updateWorkflowTask(campaign.taskId, job.userId, {
+          status: "completed",
+          progress: 100,
+          detail: JSON.stringify({
+            requestedMaximum: campaign.totalSaved,
+            totalSaved: campaign.totalSaved,
+            remainingCapacity: 0,
+            completedMarkets: campaign.markets.length,
+            totalMarkets: campaign.markets.length,
+            leads: (campaign.leads ?? []).slice(0, 100),
+            status: "complete",
+          }),
+          error: null,
+        });
+        await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({
+          totalSaved: campaign.totalSaved,
+          completedMarkets: campaign.markets.length,
+        }));
+        return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
+      }
       const size = Math.max(1, Math.min(MARKETS_PER_BATCH, Math.floor(campaign.remaining / 5)));
       const batchMarkets = campaign.markets.slice(campaign.marketIndex, campaign.marketIndex + size);
       const market = batchMarkets[0];
@@ -128,7 +149,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
-      const complete = remaining < 5 || nextIndex >= campaign.markets.length;
+      const complete = remaining <= 0 || nextIndex >= campaign.markets.length;
       const progress = complete ? 100 : Math.min(99, Math.round((nextIndex / campaign.markets.length) * 100));
       await updateWorkflowTask(campaign.taskId, job.userId, {
         status: complete ? "completed" : "running",

@@ -1,5 +1,5 @@
 import { processNextBackgroundJob } from "./worker";
-import { stopActiveCampaigns } from "./lead-hunter/campaigns";
+import { hasLeadCampaignStatusIntent, LEAD_OUTREACH_CHANNELS, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { COOKIE_NAME } from "@shared/const";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -13,13 +13,14 @@ import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptS
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
+import { isConfiguredPlatformOwner } from "./db";
 import { environmentSecretNames, environmentUpdateMessage, environmentUpdateSchema, maskEnvironmentSecret } from "./environment";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reserveProviderSpend, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -90,40 +91,11 @@ function estimateOpenRouterVideoCost(
   return Math.ceil(estimate * 1_000_000) / 1_000_000;
 }
 
-async function transcribeOpenRouterAudio(dataUrl: string, userId: number): Promise<string> {
-  const match = /^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
-  if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "This audio attachment is not a supported base64 audio file." });
-  const subtype = match[1].toLowerCase();
-  const format = subtype === "mpeg" ? "mp3" : subtype === "x-wav" ? "wav" : subtype === "mp4" ? "m4a" : subtype.replace(/^x-/, "");
-  const supported = new Set(["wav", "mp3", "flac", "m4a", "ogg", "webm", "aac"]);
-  if (!supported.has(format)) throw new TRPCError({ code: "BAD_REQUEST", message: "Supported audio formats are WAV, MP3, FLAC, M4A, OGG, WebM and AAC." });
-  const rawBase64 = match[2];
-  const inputBytes = Math.floor(rawBase64.length * 3 / 4);
-  if (inputBytes > 2.5 * 1024 * 1024) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Audio files must be 2.5 MiB or smaller." });
-  if (!ENV.openRouterApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription requires the configured OpenRouter provider." });
-  if (process.env.JARVIS_AUDIO_TRANSCRIPTION_BILLING_READY !== "true") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid audio transcription is temporarily paused until duration-based provider pricing and a request-level spending ceiling are verified." });
-  const reservation = await reserveProviderSpend({ userId, model: "openai/whisper-large-v3", inputBytes, outputTokens: 600 });
-  try {
-    const response = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + ENV.openRouterApiKey },
-      body: JSON.stringify({ model: "openai/whisper-large-v3", input_audio: { data: rawBase64, format } }),
-      signal: AbortSignal.timeout(55_000),
-    });
-    if (!response.ok) {
-      const status = response.status;
-      try { await response.body?.cancel(); } catch { /* Ignore settled body. */ }
-      throw new Error("OpenRouter transcription failed (HTTP " + status + ").");
-    }
-    const result = await response.json() as { text?: string; usage?: { cost?: number; total_tokens?: number } };
-    const transcript = typeof result.text === "string" ? result.text.trim() : "";
-    if (!transcript) throw new Error("The audio provider returned an empty transcript.");
-    await settleProviderSpend(reservation.id, Number.isFinite(result.usage?.cost) ? Number(result.usage?.cost) : reservation.reservedUsd, "succeeded", Number(result.usage?.total_tokens ?? 0));
-    return transcript;
-  } catch (error) {
-    await settleProviderSpend(reservation.id, 0, "failed");
-    throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Audio transcription failed." });
-  }
+async function transcribeOpenRouterAudio(_dataUrl: string, _userId: number): Promise<string> {
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: "Audio transcription remains paused until duration-based provider pricing and customer-wallet reservation/settlement are implemented. The readiness flag cannot bypass this billing gate.",
+  });
 }
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
@@ -144,11 +116,11 @@ const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
 
 export const appRouter = router({
   leadCampaigns: router({
-    advance: protectedProcedure.mutation(async ({ ctx }) => {
+    advance: adminProcedure.mutation(async ({ ctx }) => {
       const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
       return { status: result.status };
     }),
-    stop: protectedProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
+    stop: adminProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
   }),
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
@@ -310,12 +282,14 @@ export const appRouter = router({
         }
         logTiming("knowledge_retrieval", ragStartedAt, { contextIncluded: Boolean(knowledgeContext) });
         const gmailChatTools = [
+          { type: "function" as const, function: { name: "workflow.list_tasks", description: "Read real task and Lead Hunter campaign status for the authenticated user, including progress percentage, saved lead count, remaining capacity, active market and latest campaign detail. Use this when asked how a Lead Hunter campaign is progressing or how many leads have been found. Input JSON: {}. Read-only.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.search_messages", description: "Search the authenticated user's connected Gmail mailbox. Use when asked to find, check, or summarize emails. Input JSON: {query:string,maxResults?:number}. Read-only.", parameters: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.get_message", description: "Read a full message from the authenticated user's connected Gmail mailbox. Input JSON: {messageId:string}. Read-only.", parameters: { type: "object", properties: { messageId: { type: "string" } }, required: ["messageId"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.send_message", description: "Prepare an email for owner approval. Never claim it is sent until approved. Input JSON: {to:string,subject:string,body:string}.", parameters: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to","subject","body"], additionalProperties: false } } },
           { type: "function" as const, function: { name: "gmail.reply_message", description: "Prepare a reply to an existing Gmail message for owner approval. Input JSON: {messageId:string,body:string}.", parameters: { type: "object", properties: { messageId: { type: "string" }, body: { type: "string" } }, required: ["messageId","body"], additionalProperties: false } } },
         ];
         const chatMessages: Message[] = [
+          { role: "system" as const, content: "Product identity: J.A.R.V.I.S was created by a team of programmers. The CEO is Abubakar Sani Ladan. If asked who created J.A.R.V.I.S, say it was created by a team of programmers; if asked who the CEO is, identify Abubakar Sani Ladan. Do not invent a company name or different creator attribution." },
           { role: "system" as const, content: "Gmail integration policy: J.A.R.V.I.S has real Gmail integration tools in this chat. Never claim that you cannot log into Gmail, cannot send emails, or can only provide copy/paste templates or Apps Script. The user does not need to paste scripts into Gmail. When the user asks whether Gmail automation is supported, explain that J.A.R.V.I.S can search/read connected Gmail and prepare new emails or replies through the connected account. When the user explicitly asks to send a new email, use gmail.send_message; when asked to reply to a message, use gmail.reply_message; when asked to find/check/summarize inbox messages, use gmail.search_messages and gmail.get_message. If required email details are missing, ask only for the missing details rather than inventing them. Sending and replying create an owner approval request in Approval Center and do not send immediately. Never claim an email was sent until the owner approves and the tool confirms success. If Gmail is not connected or a tool errors, explain the actual error and tell the user to connect/reconnect Gmail in J.A.R.V.I.S if needed. Never pretend you searched or read mail if you did not." },
           ...(knowledgeContext ? [{ role: "system" as const, content: knowledgeContext }] : []),
           ...preparedMessages,
@@ -332,12 +306,14 @@ export const appRouter = router({
           && /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(latestUserText)
           && /\\b(subject|subj:)\\b/i.test(latestUserText)
           && /\\b(body|message|say|write)\\b/i.test(normalizedLatestUserText);
-        const selectedGmailTool = explicitGmailSend
-          ? "gmail.send_message"
+        const explicitCampaignStatus = hasLeadCampaignStatusIntent(latestUserText);
+        const selectedChatTool = explicitCampaignStatus
+          ? "workflow.list_tasks"
+          : explicitGmailSend ? "gmail.send_message"
           : explicitGmailSearch ? "gmail.search_messages" : undefined;
-        const chatToolChoice = selectedGmailTool ? { name: selectedGmailTool } as const : "auto" as const;
-        if (selectedGmailTool) {
-          console.info("[JARVIS chat tools]", { requestId, selectedTool: selectedGmailTool, reason: "explicit Gmail intent" });
+        const chatToolChoice = selectedChatTool ? { name: selectedChatTool } as const : "auto" as const;
+        if (selectedChatTool) {
+          console.info("[JARVIS chat tools]", { requestId, selectedTool: selectedChatTool, reason: explicitCampaignStatus ? "explicit campaign status intent" : "explicit Gmail intent" });
         }
         const firstModelStartedAt = Date.now();
         let result = await invokeLLM({
@@ -379,7 +355,7 @@ export const appRouter = router({
                 chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ approvalRequired: true, approvalId: approval.id, status: approval.status, message: approval.status === "approved" ? "Approval recorded; the email action is being handled." : approval.status === "rejected" ? "The email action was rejected." : "Email action is waiting for your approval in the Approval Center. Nothing has been sent yet." }) });
                 continue;
               }
-              if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message") {
+              if (call.function.name !== "gmail.search_messages" && call.function.name !== "gmail.get_message" && call.function.name !== "workflow.list_tasks") {
                 chatMessages.push({ role: "tool", tool_call_id: call.id, content: "Unsupported Gmail action." });
                 continue;
               }
@@ -420,7 +396,7 @@ export const appRouter = router({
 
   credits: router({
     summary: protectedProcedure.query(async ({ ctx }) => {
-      const isOwner = ctx.user.role === "admin" && Boolean(ENV.adminEmail) && ctx.user.email?.toLowerCase() === ENV.adminEmail.toLowerCase();
+      const isOwner = await isConfiguredPlatformOwner(ctx.user.id);
       if (isOwner) return { unlimited: true as const, balance: null, currency: "credits" as const };
       const wallet = await getCreditWallet(ctx.user.id);
       if (!wallet) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Credit wallet could not be loaded." });
@@ -440,20 +416,27 @@ export const appRouter = router({
       const budgetRows = (budgetResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
       const row = budgetRows[0];
       if (!row) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Provider budget record could not be loaded." });
-      const usageResult = await db.execute(sql`SELECT id, user_id, provider, model, reserved_usd, actual_usd, total_tokens, status, created_at
+      const usageResult = await db.execute(sql`SELECT id, user_id, provider, model, reserved_usd, actual_usd,
+        reserved_credits, actual_credits, billing_fx_rate, billing_status, total_tokens, status, created_at
         FROM provider_usage ORDER BY created_at DESC LIMIT 50`);
       const usageRows = (usageResult as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+      const reviewResult = await db.execute(sql`SELECT COUNT(*)::int AS count FROM provider_usage WHERE billing_status = 'review_required'`);
+      const reviewRows = (reviewResult as unknown as { rows?: Array<{ count: number | string }> }).rows ?? [];
       const budgetUsd = Number(row.budget_usd);
       const spentUsd = Number(row.spent_usd);
       const reservedUsd = Number(row.reserved_usd);
       return {
         budgetUsd, spentUsd, reservedUsd,
         remainingUsd: Math.max(0, budgetUsd - spentUsd - reservedUsd),
+        customerBillingReviewRequired: Number(reviewRows[0]?.count ?? 0),
         updatedAt: row.updated_at,
         usage: usageRows.map(item => ({
           id: Number(item.id), userId: item.user_id === null ? null : Number(item.user_id),
           provider: String(item.provider), model: String(item.model),
           reservedUsd: Number(item.reserved_usd), actualUsd: Number(item.actual_usd),
+          reservedCredits: Number(item.reserved_credits ?? 0), actualCredits: Number(item.actual_credits ?? 0),
+          billingFxRate: item.billing_fx_rate == null ? null : Number(item.billing_fx_rate),
+          billingStatus: String(item.billing_status ?? "not_applicable"),
           totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at instanceof Date ? item.created_at.toISOString() : String(item.created_at),
         })),
       };
@@ -551,7 +534,10 @@ export const appRouter = router({
         const reservedUsd = reserveVideoProviderCost(estimateUsd);
         // Calculate customer pricing before reserving provider budget so a missing/invalid
         // FX configuration cannot strand a provider-budget reservation.
-        const creditsReserved = ctx.user.role === "admin" ? 0 : quoteProviderCostCredits(reservedUsd).estimatedCredits;
+        const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
+        const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
+        const creditsReserved = customerQuote?.estimatedCredits ?? 0;
+        const billingFxRate = customerQuote?.fxRateNgnPerUsd ?? null;
         const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
         try {
           if (creditsReserved > 0) {
@@ -568,7 +554,7 @@ export const appRouter = router({
         }
         const idempotencyKey = randomUUID();
         try {
-          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved }) });
+          await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate }) });
         } catch (error) {
           if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
@@ -600,7 +586,7 @@ export const appRouter = router({
             : typeof result.error === "string" ? result.error : `Video request failed (HTTP ${response.status}).`;
           throw new TRPCError({ code: "PRECONDITION_FAILED", message });
         }
-        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, idempotencyKey }) });
+        await createActivityEvent({ userId: ctx.user.id, kind: "video_job", message: "AI video generation submitted.", metadata: JSON.stringify({ jobId: result.id, pollingUrl: result.polling_url ?? null, usageId: reservation.id, model: input.model, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate, idempotencyKey }) });
         return { jobId: result.id, status: result.status ?? "pending", model: input.model, estimatedUsd: estimateUsd, reservedUsd };
       }),
     status: protectedProcedure
@@ -612,7 +598,8 @@ export const appRouter = router({
           try { return (JSON.parse(event.metadata) as { jobId?: string }).jobId === input.jobId; } catch { return false; }
         });
         if (!job?.metadata) throw new TRPCError({ code: "NOT_FOUND", message: "Video job not found in this account." });
-        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number };
+        const metadata = JSON.parse(job.metadata) as { usageId?: number; pollingUrl?: string | null; creditsReserved?: number; billingFxRate?: number | null };
+        const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
         const apiKey = process.env.OPENROUTER_API_KEY?.trim();
         if (!apiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Video generation is not configured." });
         const pollingUrl = metadata.pollingUrl || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(input.jobId)}`;
@@ -627,8 +614,9 @@ export const appRouter = router({
         let billingStatus = "reserved";
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return true;
-          const actualCredits = quoteProviderCostCredits(actualUsd).estimatedCredits;
+          if (ownerExempt || reservedCredits === 0) return true;
+          if (!Number.isFinite(metadata.billingFxRate) || Number(metadata.billingFxRate) < 500 || Number(metadata.billingFxRate) > 5000) return false;
+          const actualCredits = quoteProviderCostCredits(actualUsd, Number(metadata.billingFxRate)).estimatedCredits;
           if (actualCredits > reservedCredits) {
             // Keep the customer reservation intact and report review_required, but still
             // settle the provider ledger with its true cost so the shared cap stays accurate.
@@ -644,7 +632,7 @@ export const appRouter = router({
         };
         const releaseCustomerCredits = async () => {
           const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ctx.user.role === "admin" || reservedCredits === 0) return;
+          if (ownerExempt || reservedCredits === 0) return;
           await grantCredits({
             userId: ctx.user.id, amount: reservedCredits,
             description: "Refunded video credits because the provider cancelled or expired the job",
@@ -926,6 +914,19 @@ export const appRouter = router({
       decide: protectedProcedure
         .input(z.object({ id: z.number().int().positive(), status: z.enum(["approved", "rejected"]) }))
         .mutation(async ({ ctx, input }) => {
+          const db = await getDb();
+          if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+          const approvalMeta = await db.execute(sql`SELECT tag, detail FROM approval_requests
+            WHERE id = ${input.id} AND "userId" = ${ctx.user.id} LIMIT 1`);
+          const meta = (approvalMeta.rows ?? [])[0] as { tag: string; detail: string } | undefined;
+          if (input.status === "approved" && meta?.tag === "lead_outreach") {
+            let pendingPayload: { channel?: string };
+            try { pendingPayload = JSON.parse(meta.detail) as { channel?: string }; }
+            catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
+            if (!LEAD_OUTREACH_CHANNELS.includes(pendingPayload.channel as typeof LEAD_OUTREACH_CHANNELS[number])) {
+              throw new TRPCError({ code: "PRECONDITION_FAILED", message: "WhatsApp, calls and manual external outreach are disabled. Only Gmail email outreach can be approved." });
+            }
+          }
           const result = await decideApprovalRequest(input.id, ctx.user.id, input.status);
           if (result.tag === "agent_tool") {
             let payload: { kind?: string; runId?: number; stepId?: number; toolName?: string; input?: Record<string, unknown> };
@@ -978,12 +979,24 @@ export const appRouter = router({
               throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
             }
             if (result.status === "approved") {
+              const claimed = await db.execute(sql`UPDATE approval_requests
+                SET "executionStatus" = 'running', "updatedAt" = now()
+                WHERE id = ${result.id} AND "userId" = ${ctx.user.id}
+                  AND status = 'approved' AND tag = 'gmail_chat' AND "executionStatus" = 'not_started'
+                RETURNING id`);
+              if (!(claimed.rows ?? []).length) {
+                throw new TRPCError({ code: "CONFLICT", message: "This Gmail approval has already been executed or is being processed. J.A.R.V.I.S will not send it twice." });
+              }
               try {
                 const sent = await executeAgentTool(payload.toolName, payload.input, { userId: ctx.user.id, stepId: 0 });
+                await db.execute(sql`UPDATE approval_requests SET "executionStatus" = 'succeeded', "updatedAt" = now()
+                  WHERE id = ${result.id} AND "userId" = ${ctx.user.id} AND "executionStatus" = 'running'`);
                 await createActivityEvent({ userId: ctx.user.id, kind: "success", message: payload.toolName === "gmail.send_message" ? "Approved Gmail email sent." : "Approved Gmail reply sent.", metadata: JSON.stringify({ approvalId: result.id, result: sent }) });
               } catch (error) {
-                await createActivityEvent({ userId: ctx.user.id, kind: "error", message: "Approved Gmail action failed; no success was reported.", metadata: JSON.stringify({ approvalId: result.id, error: error instanceof Error ? error.message : "Gmail action failed." }) });
-                throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Approved Gmail action failed." });
+                await db.execute(sql`UPDATE approval_requests SET "executionStatus" = 'uncertain', "updatedAt" = now()
+                  WHERE id = ${result.id} AND "userId" = ${ctx.user.id} AND "executionStatus" = 'running'`);
+                await createActivityEvent({ userId: ctx.user.id, kind: "error", message: "Approved Gmail action failed or has an uncertain provider result; verify Gmail before retrying.", metadata: JSON.stringify({ approvalId: result.id, error: error instanceof Error ? error.message : "Gmail action failed." }) });
+                throw new TRPCError({ code: "BAD_GATEWAY", message: "Gmail did not confirm the send. Its approval is marked uncertain to prevent duplicate messages; check Gmail Sent before retrying." });
               }
             }
           }
@@ -993,7 +1006,7 @@ export const appRouter = router({
             let payload: { leadId: number; channel: string; subject?: string; body: string; email?: string | null; phone?: string | null };
             try { payload = JSON.parse(result.detail) as typeof payload; }
             catch { throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is malformed." }); }
-            if (!Number.isInteger(payload.leadId) || !["email", "whatsapp", "manual"].includes(payload.channel) || typeof payload.body !== "string") {
+            if (!Number.isInteger(payload.leadId) || !LEAD_OUTREACH_CHANNELS.includes(payload.channel as typeof LEAD_OUTREACH_CHANNELS[number]) || typeof payload.body !== "string") {
               throw new TRPCError({ code: "BAD_REQUEST", message: "The lead outreach approval is invalid." });
             }
             if (result.status === "rejected") {
@@ -1010,13 +1023,7 @@ export const appRouter = router({
                 RETURNING id
               `);
               if (!(changed.rows ?? []).length) throw new TRPCError({ code: "CONFLICT", message: "The prospect is no longer awaiting this approval." });
-              if (payload.channel === "whatsapp" || payload.channel === "manual") {
-                await db.execute(sql`
-                  INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, approval_id, detail)
-                  VALUES (${ctx.user.id}, ${payload.leadId}, ${payload.channel}, 'approved_manual', ${result.id},
-                    ${"Owner approved manual outreach. J.A.R.V.I.S does not send WhatsApp or manual messages automatically."})
-                `);
-              }
+
             }
           }
 
@@ -1415,7 +1422,7 @@ export const appRouter = router({
     requestOutreachApproval: adminProcedure
       .input(z.object({
         id: z.number().int().positive(),
-        channel: z.enum(["email", "whatsapp", "manual"]),
+        channel: z.enum(LEAD_OUTREACH_CHANNELS),
         subject: z.string().trim().min(3).max(191).optional(),
         body: z.string().trim().min(20).max(8000),
       }))
@@ -1442,9 +1449,6 @@ export const appRouter = router({
           if (await isEmailOptedOut(ctx.user.id, lead.email.toLowerCase())) {
             throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This email is on your opt-out list." });
           }
-        }
-        if (input.channel === "whatsapp" && !lead.phone) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This prospect has no public phone number for WhatsApp outreach." });
         }
         const claimedForReview = await db.execute(sql`
           UPDATE lead_prospects SET status = 'awaiting_review', updated_at = now()

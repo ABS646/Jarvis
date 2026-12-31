@@ -8,6 +8,7 @@ export default function Admin() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
   const overview = trpc.admin.overview.useQuery(undefined, { enabled: auth.user?.role === "admin", retry: false });
+  const providerBudget = trpc.admin.providerBudget.useQuery(undefined, { enabled: auth.user?.role === "admin", retry: false, refetchInterval: 30000 });
   const grant = trpc.admin.grantCredits.useMutation({
     onSuccess: async () => {
       setNotice("Credits were added to the selected customer account.");
@@ -65,6 +66,22 @@ export default function Admin() {
               <div><span>Administrators</span><strong>{overview.data?.administrators ?? 0}</strong></div>
             </div>
             <div className="vault-status-list">{overview.data?.recentUsers.map(user => <div key={user.id}><span>{user.name || "Unnamed user"} · #{user.id}</span><strong>{user.email || "No email"} · {user.role}</strong></div>)}</div>
+          </>}
+        </section>
+        <section className="surface-panel settings-card">
+          <div className="panel-heading"><div><span className="section-eyebrow">AI SPENDING & CUSTOMER SETTLEMENT</span><h2>Billing health</h2></div><ShieldCheck size={20}/></div>
+          {providerBudget.isLoading ? <p>Loading provider and customer billing ledger…</p> : providerBudget.error ? <div className="chat-error">{providerBudget.error.message}</div> : <>
+            <div className="settings-detail-grid">
+              <div><span>Provider budget remaining</span><strong>${providerBudget.data?.remainingUsd.toFixed(4) ?? "—"}</strong></div>
+              <div><span>Provider spend reserved</span><strong>${providerBudget.data?.reservedUsd.toFixed(4) ?? "—"}</strong></div>
+              <div><span>Customer settlements needing review</span><strong>{providerBudget.data?.customerBillingReviewRequired ?? 0}</strong></div>
+            </div>
+            <div className="vault-status-list">
+              {(providerBudget.data?.usage ?? []).slice(0, 12).map(item => <div key={item.id}>
+                <span>#{item.id} · {item.model} · {item.status}</span>
+                <strong>{item.billingStatus} · {item.actualCredits}/{item.reservedCredits} credits · ${item.actualUsd.toFixed(6)}</strong>
+              </div>)}
+            </div>
           </>}
         </section>
         <section className="surface-panel settings-card">

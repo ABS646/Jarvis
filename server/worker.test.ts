@@ -28,5 +28,6 @@ describe("Lead Hunter campaign capacity", () => {
 
   it("returns no remaining capacity once 100 leads have been saved", () => {
     expect(clampLeadCampaignCapacity(120, 20)).toEqual({ totalSaved: 100, remaining: 0 });
+    expect(clampLeadCampaignCapacity(100, 500)).toEqual({ totalSaved: 100, remaining: 0 });
   });
 });

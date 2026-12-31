@@ -71,6 +71,20 @@
       "when": 1799060100000,
       "tag": "0009_outbound_kill_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1799060200000,
+      "tag": "0010_lead_hunter_legacy_cap_and_chat_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1799060300000,
+      "tag": "0011_llm_customer_credit_settlement",
+      "breakpoints": true
     }
   ]
 }

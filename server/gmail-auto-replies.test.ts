@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSafeRoutineReply } from "./gmail-auto-replies";
+import { buildRoutineReplyApproval, isSafeRoutineReply } from "./gmail-auto-replies";
 
 describe("Gmail auto-reply safety gate", () => {
   it("allows only high-confidence short routine replies", () => {
@@ -11,5 +11,21 @@ describe("Gmail auto-reply safety gate", () => {
     expect(isSafeRoutineReply({ classification: "routine", confidence: 0.89, reply: "Thanks." })).toBe(false);
     expect(isSafeRoutineReply({ classification: "routine", confidence: 0.99, reply: " " })).toBe(false);
     expect(isSafeRoutineReply({ classification: "routine", confidence: 0.99, reply: "x".repeat(1501) })).toBe(false);
+  });
+});
+
+
+describe("Gmail routine reply approval", () => {
+  it("creates an approval payload instead of sending a routine reply", () => {
+    const approval = buildRoutineReplyApproval(7, "message-123", "client@example.com", "Question", "Thanks for reaching out.");
+    expect(approval.tag).toBe("gmail_chat");
+    expect(approval.risk).toBe("sensitive");
+    expect(approval.idempotencyKey).toBe("gmail-auto-reply:7:message-123");
+    expect(JSON.parse(approval.detail)).toMatchObject({
+      kind: "gmail_chat",
+      toolName: "gmail.reply_message",
+      input: { messageId: "message-123", body: "Thanks for reaching out." },
+      display: { to: "client@example.com", subject: "Question" },
+    });
   });
 });

@@ -11,9 +11,7 @@ export const VIDEO_MODEL_RATES = {
 
 export type VideoModelKey = keyof typeof VIDEO_MODEL_RATES;
 
-const DEFAULT_USD_NGN = 1500;
-const AI_COST_SHARE = 0.30;
-const COST_CONTINGENCY = 0.20;
+const CREDITS_PER_NGN_PROVIDER_COST = 10;
 export const VIDEO_PROVIDER_RESERVATION_BUFFER = 1.25;
 
 /** Reserve 25% above the live catalogue estimate because OpenRouter's Video API does not support provider.max_price. */
@@ -24,24 +22,24 @@ export function reserveVideoProviderCost(estimatedUsd: number) {
   return Math.ceil(estimatedUsd * VIDEO_PROVIDER_RESERVATION_BUFFER * 1_000_000) / 1_000_000;
 }
 
-function getUsdNgnRate() {
+export function getUsdNgnRate() {
   const configured = Number(process.env.BILLING_USD_NGN_RATE);
-  return Number.isFinite(configured) && configured >= 500 && configured <= 5000
-    ? configured
-    : DEFAULT_USD_NGN;
+  if (!Number.isFinite(configured) || configured < 500 || configured > 5000) {
+    throw new Error("BILLING_USD_NGN_RATE must be configured with a current NGN-per-USD rate before customer billing.");
+  }
+  return configured;
 }
 
 /**
- * One J.A.R.V.I.S credit is one NGN of customer value in the Nigerian wallet.
- * The 20% buffer is applied to provider cost before targeting a 30% AI cost share.
+ * The approved conversion is 10 credits per NGN of provider cost.
+ * No second margin multiplier is applied to an already converted provider cost.
  */
 export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds: number }) {
   const model = VIDEO_MODEL_RATES[input.model];
   const fxRate = getUsdNgnRate();
   const providerCostUsd = model.usdPerSecond * input.durationSeconds;
   const providerCostNgn = providerCostUsd * fxRate;
-  const bufferedCostNgn = providerCostNgn * (1 + COST_CONTINGENCY);
-  const estimatedCredits = Math.ceil(bufferedCostNgn / AI_COST_SHARE);
+  const estimatedCredits = Math.ceil(providerCostNgn * CREDITS_PER_NGN_PROVIDER_COST);
 
   return {
     model: input.model,
@@ -49,13 +47,12 @@ export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds
     durationSeconds: input.durationSeconds,
     currency: "NGN" as const,
     fxRateNgnPerUsd: fxRate,
-    providerCostUsd: Number(providerCostUsd.toFixed(4)),
-    providerCostNgn: Math.ceil(providerCostNgn),
-    contingencyNgn: Math.ceil(bufferedCostNgn - providerCostNgn),
+    providerCostUsd: Number(providerCostUsd.toFixed(6)),
+    providerCostNgn: Number(providerCostNgn.toFixed(4)),
+    contingencyNgn: 0,
     estimatedCredits,
     assumptions: {
-      aiCostSharePercent: AI_COST_SHARE * 100,
-      contingencyPercent: COST_CONTINGENCY * 100,
+      creditsPerNgnProviderCost: CREDITS_PER_NGN_PROVIDER_COST,
       providerRateUsdPerSecond: model.usdPerSecond,
     },
     requiresConfirmation: true as const,
@@ -64,25 +61,31 @@ export function quoteVideoCredits(input: { model: VideoModelKey; durationSeconds
 }
 
 
-/** Convert a provider's live USD maximum/actual cost into customer credits.
- * One credit represents one NGN. A 20% safety buffer and 30% variable-cost
- * target are applied. Paid billing fails closed if the owner has not configured FX.
- */
-export function quoteProviderCostCredits(providerCostUsd: number) {
+/** Convert actual or conservatively reserved USD provider cost using the approved fixed credit conversion. */
+export function quoteProviderCostCredits(providerCostUsd: number, fxRateOverride?: number) {
   if (!Number.isFinite(providerCostUsd) || providerCostUsd < 0 || providerCostUsd > 100) {
     throw new Error("Provider cost is outside the supported billing range.");
   }
   if (providerCostUsd === 0) {
-    return { estimatedCredits: 0, fxRateNgnPerUsd: null, providerCostUsd };
+    return { estimatedCredits: 0, fxRateNgnPerUsd: fxRateOverride ?? null, providerCostUsd };
   }
-  const configured = Number(process.env.BILLING_USD_NGN_RATE);
-  if (!Number.isFinite(configured) || configured < 500 || configured > 5000) {
-    throw new Error("BILLING_USD_NGN_RATE must be configured with a current NGN-per-USD rate before paid video generation.");
+  const fxRateNgnPerUsd = fxRateOverride ?? getUsdNgnRate();
+  if (!Number.isFinite(fxRateNgnPerUsd) || fxRateNgnPerUsd < 500 || fxRateNgnPerUsd > 5000) {
+    throw new Error("The stored USD/NGN billing rate is invalid.");
   }
-  const fxRateNgnPerUsd = configured;
-  const estimatedCredits = Math.ceil(providerCostUsd * fxRateNgnPerUsd * 1.2 / 0.3);
-  if (!Number.isSafeInteger(estimatedCredits) || estimatedCredits <= 0) {
-    throw new Error("The customer video price could not be calculated safely.");
+  const estimatedCredits = Math.ceil(providerCostUsd * fxRateNgnPerUsd * CREDITS_PER_NGN_PROVIDER_COST);
+  if (!Number.isSafeInteger(estimatedCredits) || estimatedCredits < 0) {
+    throw new Error("The customer credit amount could not be calculated safely.");
   }
   return { estimatedCredits, fxRateNgnPerUsd, providerCostUsd };
+}
+
+export function calculateCreditSettlement(reservedCredits: number, actualProviderCostUsd: number, fxRateNgnPerUsd: number) {
+  if (!Number.isSafeInteger(reservedCredits) || reservedCredits < 0) throw new Error("Reserved credits must be a non-negative whole number.");
+  const actualCredits = quoteProviderCostCredits(actualProviderCostUsd, fxRateNgnPerUsd).estimatedCredits;
+  return {
+    actualCredits,
+    refundCredits: Math.max(0, reservedCredits - actualCredits),
+    additionalCredits: Math.max(0, actualCredits - reservedCredits),
+  };
 }

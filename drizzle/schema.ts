@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+  check,
   integer,
   pgEnum,
   pgTable,
@@ -180,7 +182,10 @@ export const creditWallets = pgTable(
     createdAt: timestamp("createdAt", { withTimezone: false }).defaultNow().notNull(),
     updatedAt: timestamp("updatedAt", { withTimezone: false }).defaultNow().notNull(),
   },
-  table => ({ userUnique: uniqueIndex("credit_wallets_user_unique").on(table.userId) })
+  table => ({
+    userUnique: uniqueIndex("credit_wallets_user_unique").on(table.userId),
+    balanceNonnegative: check("credit_wallets_balance_nonnegative", sql`${table.balance} >= 0`),
+  })
 );
 
 export type CreditWallet = typeof creditWallets.$inferSelect;
