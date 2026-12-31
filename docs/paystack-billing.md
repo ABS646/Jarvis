@@ -39,6 +39,13 @@ DROP TABLE IF EXISTS billing_daily_grants;
 DROP TABLE IF EXISTS billing_webhook_events;
 DROP TABLE IF EXISTS billing_subscriptions;
 DROP TABLE IF EXISTS billing_payments;
+ALTER TABLE credit_wallets
+  DROP CONSTRAINT IF EXISTS credit_wallets_balance_matches_buckets,
+  DROP CONSTRAINT IF EXISTS credit_wallets_purchased_balance_nonnegative,
+  DROP CONSTRAINT IF EXISTS credit_wallets_daily_balance_nonnegative,
+  DROP COLUMN IF EXISTS purchased_balance,
+  DROP COLUMN IF EXISTS daily_expires_at,
+  DROP COLUMN IF EXISTS daily_balance;
 ```
 
 Do not drop these tables while payment history or credit grants are still needed for reconciliation.
