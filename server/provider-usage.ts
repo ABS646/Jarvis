@@ -261,7 +261,7 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
         FROM credit_wallets WHERE "userId" = ${userId} FOR UPDATE`);
       const wallet = (walletResult as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
       if (!wallet) throw new Error("Customer wallet missing during provider overage settlement.");
-      let allocation;
+      let allocation: ReturnType<typeof calculateCreditDebit> | null = null;
       try {
         allocation = calculateCreditDebit({
           dailyBalance: Number(wallet.daily_balance),
