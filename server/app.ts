@@ -11,6 +11,7 @@ import { reconcileSettledCustomerCredits } from "./provider-usage";
 import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
+import { handlePaystackWebhook, grantDueSubscriptionCredits } from "./paystack";
 
 type AppOptions = {
   serveFrontend?: boolean;
@@ -41,10 +42,39 @@ async function isAuthorizedScheduledWorker(req: express.Request): Promise<boolea
 export function createApp(options: AppOptions = {}): Express {
   const app = express();
 
-  app.use(express.json({ limit: "20mb" }));
+  app.use(express.json({
+    limit: "20mb",
+    verify: (req, _res, buffer) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+    },
+  }));
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+
+  app.post("/api/webhooks/paystack", async (req, res) => {
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (!rawBody) {
+      res.status(400).json({ error: "raw webhook body is required" });
+      return;
+    }
+    try {
+      const result = await handlePaystackWebhook({
+        rawBody,
+        signature: req.header("paystack-signature"),
+        legacySignature: req.header("x-paystack-signature"),
+      });
+      res.status(200).json({ ok: true, ...result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Paystack webhook failed.";
+      if (message === "Invalid Paystack webhook signature.") {
+        res.status(401).json({ error: "invalid webhook signature" });
+        return;
+      }
+      console.error("[Paystack] Webhook processing failed", message);
+      res.status(500).json({ error: "webhook processing failed" });
+    }
+  });
 
   registerChatStreamRoute(app);
 
@@ -59,6 +89,12 @@ export function createApp(options: AppOptions = {}): Express {
         creditReconciliation = await reconcileSettledCustomerCredits(10);
       } catch (error) {
         console.error("[J.A.R.V.I.S billing] Scheduled customer-credit reconciliation failed", error instanceof Error ? error.message : "unknown error");
+      }
+      let subscriptionCredits = { checked: 0, granted: 0, date: "" };
+      try {
+        subscriptionCredits = await grantDueSubscriptionCredits();
+      } catch (error) {
+        console.error("[J.A.R.V.I.S billing] Daily subscription grant failed", error instanceof Error ? error.message : "unknown error");
       }
       const results: Array<Awaited<ReturnType<typeof processNextBackgroundJob>>> = [];
       const startedAt = Date.now();
@@ -76,7 +112,7 @@ export function createApp(options: AppOptions = {}): Express {
       const gmailAutoReply = processed === 0
         ? await processOwnerGmailAutoReplies()
         : { status: "deferred" as const, reason: "Background jobs were prioritized in this run." };
-      res.status(200).json({ ok: true, gmailAutoReply, creditReconciliation, processed: results.filter(result => result.status !== "idle").length, results });
+      res.status(200).json({ ok: true, gmailAutoReply, creditReconciliation, subscriptionCredits, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
       res.status(500).json({ error: "scheduled worker failed" });
