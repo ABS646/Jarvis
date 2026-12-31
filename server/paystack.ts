@@ -166,8 +166,7 @@ async function processSuccessfulCharge(reference: string) {
   const order = rows[0];
   if (!order) return { handled: false, reason: "No matching checkout order; recurring invoices are handled separately." };
   const productKey = String(order.product_key) as PaystackProduct;
-  const product = PAYSTACK_PRODUCTS[productKey];
-  if (!product) throw new Error("The checkout product is not recognized.");
+  if (!(productKey in PAYSTACK_PRODUCTS)) throw new Error("The checkout product is not recognized.");
   const verified = await verifyTransaction(reference);
   if (verified.status !== "success" || verified.reference !== reference ||
       verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN") {
@@ -180,14 +179,15 @@ async function processSuccessfulCharge(reference: string) {
   if (!paidRows[0] && order.status !== "paid") return { handled: true, duplicate: true };
   const userId = Number(paidRows[0]?.user_id ?? order.user_id);
   if (productKey === "credit_topup") {
-    await creditOnce(userId, product.credits, "Paystack credit top-up", "paystack:" + reference);
+    await creditOnce(userId, PAYSTACK_PRODUCTS.credit_topup.credits, "Paystack credit top-up", "paystack:" + reference);
   } else {
-    const planCode = process.env[product.planEnv]?.trim();
+    const subscriptionProduct = PAYSTACK_PRODUCTS[productKey];
+    const planCode = process.env[subscriptionProduct.planEnv]?.trim();
     if (!planCode) throw new Error("The paid subscription's configured Paystack plan code is missing; payment requires owner reconciliation.");
     const customerCode = verified.customer?.customer_code ?? null;
     await db.execute(sql`INSERT INTO billing_subscriptions
       (user_id, plan_key, plan_code, customer_code, status, last_daily_grant_date)
-      VALUES (${userId}, ${product.plan}, ${planCode}, ${customerCode}, 'active', ${lagosDate()}::date)
+      VALUES (${userId}, ${subscriptionProduct.plan}, ${planCode}, ${customerCode}, 'active', ${lagosDate()}::date)
       ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
         customer_code = COALESCE(EXCLUDED.customer_code, billing_subscriptions.customer_code),
         status = 'active', last_daily_grant_date = COALESCE(billing_subscriptions.last_daily_grant_date, EXCLUDED.last_daily_grant_date),
@@ -250,8 +250,10 @@ export async function grantDueSubscriptionCredits() {
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
   const today = lagosDate();
-  const result = await db.execute(sql`SELECT user_id, plan_key FROM billing_subscriptions
-    WHERE status = 'active' AND (last_daily_grant_date IS NULL OR last_daily_grant_date < ${today}::date)`);
+  const result = await db.execute(sql`SELECT s.user_id, s.plan_key FROM billing_subscriptions s
+    INNER JOIN users u ON u.id = s.user_id
+    WHERE s.status = 'active' AND u.role = 'user'
+      AND (s.last_daily_grant_date IS NULL OR s.last_daily_grant_date < ${today}::date)`);
   const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" }> }).rows ?? [];
   let granted = 0;
   for (const row of rows) {
