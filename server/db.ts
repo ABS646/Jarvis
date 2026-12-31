@@ -838,9 +838,46 @@ export async function upsertEnvironmentSecret(values: InsertEnvironmentSecret) {
 
 
 
+export async function expireDailyCreditBuckets(userId?: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const candidates = userId
+    ? await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
+        WHERE "userId" = ${userId} AND daily_balance > 0 AND daily_expires_at <= now()`)
+    : await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
+        WHERE daily_balance > 0 AND daily_expires_at <= now()`);
+  const rows = (candidates as unknown as { rows?: Array<{ user_id: number }> }).rows ?? [];
+  let expired = 0;
+  for (const candidate of rows) {
+    await db.transaction(async tx => {
+      const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+        FROM credit_wallets WHERE "userId" = ${candidate.user_id} FOR UPDATE`);
+      const wallet = (locked as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+      if (!wallet || Number(wallet.daily_balance) <= 0 || !wallet.daily_expires_at) return;
+      const expiry = new Date(wallet.daily_expires_at);
+      if (expiry.getTime() > Date.now()) return;
+      const dailyAmount = Number(wallet.daily_balance);
+      const purchasedBalance = Number(wallet.purchased_balance);
+      await tx.execute(sql`UPDATE credit_wallets SET balance = ${purchasedBalance}, daily_balance = 0,
+        daily_expires_at = NULL, "updatedAt" = now() WHERE "userId" = ${candidate.user_id}`);
+      await tx.insert(creditTransactions).values({
+        userId: candidate.user_id,
+        amount: -dailyAmount,
+        balanceAfter: purchasedBalance,
+        kind: "expiry",
+        description: "Unused subscription daily credits expired at the Africa/Lagos reset.",
+        idempotencyKey: `daily-expiry:${candidate.user_id}:${expiry.toISOString()}`,
+      });
+      expired += dailyAmount;
+    });
+  }
+  return { walletsChecked: rows.length, creditsExpired: expired };
+}
+
 export async function getCreditWallet(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  await expireDailyCreditBuckets(userId);
   await db.insert(creditWallets).values({ userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
   return (await db.select().from(creditWallets).where(eq(creditWallets.userId, userId)).limit(1))[0];
 }
@@ -861,7 +898,11 @@ export async function grantCredits(values: { userId: number; amount: number; des
   if (prior[0]) return prior[0];
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} + ${values.amount}`, updatedAt: new Date() }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
+    const updated = await tx.update(creditWallets).set({
+      balance: sql`${creditWallets.balance} + ${values.amount}`,
+      purchasedBalance: sql`${creditWallets.purchasedBalance} + ${values.amount}`,
+      updatedAt: new Date(),
+    }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
     if (!updated[0]) throw new Error("Credit wallet could not be updated");
     return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: values.amount, balanceAfter: updated[0].balance, kind: "grant", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
   });
@@ -873,11 +914,31 @@ export async function debitCredits(values: { userId: number; amount: number; des
   if (!db) throw new Error("Database is not available");
   const prior = await db.select().from(creditTransactions).where(eq(creditTransactions.idempotencyKey, values.idempotencyKey)).limit(1);
   if (prior[0]) return prior[0];
+  await expireDailyCreditBuckets(values.userId);
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} - ${values.amount}`, updatedAt: new Date() }).where(and(eq(creditWallets.userId, values.userId), gte(creditWallets.balance, values.amount))).returning({ balance: creditWallets.balance });
-    if (!updated[0]) throw new Error("Insufficient credits. Add credits before starting this task.");
-    return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: -values.amount, balanceAfter: updated[0].balance, kind: "usage", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
+    const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+      FROM credit_wallets WHERE "userId" = ${values.userId} FOR UPDATE`);
+    const wallet = (locked as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+    if (!wallet) throw new Error("Credit wallet could not be loaded.");
+    const allocation = calculateCreditDebit({
+      dailyBalance: Number(wallet.daily_balance),
+      purchasedBalance: Number(wallet.purchased_balance),
+      dailyExpiresAt: wallet.daily_expires_at,
+      amount: values.amount,
+    });
+    await tx.execute(sql`UPDATE credit_wallets SET balance = ${allocation.balance},
+      daily_balance = ${allocation.dailyBalance}, purchased_balance = ${allocation.purchasedBalance},
+      daily_expires_at = CASE WHEN ${allocation.dailyBalance} > 0 THEN daily_expires_at ELSE NULL END,
+      "updatedAt" = now() WHERE "userId" = ${values.userId}`);
+    return (await tx.insert(creditTransactions).values({
+      userId: values.userId,
+      amount: -values.amount,
+      balanceAfter: allocation.balance,
+      kind: "usage",
+      description: values.description,
+      idempotencyKey: values.idempotencyKey,
+    }).returning())[0];
   });
 }
 
