@@ -189,6 +189,9 @@ export const creditWallets = pgTable(
   table => ({
     userUnique: uniqueIndex("credit_wallets_user_unique").on(table.userId),
     balanceNonnegative: check("credit_wallets_balance_nonnegative", sql`${table.balance} >= 0`),
+    dailyBalanceNonnegative: check("credit_wallets_daily_balance_nonnegative", sql`${table.dailyBalance} >= 0`),
+    purchasedBalanceNonnegative: check("credit_wallets_purchased_balance_nonnegative", sql`${table.purchasedBalance} >= 0`),
+    balanceMatchesBuckets: check("credit_wallets_balance_matches_buckets", sql`${table.balance} = ${table.dailyBalance} + ${table.purchasedBalance}`),
   })
 );
 
