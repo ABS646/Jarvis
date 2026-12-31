@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS billing_daily_grants (
   grant_date date NOT NULL,
   credits integer NOT NULL CHECK (credits > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE(user_id, grant_date)
+  CONSTRAINT billing_daily_grants_user_date_unique UNIQUE(user_id, grant_date)
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS billing_daily_grants_date_idx ON billing_daily_grants(grant_date);
