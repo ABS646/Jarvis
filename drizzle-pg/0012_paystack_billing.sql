@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS billing_webhook_events (
 );
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS billing_daily_grants (
-  id bigserial PRIMARY KEY,
+  id serial PRIMARY KEY,
   user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   grant_date date NOT NULL,
   credits integer NOT NULL CHECK (credits > 0),
