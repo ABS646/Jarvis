@@ -843,9 +843,9 @@ export async function expireDailyCreditBuckets(userId?: number) {
   if (!db) throw new Error("Database is not available");
   const candidates = userId
     ? await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
-        WHERE "userId" = ${userId} AND daily_balance > 0 AND daily_expires_at <= now()`)
+        WHERE "userId" = ${userId} AND daily_balance > 0 AND (daily_expires_at IS NULL OR daily_expires_at <= now())`)
     : await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
-        WHERE daily_balance > 0 AND daily_expires_at <= now()`);
+        WHERE daily_balance > 0 AND (daily_expires_at IS NULL OR daily_expires_at <= now())`);
   const rows = (candidates as unknown as { rows?: Array<{ user_id: number }> }).rows ?? [];
   let expired = 0;
   for (const candidate of rows) {
@@ -853,9 +853,9 @@ export async function expireDailyCreditBuckets(userId?: number) {
       const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
         FROM credit_wallets WHERE "userId" = ${candidate.user_id} FOR UPDATE`);
       const wallet = (locked as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
-      if (!wallet || Number(wallet.daily_balance) <= 0 || !wallet.daily_expires_at) return;
-      const expiry = new Date(wallet.daily_expires_at);
-      if (expiry.getTime() > Date.now()) return;
+      if (!wallet || Number(wallet.daily_balance) <= 0) return;
+      const expiry = wallet.daily_expires_at ? new Date(wallet.daily_expires_at) : null;
+      if (expiry && expiry.getTime() > Date.now()) return;
       const dailyAmount = Number(wallet.daily_balance);
       const purchasedBalance = Number(wallet.purchased_balance);
       await tx.execute(sql`UPDATE credit_wallets SET balance = ${purchasedBalance}, daily_balance = 0,
@@ -866,7 +866,7 @@ export async function expireDailyCreditBuckets(userId?: number) {
         balanceAfter: purchasedBalance,
         kind: "expiry",
         description: "Unused subscription daily credits expired at the Africa/Lagos reset.",
-        idempotencyKey: `daily-expiry:${candidate.user_id}:${expiry.toISOString()}`,
+        idempotencyKey: `daily-expiry:${candidate.user_id}:${expiry?.toISOString() ?? "missing-expiry"}`,
       });
       expired += dailyAmount;
     });
