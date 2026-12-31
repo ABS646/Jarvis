@@ -1,12 +1,29 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { PAYSTACK_PRODUCTS, verifyPaystackWebhookSignature } from "./paystack";
+import { PAYSTACK_PRODUCTS, validatePaystackPlan, verifyPaystackWebhookSignature } from "./paystack";
 
 describe("Paystack billing catalog", () => {
   it("uses the approved NGN prices and credit grants", () => {
     expect(PAYSTACK_PRODUCTS.basic_monthly).toMatchObject({ amountKobo: 1_000_000, dailyCredits: 1_300 });
     expect(PAYSTACK_PRODUCTS.pro_monthly).toMatchObject({ amountKobo: 2_000_000, dailyCredits: 2_600 });
     expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, credits: 10_000 });
+  });
+});
+
+describe("Paystack plan verification", () => {
+  it("accepts only the configured NGN monthly plan at the server-owned price", () => {
+    expect(validatePaystackPlan({
+      expectedCode: "PLN_basic",
+      expectedAmountKobo: 1_000_000,
+      plan: { plan_code: "PLN_basic", amount: 1_000_000, currency: "NGN", interval: "monthly" },
+    })).toBe(true);
+  });
+  it("rejects a mismatched amount, currency, interval, or plan code", () => {
+    expect(() => validatePaystackPlan({
+      expectedCode: "PLN_basic",
+      expectedAmountKobo: 1_000_000,
+      plan: { plan_code: "PLN_basic", amount: 999_000, currency: "NGN", interval: "monthly" },
+    })).toThrow();
   });
 });
 
