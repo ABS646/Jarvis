@@ -9,6 +9,20 @@ export const PAYSTACK_PRODUCTS = {
 } as const;
 export type PaystackProduct = keyof typeof PAYSTACK_PRODUCTS;
 
+export function validatePaystackPlan(input: {
+  expectedCode: string;
+  expectedAmountKobo: number;
+  plan: { plan_code?: string; amount?: number; currency?: string; interval?: string };
+}) {
+  if (input.plan.plan_code !== input.expectedCode ||
+      Number(input.plan.amount) !== input.expectedAmountKobo ||
+      input.plan.currency !== "NGN" ||
+      input.plan.interval !== "monthly") {
+    throw new Error("The configured Paystack plan must match the expected NGN monthly price. Checkout was not initialized.");
+  }
+  return true;
+}
+
 function secretKey() {
   const value = process.env.PAYSTACK_SECRET_KEY?.trim();
   if (!value) throw new Error("PAYSTACK_SECRET_KEY is not configured.");
@@ -77,6 +91,15 @@ export async function initializePaystackCheckout(input: {
   if (!Number.isSafeInteger(input.userId) || input.userId <= 0) throw new Error("A valid signed-in account is required.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) throw new Error("A valid account email is required.");
   const product = PAYSTACK_PRODUCTS[input.product];
+  const planCode = "planEnv" in product ? process.env[product.planEnv]?.trim() : undefined;
+  if ("planEnv" in product && !planCode) throw new Error(product.planEnv + " is not configured. Create the matching monthly plan in Paystack and add its plan code.");
+  if (planCode && "planEnv" in product) {
+    const remotePlan = await paystackRequest<{ plan_code?: string; amount?: number; currency?: string; interval?: string }>(
+      "/plan/" + encodeURIComponent(planCode),
+      { method: "GET" },
+    );
+    validatePaystackPlan({ expectedCode: planCode, expectedAmountKobo: product.amountKobo, plan: remotePlan });
+  }
   const reference = "jv" + randomUUID().replace(/-/g, "");
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable. No payment was initialized.");
@@ -84,8 +107,6 @@ export async function initializePaystackCheckout(input: {
     VALUES (${reference}, ${input.userId}, ${input.product}, ${product.amountKobo}, 'NGN', 'pending')`);
 
   try {
-    const planCode = "planEnv" in product ? process.env[product.planEnv]?.trim() : undefined;
-    if ("planEnv" in product && !planCode) throw new Error(product.planEnv + " is not configured. Create the matching monthly plan in Paystack and add its plan code.");
     const appUrl = (process.env.PUBLIC_APP_URL || "https://jarvis-abs-bbb7.vercel.app").replace(/\/$/, "");
     const data = await paystackRequest<{ authorization_url: string; reference: string }>("/transaction/initialize", {
       method: "POST",
