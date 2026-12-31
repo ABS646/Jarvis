@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectReadOnlyFallbackStep } from "./agent-runner";
+import { assertExecutableAgentPlan, assertVerifiedAgentSteps, selectReadOnlyFallbackStep } from "./agent-runner";
 
 describe("agent safe fallback selection", () => {
   it("selects a different read-only tool after a failure", () => {
@@ -19,5 +19,17 @@ describe("agent safe fallback selection", () => {
       { toolName: "browser.extract_page" },
     ];
     expect(selectReadOnlyFallbackStep(steps, "browser.extract_page")).toBeNull();
+  });
+});
+
+describe("agent completion verification", () => {
+  it("rejects empty plans instead of reporting a false success", () => {
+    expect(() => assertExecutableAgentPlan([])).toThrow(/no executable steps/i);
+  });
+
+  it("requires every persisted step to be completed before final summary", () => {
+    expect(assertVerifiedAgentSteps([{ status: "completed" }, { status: "completed" }])).toHaveLength(2);
+    expect(() => assertVerifiedAgentSteps([])).toThrow(/lack a completed execution record/i);
+    expect(() => assertVerifiedAgentSteps([{ status: "completed" }, { status: "failed" }])).toThrow(/lack a completed execution record/i);
   });
 });
