@@ -117,7 +117,7 @@ type ChatContentPart =
   | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
   | { type: "file_url"; file_url: { url: string; mime_type?: string } }
   | { type: "video_url"; video_url: { url: string } };
-type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed"; videoJobId?: string; videoStartedAt?: number };
+type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed"; videoJobId?: string; videoStartedAt?: number; videoSubmitting?: boolean };
 type ChatProgressStep = { id: string; title: string; status: "running" | "completed" | "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
@@ -843,14 +843,6 @@ export default function Home() {
   const [chatSessions, setChatSessions] = useState<ChatSession[]>(loadChatSessions);
   const [currentChatId, setCurrentChatId] = useState(initialChat.id);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>(initialChat.messages);
-  const activeVideoJobId = [...chatHistory].reverse()
-    .map(message => message.role === "assistant" ? chatMessageText(message.content).match(/Job: (gen-vid-[\w-]+)/)?.[1] : null)
-    .find((jobId): jobId is string => Boolean(jobId)) ?? "";
-  const videoStatus = trpc.video.status.useQuery({ jobId: activeVideoJobId }, {
-    enabled: Boolean(activeVideoJobId),
-    refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 10000,
-    retry: false,
-  });
   const [chatError, setChatError] = useState("");
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
@@ -892,7 +884,7 @@ export default function Home() {
     if (!viewport || !stickToLatestRef.current) return;
     viewport.scrollTop = viewport.scrollHeight;
     setShowJumpToLatest(false);
-  }, [view, commandTool, currentChatId, chatHistory, processing, chatStatus, chatSteps, activeVideoJobId, workflowTasksQuery.data, approvalsQuery.data]);
+  }, [view, commandTool, currentChatId, chatHistory, processing, chatStatus, chatSteps, workflowTasksQuery.data, approvalsQuery.data]);
 
   const handleChatScroll = () => {
     const viewport = chatMessagesRef.current;
@@ -1392,6 +1384,13 @@ export default function Home() {
       chatHistoryRef.current = nextMessages;
       setChatHistory(nextMessages);
     }
+    if (!isRetry && isVideoRequest(trimmed)) {
+      const preparingMessage: ChatMessage = { role: "assistant", content: "Preparing your video request…", videoSubmitting: true, videoStartedAt: Date.now() };
+      nextMessages = [...nextMessages, preparingMessage].slice(-24);
+      chatHistoryRef.current = nextMessages;
+      setChatHistory(nextMessages);
+      stickToLatestRef.current = true;
+    }
     setLastAction("J.A.R.V.I.S IS THINKING");
     addLog("info", "Processing command through the J.A.R.V.I.S reasoning core. No external workflow was started.");
     addLog("info", "J.A.R.V.I.S reasoning core is analyzing the request...");
@@ -1446,7 +1445,7 @@ export default function Home() {
           }
         }
         const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(videoReply.includes("submitted to Seedance 2.0 Mini") && jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
-        const updatedMessages = [...nextMessages, videoMessage].slice(-24);
+        const updatedMessages = [...nextMessages.slice(0, -1), videoMessage].slice(-24);
         chatHistoryRef.current = updatedMessages;
         setChatHistory(updatedMessages);
         failedRequestRef.current = null;
@@ -1675,8 +1674,8 @@ export default function Home() {
           </div>
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
-          {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign").slice(0, 3).map(task => {
+          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running")).slice(0, 1).map(task => {
             const campaign = parseLeadCampaignDetail(task.detail);
             if (!campaign) return null;
             const total = Math.min(100, Math.max(0, campaign.totalSaved ?? 0));
@@ -1691,7 +1690,6 @@ export default function Home() {
             if (!draft) return null;
             return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
           })}
-          {activeVideoJobId && <ChatVideoCard jobId={activeVideoJobId} startedAt={[...chatHistory].reverse().find(message => message.videoJobId === activeVideoJobId)?.videoStartedAt} status={videoStatus.data?.status ?? "pending"} error={videoStatus.data?.error ?? videoStatus.error?.message} onRetry={() => void videoStatus.refetch()} />}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
