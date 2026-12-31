@@ -56,3 +56,16 @@ ALTER TABLE credit_wallets
 -- Preserve every pre-existing wallet credit as non-expiring purchased balance.
 UPDATE credit_wallets SET purchased_balance = balance
 WHERE purchased_balance = 0 AND balance > 0;
+
+--> statement-breakpoint
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit_wallets_daily_balance_nonnegative') THEN
+    ALTER TABLE credit_wallets ADD CONSTRAINT credit_wallets_daily_balance_nonnegative CHECK (daily_balance >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit_wallets_purchased_balance_nonnegative') THEN
+    ALTER TABLE credit_wallets ADD CONSTRAINT credit_wallets_purchased_balance_nonnegative CHECK (purchased_balance >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit_wallets_balance_matches_buckets') THEN
+    ALTER TABLE credit_wallets ADD CONSTRAINT credit_wallets_balance_matches_buckets CHECK (balance = daily_balance + purchased_balance);
+  END IF;
+END $$;
