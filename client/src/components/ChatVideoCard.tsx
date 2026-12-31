@@ -1,16 +1,22 @@
 import { useEffect, useState } from "react";
+import { trpc } from "@/lib/trpc";
 
 type ChatVideoCardProps = {
   jobId: string;
   startedAt?: number;
-  status?: string;
-  error?: string | null;
-  onRetry?: () => void;
+  submitting?: boolean;
 };
 
 const EXPECTED_SECONDS = 180;
 
-export default function ChatVideoCard({ jobId, startedAt, status, error, onRetry }: ChatVideoCardProps) {
+export default function ChatVideoCard({ jobId, startedAt, submitting = false }: ChatVideoCardProps) {
+  const statusQuery = trpc.video.status.useQuery({ jobId }, {
+    enabled: Boolean(jobId) && !submitting,
+    refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 10000,
+    retry: false,
+  });
+  const status = submitting ? "submitting" : statusQuery.data?.status ?? "pending";
+  const error = statusQuery.data?.error ?? statusQuery.error?.message;
   const [now, setNow] = useState(Date.now());
   const [videoUrl, setVideoUrl] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -25,7 +31,7 @@ export default function ChatVideoCard({ jobId, startedAt, status, error, onRetry
   }, [status]);
 
   const elapsed = Math.max(0, (now - started) / 1000);
-  const percent = status === "completed" ? 100 : Math.max(1, Math.min(99, Math.floor((elapsed / EXPECTED_SECONDS) * 95)));
+  const percent = submitting ? 0 : status === "completed" ? 100 : Math.max(1, Math.min(99, Math.floor((elapsed / EXPECTED_SECONDS) * 95)));
   const left = Math.max(0, Math.ceil(EXPECTED_SECONDS - elapsed));
   const failed = ["failed", "cancelled", "expired"].includes(status ?? "");
 
@@ -73,17 +79,17 @@ export default function ChatVideoCard({ jobId, startedAt, status, error, onRetry
     return <div className="chat-video-status chat-video-progress-card" role="alert">
       <strong>VIDEO GENERATION FAILED</strong>
       <span>{error || "J.A.R.V.I.S could not complete this video."}</span>
-      <button type="button" className="secondary-action" onClick={() => onRetry?.()}>Retry status</button>
+
     </div>;
   }
 
   return <div className="chat-video-status chat-video-progress-card" role={status === "completed" ? "status" : "progressbar"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-    <strong className="chat-video-progress-title">{status === "completed" ? "J.A.R.V.I.S · VIDEO COMPLETE" : "J.A.R.V.I.S is generating your video"}</strong>
+    <strong className="chat-video-progress-title">{status === "completed" ? "J.A.R.V.I.S · VIDEO COMPLETE" : submitting ? "J.A.R.V.I.S · PREPARING VIDEO" : "J.A.R.V.I.S is generating your video"}</strong>
     <div className="chat-video-progress-number">{percent}%</div>
     <div className="chat-video-progress-track" aria-hidden="true">
       <div className="chat-video-progress-fill" style={{ width: `${percent}%` }} />
     </div>
-    {status === "completed" ? <span className="chat-video-complete-label">Complete</span> : elapsed > EXPECTED_SECONDS
+    {submitting ? <span>Checking provider support and preparing your request…</span> : status === "completed" ? <span className="chat-video-complete-label">Complete</span> : elapsed > EXPECTED_SECONDS
       ? <span>Almost done, taking a little longer</span>
       : <span>About {Math.floor(left / 60)} min {left % 60} sec left</span>}
     {status === "completed" && (videoUrl ? <>
