@@ -517,18 +517,26 @@ export async function setAgentRunPlan(id: number, userId: number, planJson: stri
 export async function updateAgentRunStep(id: number, userId: number, values: {
   status?: AgentStepStatus; outputJson?: string | null; error?: string | null;
   approvalRequestId?: number | null; incrementAttempts?: boolean;
+  toolName?: string; inputJson?: string; title?: string; description?: string; requiresApproval?: boolean;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   await db.execute(sql`
     UPDATE agent_run_steps SET
       status = COALESCE(${values.status ?? null}, status),
+      tool_name = COALESCE(${values.toolName ?? null}, tool_name),
+      input_json = COALESCE(${values.inputJson ?? null}, input_json),
+      title = COALESCE(${values.title ?? null}, title),
+      description = COALESCE(${values.description ?? null}, description),
+      requires_approval = COALESCE(${values.requiresApproval ?? null}, requires_approval),
       output_json = CASE WHEN ${values.outputJson !== undefined} THEN ${values.outputJson ?? null} ELSE output_json END,
       error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
       approval_request_id = CASE WHEN ${values.approvalRequestId !== undefined} THEN ${values.approvalRequestId ?? null} ELSE approval_request_id END,
       attempts = attempts + ${values.incrementAttempts ? 1 : 0},
       started_at = CASE WHEN ${values.status === "running"} THEN COALESCE(started_at, NOW()) ELSE started_at END,
-      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "skipped"} THEN NOW() ELSE completed_at END,
+      completed_at = CASE WHEN ${values.status === "pending"} THEN NULL
+        WHEN ${values.status === "completed" || values.status === "failed" || values.status === "skipped"} THEN NOW()
+        ELSE completed_at END,
       updated_at = NOW()
     WHERE id = ${id} AND user_id = ${userId}
   `);
@@ -546,7 +554,9 @@ export async function updateAgentRun(id: number, userId: number, values: {
       current_step = COALESCE(${values.currentStep ?? null}, current_step),
       result_json = CASE WHEN ${values.resultJson !== undefined} THEN ${values.resultJson ?? null} ELSE result_json END,
       error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
-      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "cancelled"} THEN NOW() ELSE completed_at END,
+      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "cancelled"} THEN NOW()
+        WHEN ${values.status === "queued" || values.status === "planning" || values.status === "running" || values.status === "waiting_approval"} THEN NULL
+        ELSE completed_at END,
       updated_at = NOW()
     WHERE id = ${id} AND user_id = ${userId}
   `);
