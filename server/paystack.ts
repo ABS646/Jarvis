@@ -223,11 +223,22 @@ export async function handlePaystackWebhook(input: {
   if (eventType === "charge.success" && typeof data.reference === "string") {
     await processSuccessfulCharge(data.reference);
   } else if (eventType === "subscription.create") {
-    const customer = data.customer as { customer_code?: string } | undefined;
+    const customer = data.customer as { customer_code?: string; email?: string } | undefined;
     const plan = data.plan as { plan_code?: string } | undefined;
-    if (customer?.customer_code && plan?.plan_code && typeof data.subscription_code === "string") {
-      await db.execute(sql`UPDATE billing_subscriptions SET subscription_code = ${data.subscription_code}, updated_at = now()
-        WHERE customer_code = ${customer.customer_code} AND plan_code = ${plan.plan_code}`);
+    if (customer?.customer_code && customer.email && plan?.plan_code && typeof data.subscription_code === "string") {
+      const basicCode = process.env.PAYSTACK_BASIC_PLAN_CODE?.trim();
+      const proCode = process.env.PAYSTACK_PRO_PLAN_CODE?.trim();
+      const planKey = plan.plan_code === basicCode ? "basic" : plan.plan_code === proCode ? "pro" : null;
+      const matchedUser = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${customer.email}) LIMIT 1`);
+      const matchedRows = (matchedUser as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+      if (planKey && matchedRows[0]) {
+        await db.execute(sql`INSERT INTO billing_subscriptions
+          (user_id, plan_key, plan_code, customer_code, subscription_code, status, last_daily_grant_date)
+          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'active', ${lagosDate()}::date)
+          ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
+            customer_code = EXCLUDED.customer_code, subscription_code = EXCLUDED.subscription_code,
+            status = 'active', updated_at = now()`);
+      }
     }
   } else if (eventType === "subscription.not_renew") {
     if (typeof data.subscription_code === "string") {
@@ -241,9 +252,12 @@ export async function handlePaystackWebhook(input: {
     if (typeof data.subscription_code === "string") {
       await db.execute(sql`UPDATE billing_subscriptions SET status = 'past_due', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
     }
-  } else if (eventType === "invoice.payment_succeeded") {
-    if (typeof data.subscription_code === "string") {
-      await db.execute(sql`UPDATE billing_subscriptions SET status = 'active', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
+  } else if (eventType === "invoice.payment_succeeded" || eventType === "invoice.update") {
+    const subscription = data.subscription as { subscription_code?: string } | undefined;
+    const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
+    const paid = eventType === "invoice.payment_succeeded" || data.paid === true || data.status === "success";
+    if (code) {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = ${paid ? "active" : "past_due"}, updated_at = now() WHERE subscription_code = ${code}`);
     }
   }
   await db.execute(sql`INSERT INTO billing_webhook_events (event_key, event_type) VALUES (${eventKey}, ${eventType}) ON CONFLICT (event_key) DO NOTHING`);
