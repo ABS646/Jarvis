@@ -229,6 +229,10 @@ export async function handlePaystackWebhook(input: {
       await db.execute(sql`UPDATE billing_subscriptions SET subscription_code = ${data.subscription_code}, updated_at = now()
         WHERE customer_code = ${customer.customer_code} AND plan_code = ${plan.plan_code}`);
     }
+  } else if (eventType === "subscription.not_renew") {
+    if (typeof data.subscription_code === "string") {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = 'non_renewing', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
+    }
   } else if (eventType === "subscription.disable") {
     if (typeof data.subscription_code === "string") {
       await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
@@ -252,7 +256,7 @@ export async function grantDueSubscriptionCredits() {
   const today = lagosDate();
   const result = await db.execute(sql`SELECT s.user_id, s.plan_key FROM billing_subscriptions s
     INNER JOIN users u ON u.id = s.user_id
-    WHERE s.status = 'active' AND u.role = 'user'
+    WHERE s.status IN ('active','non_renewing') AND u.role = 'user'
       AND (s.last_daily_grant_date IS NULL OR s.last_daily_grant_date < ${today}::date)`);
   const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" }> }).rows ?? [];
   let granted = 0;
@@ -276,6 +280,26 @@ export async function grantDueSubscriptionCredits() {
     });
   }
   return { checked: rows.length, granted, date: today };
+}
+
+export async function createSubscriptionManagementLink(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const result = await db.execute(sql`SELECT subscription_code, status FROM billing_subscriptions
+    WHERE user_id = ${userId} LIMIT 1`);
+  const row = ((result as unknown as { rows?: Array<{ subscription_code: string | null; status: string }> }).rows ?? [])[0];
+  if (!row?.subscription_code || !["active", "past_due", "non_renewing"].includes(row.status)) {
+    throw new Error("There is no manageable Paystack subscription on this account.");
+  }
+  const data = await paystackRequest<{ link: string }>(
+    "/subscription/" + encodeURIComponent(row.subscription_code) + "/manage/link",
+    { method: "GET" },
+  );
+  const link = new URL(data.link);
+  if (link.protocol !== "https:" || !["paystack.com", "www.paystack.com"].includes(link.hostname)) {
+    throw new Error("Paystack returned an unexpected subscription-management URL.");
+  }
+  return { url: link.toString() };
 }
 
 export async function getBillingHistory(userId: number) {
