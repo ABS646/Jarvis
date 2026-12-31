@@ -16,7 +16,7 @@ export default function ChatVideoCard({ jobId, startedAt, status, error, onRetry
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
-  const started = startedAt ?? (Number(jobId.match(/gen-vid-(\\d+)/)?.[1]) * 1000 || Date.now());
+  const started = startedAt ?? (Number(jobId.match(/gen-vid-(\d+)/)?.[1]) * 1000 || Date.now());
 
   useEffect(() => {
     if (status === "completed" || ["failed", "cancelled", "expired"].includes(status ?? "")) return;
