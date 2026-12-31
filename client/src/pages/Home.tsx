@@ -744,6 +744,7 @@ export default function Home() {
   const chatSessionSave = trpc.chats.save.useMutation();
   const chatSessionDelete = trpc.chats.delete.useMutation();
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
+  const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const [activeVideoJobId, setActiveVideoJobId] = useState("");
   const videoGenerate = trpc.video.generate.useMutation();
   const videoStatus = trpc.video.status.useQuery({ jobId: activeVideoJobId }, {
@@ -751,6 +752,9 @@ export default function Home() {
     refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 10000,
     retry: false,
   });
+  useEffect(() => {
+    if (!activeVideoJobId && videoJobs.data?.[0]?.jobId) setActiveVideoJobId(videoJobs.data[0].jobId);
+  }, [activeVideoJobId, videoJobs.data]);
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
@@ -1800,7 +1804,15 @@ export default function Home() {
     </section>
   );
   const renderVideoStudio = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div><VideoStudioPanel onNotice={flash} /><PaidVideoGenerationPanel onNotice={flash} /></section>
+    <section className="workspace-page">
+      <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
+      <VideoStudioPanel onNotice={flash} />
+      <PaidVideoGenerationPanel onNotice={flash} />
+      <div className="surface-panel table-panel">
+        <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
+        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { setActiveVideoJobId(job.jobId); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
+      </div>
+    </section>
   );
   const renderOwnerBudget = () => (
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">OWNER CONTROL CENTRE</span><h1>Control the <em>spend.</em></h1><p>Manage one shared limit for AI chat and video generation, and inspect every recorded provider charge.</p></div><span className="mode-badge"><ShieldCheck size={14} /> Owner only</span></div><OwnerBudgetPanel onNotice={flash} /></section>
