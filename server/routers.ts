@@ -28,6 +28,7 @@ import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
+import { initializePaystackCheckout, getBillingHistory, type PaystackProduct } from "./paystack";
 
 
 function estimateOpenRouterVideoCost(
@@ -392,6 +393,27 @@ export const appRouter = router({
     delete: protectedProcedure
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(({ ctx, input }) => deleteKnowledgeDocument(input.id, ctx.user.id)),
+  }),
+
+  billing: router({
+    checkout: protectedProcedure
+      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "credit_topup"]) }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ctx.user.email) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add an email address to your account before checkout." });
+        try {
+          return await initializePaystackCheckout({
+            userId: ctx.user.id,
+            email: ctx.user.email,
+            product: input.product as PaystackProduct,
+          });
+        } catch (error) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: error instanceof Error ? error.message : "Checkout could not be initialized.",
+          });
+        }
+      }),
+    history: protectedProcedure.query(({ ctx }) => getBillingHistory(ctx.user.id)),
   }),
 
   credits: router({
