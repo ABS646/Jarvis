@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  date,
   integer,
   pgEnum,
   pgTable,
@@ -205,6 +206,48 @@ export const creditTransactions = pgTable(
 );
 
 export type CreditTransaction = typeof creditTransactions.$inferSelect;
+
+// Paystack NGN billing ledger. Monetary values are stored in kobo.
+export const billingPayments = pgTable("billing_payments", {
+  reference: varchar("reference", { length: 128 }).primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  productKey: varchar("product_key", { length: 24 }).notNull(),
+  amountKobo: integer("amount_kobo").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("NGN"),
+  status: varchar("status", { length: 24 }).notNull().default("pending"),
+  authorizationUrl: text("authorization_url"),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const billingSubscriptions = pgTable("billing_subscriptions", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  planKey: varchar("plan_key", { length: 12 }).notNull(),
+  planCode: varchar("plan_code", { length: 64 }).notNull(),
+  customerCode: varchar("customer_code", { length: 64 }),
+  subscriptionCode: varchar("subscription_code", { length: 64 }).unique(),
+  status: varchar("status", { length: 24 }).notNull().default("active"),
+  lastDailyGrantDate: date("last_daily_grant_date"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const billingWebhookEvents = pgTable("billing_webhook_events", {
+  eventKey: varchar("event_key", { length: 191 }).primaryKey(),
+  eventType: varchar("event_type", { length: 64 }).notNull(),
+  processedAt: timestamp("processed_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const billingDailyGrants = pgTable("billing_daily_grants", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  grantDate: date("grant_date").notNull(),
+  credits: integer("credits").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, table => ({
+  userDateUnique: uniqueIndex("billing_daily_grants_user_date_unique").on(table.userId, table.grantDate),
+}));
 
 
 // User-owned knowledge base for retrieval-augmented assistant responses.
