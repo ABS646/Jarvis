@@ -95,6 +95,18 @@ export function selectReadOnlyFallbackStep<T extends { toolName: string }>(steps
   return steps.find(step => step.toolName !== failedTool && readOnlyFallbackTools.has(step.toolName)) ?? null;
 }
 
+export function assertExecutableAgentPlan(steps: Array<{ toolName: string }>) {
+  if (!steps.length) throw new Error("The agent planner returned no executable steps. The run cannot be marked complete.");
+  return steps;
+}
+
+export function assertVerifiedAgentSteps(steps: Array<{ status: string }>) {
+  if (!steps.length || steps.some(step => step.status !== "completed")) {
+    throw new Error("Agent completion is blocked because one or more planned steps lack a completed execution record.");
+  }
+  return steps;
+}
+
 function parseInput(step: { toolName: string; inputJson: string }) {
   const value = JSON.parse(step.inputJson) as unknown;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Agent tool input must be a JSON object.");
@@ -116,7 +128,7 @@ export async function processAgentRun(runId: number, userId: number) {
     await setAgentRunPlan(runId, userId, planJson, plannedSteps);
   }
 
-  const steps = await listAgentRunSteps(runId, userId);
+  const steps = assertExecutableAgentPlan(await listAgentRunSteps(runId, userId));
   for (const step of steps) {
     run = await getAgentRun(runId, userId);
     if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
@@ -221,7 +233,7 @@ export async function processAgentRun(runId: number, userId: number) {
     await updateAgentRun(runId, userId, { status: "running", progress: Math.round(completed / steps.length * 90), currentStep: step.stepIndex + 1 });
   }
 
-  const completedSteps = await listAgentRunSteps(runId, userId);
+  const completedSteps = assertVerifiedAgentSteps(await listAgentRunSteps(runId, userId));
   const evidence = completedSteps.map(step => ({
     title: step.title,
     tool: step.toolName,
