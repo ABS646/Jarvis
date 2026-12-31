@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { getDb } from "./db";
+import { expireDailyCreditBuckets, getDb } from "./db";
+import { nextLagosMidnight } from "./credit-buckets";
 
 export const PAYSTACK_PRODUCTS = {
   basic_monthly: { amountKobo: 1_000_000, plan: "basic", dailyCredits: 1_300, planEnv: "PAYSTACK_BASIC_PLAN_CODE" },
@@ -162,7 +163,8 @@ async function creditOnce(userId: number, credits: number, description: string, 
       const priorRows = (prior as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
       if (priorRows[0]) return { granted: false };
       await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance) VALUES (${userId}, 0) ON CONFLICT ("userId") DO NOTHING`);
-      const updated = await tx.execute(sql`UPDATE credit_wallets SET balance = balance + ${credits}, "updatedAt" = now()
+      const updated = await tx.execute(sql`UPDATE credit_wallets SET balance = balance + ${credits},
+        purchased_balance = purchased_balance + ${credits}, "updatedAt" = now()
         WHERE "userId" = ${userId} RETURNING balance`);
       const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
       if (!rows[0]) throw new Error("Customer wallet could not be updated.");
@@ -306,6 +308,8 @@ export async function grantDueSubscriptionCredits() {
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
   const today = lagosDate();
+  await expireDailyCreditBuckets();
+  const dailyExpiresAt = nextLagosMidnight(new Date());
   const result = await db.execute(sql`SELECT s.user_id, s.plan_key FROM billing_subscriptions s
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.status IN ('active','non_renewing') AND u.role = 'user'
@@ -320,13 +324,16 @@ export async function grantDueSubscriptionCredits() {
         VALUES (${row.user_id}, ${today}::date, ${credits}) ON CONFLICT (user_id, grant_date) DO NOTHING RETURNING id`);
       const claimRows = (claim as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
       if (!claimRows[0]) return;
-      await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance) VALUES (${row.user_id}, 0) ON CONFLICT ("userId") DO NOTHING`);
-      const updated = await tx.execute(sql`UPDATE credit_wallets SET balance = balance + ${credits}, "updatedAt" = now()
-        WHERE "userId" = ${row.user_id} RETURNING balance`);
-      const walletRows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
-      if (!walletRows[0]) throw new Error("Subscription wallet could not be updated.");
+      await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance, daily_balance, purchased_balance)
+        VALUES (${row.user_id}, 0, 0, 0) ON CONFLICT ("userId") DO NOTHING`);
+      const locked = await tx.execute(sql`SELECT purchased_balance FROM credit_wallets WHERE "userId" = ${row.user_id} FOR UPDATE`);
+      const wallet = (locked as unknown as { rows?: Array<{ purchased_balance: number }> }).rows?.[0];
+      if (!wallet) throw new Error("Subscription wallet could not be locked.");
+      const newBalance = Number(wallet.purchased_balance) + credits;
+      await tx.execute(sql`UPDATE credit_wallets SET balance = ${newBalance}, daily_balance = ${credits},
+        daily_expires_at = ${dailyExpiresAt}, "updatedAt" = now() WHERE "userId" = ${row.user_id}`);
       await tx.execute(sql`INSERT INTO credit_transactions ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-        VALUES (${row.user_id}, ${credits}, ${walletRows[0].balance}, 'grant', 'Daily subscription allowance', ${key})`);
+        VALUES (${row.user_id}, ${credits}, ${newBalance}, 'grant', 'Daily subscription allowance', ${key})`);
       await tx.execute(sql`UPDATE billing_subscriptions SET last_daily_grant_date = ${today}::date, updated_at = now() WHERE user_id = ${row.user_id}`);
       granted += 1;
     });
