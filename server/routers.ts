@@ -506,6 +506,17 @@ export const appRouter = router({
   }),
 
   video: router({
+    jobs: protectedProcedure.query(async ({ ctx }) => {
+      const events = await listActivityEvents(ctx.user.id, 200);
+      return events.filter(event => event.kind === "video_job" && event.metadata).flatMap(event => {
+        try {
+          const metadata = JSON.parse(event.metadata!) as { jobId?: string; model?: string; estimatedUsd?: number };
+          return metadata.jobId ? [{ jobId: metadata.jobId, model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null }] : [];
+        } catch {
+          return [];
+        }
+      }).slice(0, 20);
+    }),
     models: protectedProcedure.query(async () => {
       const response = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
       if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Video model catalogue is temporarily unavailable." });
