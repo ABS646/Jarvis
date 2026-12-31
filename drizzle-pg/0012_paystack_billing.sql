@@ -69,3 +69,14 @@ DO $$ BEGIN
     ALTER TABLE credit_wallets ADD CONSTRAINT credit_wallets_balance_matches_buckets CHECK (balance = daily_balance + purchased_balance);
   END IF;
 END $$;
+
+--> statement-breakpoint
+ALTER TABLE provider_usage
+  ADD COLUMN IF NOT EXISTS reserved_daily_credits integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS reserved_purchased_credits integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS reserved_daily_expires_at timestamptz;
+--> statement-breakpoint
+-- Reservations created before bucket tracking are treated as purchased-credit reservations.
+UPDATE provider_usage
+SET reserved_purchased_credits = reserved_credits
+WHERE reserved_credits > 0 AND reserved_daily_credits = 0 AND reserved_purchased_credits = 0;
