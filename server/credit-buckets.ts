@@ -13,7 +13,7 @@ export function calculateCreditDebit(input: CreditBucketInput) {
   }
   const now = input.now ?? new Date();
   const expiresAt = input.dailyExpiresAt ? new Date(input.dailyExpiresAt) : null;
-  const dailyExpired = Boolean(expiresAt && expiresAt.getTime() <= now.getTime());
+  const dailyExpired = input.dailyBalance > 0 && (!expiresAt || expiresAt.getTime() <= now.getTime());
   const availableDaily = dailyExpired ? 0 : input.dailyBalance;
   const dailyUsed = Math.min(availableDaily, input.amount);
   const purchasedUsed = input.amount - dailyUsed;
