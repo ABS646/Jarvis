@@ -189,10 +189,21 @@ async function processSuccessfulCharge(reference: string) {
   const productKey = String(order.product_key) as PaystackProduct;
   if (!(productKey in PAYSTACK_PRODUCTS)) throw new Error("The checkout product is not recognized.");
   const verified = await verifyTransaction(reference);
+  let verifiedMetadata: Record<string, unknown> = {};
+  try {
+    verifiedMetadata = typeof verified.metadata === "string"
+      ? JSON.parse(verified.metadata) as Record<string, unknown>
+      : (verified.metadata ?? {});
+  } catch {
+    verifiedMetadata = {};
+  }
   if (verified.status !== "success" || verified.reference !== reference ||
-      verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN") {
+      verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN" ||
+      Number(verifiedMetadata.jarvis_user_id) !== Number(order.user_id) ||
+      verifiedMetadata.jarvis_product_key !== order.product_key ||
+      verifiedMetadata.jarvis_reference !== reference) {
     await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${reference}`);
-    throw new Error("Paystack verification did not match the expected successful NGN payment.");
+    throw new Error("Paystack verification did not match the expected user, product, reference, amount, and NGN currency.");
   }
   const paid = await db.execute(sql`UPDATE billing_payments SET status = 'paid', paid_at = ${verified.paid_at ? new Date(verified.paid_at) : new Date()}, updated_at = now()
     WHERE reference = ${reference} AND status = 'pending' RETURNING user_id`);
@@ -242,7 +253,12 @@ export async function handlePaystackWebhook(input: {
   if (((seen as unknown as { rows?: unknown[] }).rows ?? []).length) return { duplicate: true };
 
   if (eventType === "charge.success" && typeof data.reference === "string") {
-    await processSuccessfulCharge(data.reference);
+    const result = await processSuccessfulCharge(data.reference);
+    if (!result.handled) {
+      const subscription = data.subscription as { subscription_code?: string } | undefined;
+      const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
+      if (code) await db.execute(sql`UPDATE billing_subscriptions SET status = 'active', updated_at = now() WHERE subscription_code = ${code}`);
+    }
   } else if (eventType === "subscription.create") {
     const customer = data.customer as { customer_code?: string; email?: string } | undefined;
     const plan = data.plan as { plan_code?: string } | undefined;
@@ -277,7 +293,7 @@ export async function handlePaystackWebhook(input: {
   } else if (eventType === "invoice.payment_succeeded" || eventType === "invoice.update") {
     const subscription = data.subscription as { subscription_code?: string } | undefined;
     const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
-    const paid = eventType === "invoice.payment_succeeded" || data.paid === true || data.status === "success";
+    const paid = eventType === "invoice.payment_succeeded" || data.paid === true || data.paid === 1 || data.status === "success";
     if (code) {
       await db.execute(sql`UPDATE billing_subscriptions SET status = ${paid ? "active" : "past_due"}, updated_at = now() WHERE subscription_code = ${code}`);
     }
