@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 type ChatVideoCardProps = {
   jobId: string;
+  startedAt?: number;
   status?: string;
   error?: string | null;
   onRetry?: () => void;
@@ -9,13 +10,13 @@ type ChatVideoCardProps = {
 
 const EXPECTED_SECONDS = 180;
 
-export default function ChatVideoCard({ jobId, status, error, onRetry }: ChatVideoCardProps) {
+export default function ChatVideoCard({ jobId, startedAt, status, error, onRetry }: ChatVideoCardProps) {
   const [now, setNow] = useState(Date.now());
   const [videoUrl, setVideoUrl] = useState("");
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
-  const started = Number(jobId.match(/gen-vid-(\\d+)/)?.[1]) * 1000 || Date.now();
+  const started = startedAt ?? (Number(jobId.match(/gen-vid-(\\d+)/)?.[1]) * 1000 || Date.now());
 
   useEffect(() => {
     if (status === "completed" || ["failed", "cancelled", "expired"].includes(status ?? "")) return;
