@@ -1383,6 +1383,7 @@ export default function Home() {
       nextMessages = [...chatHistoryRef.current, { role: "user" as const, content: userContent }].slice(-24);
       chatHistoryRef.current = nextMessages;
       setChatHistory(nextMessages);
+      stickToLatestRef.current = true;
     }
     if (!isRetry && isVideoRequest(trimmed)) {
       const preparingMessage: ChatMessage = { role: "assistant", content: "Preparing your video request…", videoSubmitting: true, videoStartedAt: Date.now() };
@@ -1561,18 +1562,20 @@ export default function Home() {
       flash("J.A.R.V.I.S responded", "The response was generated. No external action was taken.");
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
-      failedRequestRef.current = { text: trimmed, messages: nextMessages };
-      const failedMessages = nextMessages.map((item, index) =>
-        index === nextMessages.length - 1 && item.role === "user" ? { ...item, delivery: "failed" as const } : item
-      );
+      const failedMessages = isVideoRequest(trimmed)
+        ? [...nextMessages.slice(0, -1), { role: "assistant" as const, content: `Video was not submitted: ${message}. No video job was created and no provider budget was reserved.` }]
+        : nextMessages.map((item, index) =>
+          index === nextMessages.length - 1 && item.role === "user" ? { ...item, delivery: "failed" as const } : item
+        );
+      if (!isVideoRequest(trimmed)) failedRequestRef.current = { text: trimmed, messages: nextMessages };
       chatHistoryRef.current = failedMessages;
       setChatHistory(failedMessages);
-      // Keep the failed user message in the transcript and preserve its payload for Retry.
+      // Keep ordinary failed messages retryable; video errors get an explicit in-chat reason.
       setAttachments(current => current === submittedAttachments ? [] : current);
       setChatStatus(null);
       setChatSteps([]);
-      setChatError(`Message was not delivered: ${message}`);
-      addLog("error", `Reasoning core error: ${message}`);
+      setChatError(isVideoRequest(trimmed) ? "" : `Message was not delivered: ${message}`);
+      addLog("error", `${isVideoRequest(trimmed) ? "Video submission failed" : "Reasoning core error"}: ${message}`);
       setLastAction("SYSTEM READY");
       flash("J.A.R.V.I.S needs attention", message);
     } finally {
