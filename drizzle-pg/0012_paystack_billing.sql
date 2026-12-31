@@ -46,3 +46,13 @@ CREATE TABLE IF NOT EXISTS billing_daily_grants (
 );
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS billing_daily_grants_date_idx ON billing_daily_grants(grant_date);
+
+--> statement-breakpoint
+ALTER TABLE credit_wallets
+  ADD COLUMN IF NOT EXISTS daily_balance integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS daily_expires_at timestamptz,
+  ADD COLUMN IF NOT EXISTS purchased_balance integer NOT NULL DEFAULT 0;
+--> statement-breakpoint
+-- Preserve every pre-existing wallet credit as non-expiring purchased balance.
+UPDATE credit_wallets SET purchased_balance = balance
+WHERE purchased_balance = 0 AND balance > 0;
