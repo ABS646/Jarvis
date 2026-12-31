@@ -234,10 +234,11 @@ export async function handlePaystackWebhook(input: {
       if (planKey && matchedRows[0]) {
         await db.execute(sql`INSERT INTO billing_subscriptions
           (user_id, plan_key, plan_code, customer_code, subscription_code, status, last_daily_grant_date)
-          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'active', ${lagosDate()}::date)
+          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'pending_payment', ${lagosDate()}::date)
           ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
             customer_code = EXCLUDED.customer_code, subscription_code = EXCLUDED.subscription_code,
-            status = 'active', updated_at = now()`);
+            status = CASE WHEN billing_subscriptions.status = 'active' THEN 'active' ELSE 'pending_payment' END,
+            updated_at = now()`);
       }
     }
   } else if (eventType === "subscription.not_renew") {
