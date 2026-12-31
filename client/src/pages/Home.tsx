@@ -1616,10 +1616,16 @@ export default function Home() {
     // Recover a failed turn from persisted chat history after refresh. Rebuild the
     // retry context from the transcript rather than relying on an in-memory ref.
     const messages = chatHistoryRef.current;
-    const failedIndex = messages.findLastIndex(message => message.role === "user" && message.delivery === "failed");
+    let failedIndex = -1;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user" && messages[index].delivery === "failed") {
+        failedIndex = index;
+        break;
+      }
+    }
     if (failedIndex < 0) return;
     const failedMessage = messages[failedIndex];
-    const text = chatMessageText(failedMessage.content).replace(/\\n\\n\\[Evidence attached:[\\s\\S]*$/, "").trim();
+    const text = chatMessageText(failedMessage.content).replace(/\n\n\[Evidence attached:[\s\S]*$/, "").trim();
     if (!text) return;
     const retryMessages = messages.slice(0, failedIndex + 1).map(message => {
       const { delivery: _delivery, ...cleanMessage } = message;
@@ -1740,7 +1746,7 @@ export default function Home() {
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)} aria-label="Send message"><Send size={15} /></button>
           </div>
-          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || (!failedRequestRef.current && !command.trim())}>Retry message</button></div>}
+          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || (!failedRequestRef.current && !chatHistoryRef.current.some(message => message.role === "user" && message.delivery === "failed") && !command.trim())}>Retry message</button></div>}
         </div>
       </div>
     
@@ -1768,7 +1774,7 @@ export default function Home() {
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
           <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
         </div>
-        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || !failedRequestRef.current}>Retry message</button></div>}
+        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || (!failedRequestRef.current && !chatHistoryRef.current.some(message => message.role === "user" && message.delivery === "failed"))}>Retry message</button></div>}
         <p className="overview-chat-hint">Enter to send · External actions remain approval-gated</p>
       </div>
     </aside>
