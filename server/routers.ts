@@ -20,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -463,6 +463,16 @@ export const appRouter = router({
           totalTokens: Number(item.total_tokens), status: String(item.status), createdAt: item.created_at instanceof Date ? item.created_at.toISOString() : String(item.created_at),
         })),
       };
+    }),
+    reconcileCustomerSettlements: adminProcedure.mutation(async () => {
+      try {
+        return await reconcileSettledCustomerCredits(50);
+      } catch (error) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: error instanceof Error ? error.message : "Customer settlement recovery failed.",
+        });
+      }
     }),
     updateProviderBudget: adminProcedure
       .input(z.object({ budgetUsd: z.number().finite().min(0.01).max(10000) }))
