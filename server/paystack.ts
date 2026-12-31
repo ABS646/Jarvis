@@ -221,7 +221,7 @@ async function processSuccessfulCharge(reference: string) {
     const customerCode = verified.customer?.customer_code ?? null;
     await db.execute(sql`INSERT INTO billing_subscriptions
       (user_id, plan_key, plan_code, customer_code, status, last_daily_grant_date)
-      VALUES (${userId}, ${subscriptionProduct.plan}, ${planCode}, ${customerCode}, 'active', ${lagosDate()}::date)
+      VALUES (${userId}, ${subscriptionProduct.plan}, ${planCode}, ${customerCode}, 'active', NULL)
       ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
         customer_code = COALESCE(EXCLUDED.customer_code, billing_subscriptions.customer_code),
         status = 'active', last_daily_grant_date = COALESCE(billing_subscriptions.last_daily_grant_date, EXCLUDED.last_daily_grant_date),
@@ -273,7 +273,7 @@ export async function handlePaystackWebhook(input: {
       if (planKey && matchedRows[0]) {
         await db.execute(sql`INSERT INTO billing_subscriptions
           (user_id, plan_key, plan_code, customer_code, subscription_code, status, last_daily_grant_date)
-          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'pending_payment', ${lagosDate()}::date)
+          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'pending_payment', NULL)
           ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
             customer_code = EXCLUDED.customer_code, subscription_code = EXCLUDED.subscription_code,
             status = CASE WHEN billing_subscriptions.status = 'active' THEN 'active' ELSE 'pending_payment' END,
