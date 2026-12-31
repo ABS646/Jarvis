@@ -23,6 +23,7 @@ function Router() {
       <Route path="/analytics" component={Home} />
       <Route path="/approvals" component={Home} />
       <Route path="/settings" component={Home} />
+      <Route path="/billing" component={Home} />
       <Route path="/admin" component={Admin} />
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
