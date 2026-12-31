@@ -40,3 +40,27 @@ export function nextLagosMidnight(date = new Date()) {
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day) + 1, -1));
 }
+
+export function calculateCreditRefund(input: {
+  reservedDailyCredits: number;
+  reservedPurchasedCredits: number;
+  actualCredits: number;
+  dailyExpiresAt: Date | string | null;
+  now?: Date;
+}) {
+  if (![input.reservedDailyCredits, input.reservedPurchasedCredits, input.actualCredits].every(Number.isSafeInteger) ||
+      input.reservedDailyCredits < 0 || input.reservedPurchasedCredits < 0 || input.actualCredits < 0 ||
+      input.actualCredits > input.reservedDailyCredits + input.reservedPurchasedCredits) {
+    throw new Error("Credit refund allocation is invalid.");
+  }
+  const dailyConsumed = Math.min(input.reservedDailyCredits, input.actualCredits);
+  const purchasedConsumed = Math.max(0, input.actualCredits - input.reservedDailyCredits);
+  const unusedDaily = input.reservedDailyCredits - dailyConsumed;
+  const unusedPurchased = input.reservedPurchasedCredits - purchasedConsumed;
+  const expiry = input.dailyExpiresAt ? new Date(input.dailyExpiresAt) : null;
+  const dailyStillValid = unusedDaily > 0 && Boolean(expiry && expiry.getTime() > (input.now ?? new Date()).getTime());
+  return {
+    dailyRefund: dailyStillValid ? unusedDaily : 0,
+    purchasedRefund: unusedPurchased + (dailyStillValid ? 0 : unusedDaily),
+  };
+}
