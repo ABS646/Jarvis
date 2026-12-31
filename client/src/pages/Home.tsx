@@ -117,7 +117,7 @@ type ChatContentPart =
   | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
   | { type: "file_url"; file_url: { url: string; mime_type?: string } }
   | { type: "video_url"; video_url: { url: string } };
-type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed"; videoJobId?: string };
+type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed"; videoJobId?: string; videoStartedAt?: number };
 type ChatProgressStep = { id: string; title: string; status: "running" | "completed" | "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
@@ -1441,7 +1441,7 @@ export default function Home() {
             videoReply = `Your video request has been submitted to Seedance 2.0 Mini. Estimated maximum: ${result.estimatedUsd.toFixed(4)} USD. The video will appear here in this chat when it is ready.`;
           }
         }
-        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(videoReply.includes("submitted to Seedance 2.0 Mini") && jobId ? { videoJobId: jobId } : {}) };
+        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(videoReply.includes("submitted to Seedance 2.0 Mini") && jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
         const updatedMessages = [...nextMessages, videoMessage].slice(-24);
         chatHistoryRef.current = updatedMessages;
         setChatHistory(updatedMessages);
@@ -1687,7 +1687,7 @@ export default function Home() {
             if (!draft) return null;
             return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
           })}
-          {activeVideoJobId && <ChatVideoCard jobId={activeVideoJobId} status={videoStatus.data?.status ?? "pending"} error={videoStatus.data?.error ?? videoStatus.error?.message} onRetry={() => void videoStatus.refetch()} />}
+          {activeVideoJobId && <ChatVideoCard jobId={activeVideoJobId} startedAt={[...chatHistory].reverse().find(message => message.videoJobId === activeVideoJobId)?.videoStartedAt} status={videoStatus.data?.status ?? "pending"} error={videoStatus.data?.error ?? videoStatus.error?.message} onRetry={() => void videoStatus.refetch()} />}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
@@ -1812,7 +1812,7 @@ export default function Home() {
       <PaidVideoGenerationPanel onNotice={flash} />
       <div className="surface-panel table-panel">
         <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
-        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
+        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId, videoStartedAt: Date.now() }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
       </div>
     </section>
   );
