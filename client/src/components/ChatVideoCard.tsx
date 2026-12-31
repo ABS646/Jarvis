@@ -4,9 +4,10 @@ type ChatVideoCardProps = {
   jobId: string;
   status?: string;
   error?: string | null;
+  onRetry?: () => void;
 };
 
-export default function ChatVideoCard({ jobId, status, error }: ChatVideoCardProps) {
+export default function ChatVideoCard({ jobId, status, error, onRetry }: ChatVideoCardProps) {
   const [videoUrl, setVideoUrl] = useState("");
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -53,10 +54,12 @@ export default function ChatVideoCard({ jobId, status, error }: ChatVideoCardPro
   }, [jobId, status, attempt]);
 
   if (status !== "completed") {
-    return <div className="chat-video-status" role="status">
-      <strong>PROCESSING VIDEO…</strong>
-      <span>{error || "J.A.R.V.I.S is waiting for the video provider to finish."}</span>
+    const failed = ["failed", "cancelled", "expired"].includes(status ?? "");
+    return <div className="chat-video-status" role={failed || error ? "alert" : "status"}>
+      <strong>{failed ? "VIDEO GENERATION FAILED" : "PROCESSING VIDEO…"}</strong>
+      <span>{error || (failed ? "The video provider could not complete this job." : "J.A.R.V.I.S is waiting for the video provider to finish.")}</span>
       <small>Job: {jobId}</small>
+      {(failed || error) && <button type="button" className="secondary-action" onClick={() => onRetry?.()}>Retry status</button>}
     </div>;
   }
 
@@ -68,6 +71,6 @@ export default function ChatVideoCard({ jobId, status, error }: ChatVideoCardPro
       <a href={videoUrl} download={`jarvis-${jobId}.mp4`}>Download video</a>
     </> : loading ? <span>Loading your generated video…</span> : null}
     {(loadError || error) && <span role="alert">{loadError || error}</span>}
-    {loadError && <button type="button" className="secondary-action" onClick={() => setAttempt(value => value + 1)}>Retry</button>}
+    {loadError && <button type="button" className="secondary-action" onClick={() => { setVideoUrl(""); setAttempt(value => value + 1); }}>Retry</button>}
   </div>;
 }
