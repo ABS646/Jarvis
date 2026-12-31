@@ -31,7 +31,7 @@ import { scoreLead } from "./lead-hunter/scoring";
 import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
 
 
-function estimateOpenRouterVideoCost(
+export function estimateOpenRouterVideoCost(
   pricingSkus: unknown,
   duration: number,
   resolution: string,
@@ -58,16 +58,17 @@ function estimateOpenRouterVideoCost(
     if (centsEntry) {
       rateUsdPerSecond = Number(centsEntry[1]) / 100;
     } else {
-      // OpenRouter publishes Seedance 2.0 Mini's video-token rate as USD per
-      // million tokens. Its documented token formula is width * height *
-      // seconds * 24 / 1024. Audio/no-audio use the same published rate.
+      // OpenRouter's video_tokens SKU is a USD-per-output-video-token price
+      // when the catalog value is below $0.01; normalize it to USD per million
+      // tokens before applying the documented width * height * seconds * 24 / 1024 formula.
       const tokenEntry = Object.entries(skus).find(([key]) => {
         const normalized = key.toLowerCase();
         return normalized.includes("video_tokens") &&
           !normalized.includes("with_video_input") &&
           !normalized.includes("video_input");
       });
-      const usdPerMillionTokens = tokenEntry ? Number(tokenEntry[1]) : 0;
+      const tokenPrice = tokenEntry ? Number(tokenEntry[1]) : 0;
+      const usdPerMillionTokens = tokenPrice < 0.01 ? tokenPrice * 1_000_000 : tokenPrice;
       const dimensions = resolution === "720p" ? { width: 1280, height: 720 }
         : resolution === "480p" ? { width: 854, height: 480 } : null;
       if (dimensions && Number.isFinite(usdPerMillionTokens) && usdPerMillionTokens > 0) {
