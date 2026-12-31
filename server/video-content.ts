@@ -10,7 +10,7 @@ export function registerVideoContentRoute(app: Express) {
       const context = await createContext({ req, res, info: {} as CreateExpressContextOptions["info"] });
       if (!context.user) return void res.status(401).json({ error: "Please sign in again." });
       const jobId = String(req.query.jobId ?? "");
-      if (!/^gen-vid-[\\w-]+$/.test(jobId)) return void res.status(404).json({ error: "Video not found." });
+      if (!/^gen-vid-[\w-]+$/.test(jobId)) return void res.status(404).json({ error: "Video not found." });
       const owned = (await listActivityEvents(context.user.id, 200)).some(event => {
         if (event.kind !== "video_job" || !event.metadata) return false;
         try { return JSON.parse(event.metadata).jobId === jobId; } catch { return false; }
