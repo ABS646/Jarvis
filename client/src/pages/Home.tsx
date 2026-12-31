@@ -1753,7 +1753,7 @@ export default function Home() {
         <>
           <div className="task-summary-grid">
             <div className="summary-card"><span>Current wallet</span><strong>{creditSummary.data?.balance?.toLocaleString("en-NG") ?? "—"}</strong><small>Available credits</small></div>
-            <div className="summary-card"><span>Active plan</span><strong>{billingHistory.data?.subscription?.plan_key ? String(billingHistory.data.subscription.plan_key).toUpperCase() : "Free"}</strong><small>{billingHistory.data?.subscription?.status ?? "No active subscription"}</small></div>
+            <div className="summary-card"><span>Active plan</span><strong>{billingHistory.data?.subscription?.plan_key ? String(billingHistory.data.subscription.plan_key).toUpperCase() : "Free"}</strong><small>{billingHistory.data?.subscription?.status ? String(billingHistory.data.subscription.status) : "No active subscription"}</small></div>
             <div className="summary-card"><span>Payment provider</span><strong>Paystack</strong><small>NGN checkout</small></div>
           </div>
           <div className="integration-grid">
