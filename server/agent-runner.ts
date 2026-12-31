@@ -95,12 +95,12 @@ export function selectReadOnlyFallbackStep<T extends { toolName: string }>(steps
   return steps.find(step => step.toolName !== failedTool && readOnlyFallbackTools.has(step.toolName)) ?? null;
 }
 
-export function assertExecutableAgentPlan(steps: Array<{ toolName: string }>) {
+export function assertExecutableAgentPlan<T extends { toolName: string }>(steps: T[]): T[] {
   if (!steps.length) throw new Error("The agent planner returned no executable steps. The run cannot be marked complete.");
   return steps;
 }
 
-export function assertVerifiedAgentSteps(steps: Array<{ status: string }>) {
+export function assertVerifiedAgentSteps<T extends { status: string }>(steps: T[]): T[] {
   if (!steps.length || steps.some(step => step.status !== "completed")) {
     throw new Error("Agent completion is blocked because one or more planned steps lack a completed execution record.");
   }
