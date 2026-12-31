@@ -9,14 +9,17 @@ import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { hasExplicitLeadStopIntent, hasLeadCampaignStatusIntent, isLeadHunterOwner, stopActiveCampaigns } from "./lead-hunter/campaigns";
 import { ENV } from "./_core/env";
+import { normalizeChatHistory } from "./chat-message-normalization";
 
 const streamInput = z.object({
   requestId: z.string().uuid(),
   brain: z.enum(["auto", "economy", "coding", "orchestrator"]).default("auto"),
+  // Parse legacy history permissively; normalization below drops blank turns and
+  // truncates long ones instead of rejecting the entire request.
   messages: z.array(z.object({
     role: z.enum(["user", "assistant"]),
-    content: z.string().trim().min(1).transform(value => value.slice(0, 6000)),
-  })).min(1).max(30),
+    content: z.string().optional().default(""),
+  })).max(100),
 });
 
 function writeEvent(res: Response, event: Record<string, unknown>) {
@@ -31,10 +34,27 @@ export function registerChatStreamRoute(app: Express) {
     try {
       const parsed = streamInput.safeParse(req.body);
       if (!parsed.success) {
+        console.warn("[JARVIS chat stream validation]", {
+          requestId,
+          issues: parsed.error.issues.map(issue => ({
+            path: issue.path.join("."),
+            code: issue.code,
+            message: issue.message,
+          })),
+        });
         res.status(400).json({ error: "Invalid chat stream request." });
         return;
       }
-      const input = parsed.data;
+      const normalizedMessages = normalizeChatHistory(parsed.data.messages);
+      if (!normalizedMessages.length) {
+        console.warn("[JARVIS chat stream validation]", {
+          requestId: parsed.data.requestId,
+          issues: [{ path: "messages", code: "empty_history", message: "No non-empty chat messages remained after normalization." }],
+        });
+        res.status(400).json({ error: "Invalid chat stream request." });
+        return;
+      }
+      const input = { ...parsed.data, messages: normalizedMessages };
       requestId = input.requestId;
       const context = await createContext({
         req,
