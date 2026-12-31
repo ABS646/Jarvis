@@ -5,6 +5,7 @@ import { registerOAuthRoutes } from "./_core/oauth";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { registerChatStreamRoute } from "./chat-stream";
+import { registerVideoContentRoute } from "./video-content";
 import { createContext } from "./_core/context";
 import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { reconcileSettledCustomerCredits } from "./provider-usage";
@@ -51,6 +52,8 @@ export function createApp(options: AppOptions = {}): Express {
     },
   }));
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
+
+  registerVideoContentRoute(app);
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
