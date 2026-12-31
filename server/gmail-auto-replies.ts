@@ -7,6 +7,12 @@ import { sql } from "drizzle-orm";
 
 const DAILY_APPROVAL_LIMIT = 20;
 const MAX_MESSAGES_PER_RUN = 5;
+export const GMAIL_PROCESSING_LEASE_MS = 15 * 60_000;
+
+export function isGmailMessageLeaseExpired(updatedAt: Date | string, nowMs = Date.now()) {
+  const timestamp = updatedAt instanceof Date ? updatedAt.getTime() : Date.parse(updatedAt);
+  return Number.isFinite(timestamp) && timestamp <= nowMs - GMAIL_PROCESSING_LEASE_MS;
+}
 
 type ReplyDecision = { classification?: string; confidence?: number; reply?: string; reason?: string };
 
@@ -46,10 +52,14 @@ async function claimMessage(userId: number, messageId: string): Promise<boolean>
       PRIMARY KEY (user_id, message_id)
     )
   `);
+  const staleBefore = new Date(Date.now() - GMAIL_PROCESSING_LEASE_MS);
   const result = await db.execute(sql`
     INSERT INTO gmail_auto_reply_processed (user_id, message_id, status)
     VALUES (${userId}, ${messageId}, 'processing')
-    ON CONFLICT (user_id, message_id) DO NOTHING
+    ON CONFLICT (user_id, message_id) DO UPDATE
+      SET status = 'processing', updated_at = now()
+      WHERE gmail_auto_reply_processed.status = 'failed'
+         OR (gmail_auto_reply_processed.status = 'processing' AND gmail_auto_reply_processed.updated_at <= ${staleBefore})
     RETURNING message_id
   `);
   return (result.rows ?? []).length > 0;
