@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Crown, Gift, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, Crown, Gift, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -9,6 +9,13 @@ export default function Admin() {
   const [, setLocation] = useLocation();
   const overview = trpc.admin.overview.useQuery(undefined, { enabled: auth.user?.role === "admin", retry: false });
   const providerBudget = trpc.admin.providerBudget.useQuery(undefined, { enabled: auth.user?.role === "admin", retry: false, refetchInterval: 30000 });
+  const reconcile = trpc.admin.reconcileCustomerSettlements.useMutation({
+    onSuccess: async result => {
+      setNotice(`Settlement recovery checked ${result.checked} entries: ${result.settled} settled, ${result.reviewRequired} still require owner review.`);
+      await providerBudget.refetch();
+    },
+    onError: error => setNotice(error.message),
+  });
   const grant = trpc.admin.grantCredits.useMutation({
     onSuccess: async () => {
       setNotice("Credits were added to the selected customer account.");
@@ -76,6 +83,8 @@ export default function Admin() {
               <div><span>Provider spend reserved</span><strong>${providerBudget.data?.reservedUsd.toFixed(4) ?? "—"}</strong></div>
               <div><span>Customer settlements needing review</span><strong>{providerBudget.data?.customerBillingReviewRequired ?? 0}</strong></div>
             </div>
+            <button className="secondary-action" disabled={reconcile.isPending} onClick={() => reconcile.mutate()}><RefreshCw size={14}/>{reconcile.isPending ? "Recovering…" : "Recover interrupted settlements"}</button>
+            <p className="section-muted">This retries only provider requests already marked succeeded or failed whose customer wallet settlement is still reserved. It does not guess provider costs or override manual-review states.</p>
             <div className="vault-status-list">
               {(providerBudget.data?.usage ?? []).slice(0, 12).map(item => <div key={item.id}>
                 <span>#{item.id} · {item.model} · {item.status}</span>

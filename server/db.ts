@@ -23,6 +23,7 @@ import {
   workflowTasks,
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
+import { calculateCreditDebit } from "./credit-buckets";
 
 let _pool: Pool | null = null;
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -517,18 +518,26 @@ export async function setAgentRunPlan(id: number, userId: number, planJson: stri
 export async function updateAgentRunStep(id: number, userId: number, values: {
   status?: AgentStepStatus; outputJson?: string | null; error?: string | null;
   approvalRequestId?: number | null; incrementAttempts?: boolean;
+  toolName?: string; inputJson?: string; title?: string; description?: string; requiresApproval?: boolean;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   await db.execute(sql`
     UPDATE agent_run_steps SET
       status = COALESCE(${values.status ?? null}, status),
+      tool_name = COALESCE(${values.toolName ?? null}, tool_name),
+      input_json = COALESCE(${values.inputJson ?? null}, input_json),
+      title = COALESCE(${values.title ?? null}, title),
+      description = COALESCE(${values.description ?? null}, description),
+      requires_approval = COALESCE(${values.requiresApproval ?? null}, requires_approval),
       output_json = CASE WHEN ${values.outputJson !== undefined} THEN ${values.outputJson ?? null} ELSE output_json END,
       error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
       approval_request_id = CASE WHEN ${values.approvalRequestId !== undefined} THEN ${values.approvalRequestId ?? null} ELSE approval_request_id END,
       attempts = attempts + ${values.incrementAttempts ? 1 : 0},
       started_at = CASE WHEN ${values.status === "running"} THEN COALESCE(started_at, NOW()) ELSE started_at END,
-      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "skipped"} THEN NOW() ELSE completed_at END,
+      completed_at = CASE WHEN ${values.status === "pending"} THEN NULL
+        WHEN ${values.status === "completed" || values.status === "failed" || values.status === "skipped"} THEN NOW()
+        ELSE completed_at END,
       updated_at = NOW()
     WHERE id = ${id} AND user_id = ${userId}
   `);
@@ -546,7 +555,9 @@ export async function updateAgentRun(id: number, userId: number, values: {
       current_step = COALESCE(${values.currentStep ?? null}, current_step),
       result_json = CASE WHEN ${values.resultJson !== undefined} THEN ${values.resultJson ?? null} ELSE result_json END,
       error = CASE WHEN ${values.error !== undefined} THEN ${values.error ?? null} ELSE error END,
-      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "cancelled"} THEN NOW() ELSE completed_at END,
+      completed_at = CASE WHEN ${values.status === "completed" || values.status === "failed" || values.status === "cancelled"} THEN NOW()
+        WHEN ${values.status === "queued" || values.status === "planning" || values.status === "running" || values.status === "waiting_approval"} THEN NULL
+        ELSE completed_at END,
       updated_at = NOW()
     WHERE id = ${id} AND user_id = ${userId}
   `);
@@ -828,9 +839,46 @@ export async function upsertEnvironmentSecret(values: InsertEnvironmentSecret) {
 
 
 
+export async function expireDailyCreditBuckets(userId?: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const candidates = userId
+    ? await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
+        WHERE "userId" = ${userId} AND daily_balance > 0 AND (daily_expires_at IS NULL OR daily_expires_at <= now())`)
+    : await db.execute(sql`SELECT "userId" AS user_id, daily_balance, daily_expires_at FROM credit_wallets
+        WHERE daily_balance > 0 AND (daily_expires_at IS NULL OR daily_expires_at <= now())`);
+  const rows = (candidates as unknown as { rows?: Array<{ user_id: number }> }).rows ?? [];
+  let expired = 0;
+  for (const candidate of rows) {
+    await db.transaction(async tx => {
+      const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+        FROM credit_wallets WHERE "userId" = ${candidate.user_id} FOR UPDATE`);
+      const wallet = (locked as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+      if (!wallet || Number(wallet.daily_balance) <= 0) return;
+      const expiry = wallet.daily_expires_at ? new Date(wallet.daily_expires_at) : null;
+      if (expiry && expiry.getTime() > Date.now()) return;
+      const dailyAmount = Number(wallet.daily_balance);
+      const purchasedBalance = Number(wallet.purchased_balance);
+      await tx.execute(sql`UPDATE credit_wallets SET balance = ${purchasedBalance}, daily_balance = 0,
+        daily_expires_at = NULL, "updatedAt" = now() WHERE "userId" = ${candidate.user_id}`);
+      await tx.insert(creditTransactions).values({
+        userId: candidate.user_id,
+        amount: -dailyAmount,
+        balanceAfter: purchasedBalance,
+        kind: "expiry",
+        description: "Unused subscription daily credits expired at the Africa/Lagos reset.",
+        idempotencyKey: `daily-expiry:${candidate.user_id}:${expiry?.toISOString() ?? "missing-expiry"}`,
+      });
+      expired += dailyAmount;
+    });
+  }
+  return { walletsChecked: rows.length, creditsExpired: expired };
+}
+
 export async function getCreditWallet(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  await expireDailyCreditBuckets(userId);
   await db.insert(creditWallets).values({ userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
   return (await db.select().from(creditWallets).where(eq(creditWallets.userId, userId)).limit(1))[0];
 }
@@ -851,7 +899,11 @@ export async function grantCredits(values: { userId: number; amount: number; des
   if (prior[0]) return prior[0];
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} + ${values.amount}`, updatedAt: new Date() }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
+    const updated = await tx.update(creditWallets).set({
+      balance: sql`${creditWallets.balance} + ${values.amount}`,
+      purchasedBalance: sql`${creditWallets.purchasedBalance} + ${values.amount}`,
+      updatedAt: new Date(),
+    }).where(eq(creditWallets.userId, values.userId)).returning({ balance: creditWallets.balance });
     if (!updated[0]) throw new Error("Credit wallet could not be updated");
     return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: values.amount, balanceAfter: updated[0].balance, kind: "grant", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
   });
@@ -863,11 +915,31 @@ export async function debitCredits(values: { userId: number; amount: number; des
   if (!db) throw new Error("Database is not available");
   const prior = await db.select().from(creditTransactions).where(eq(creditTransactions.idempotencyKey, values.idempotencyKey)).limit(1);
   if (prior[0]) return prior[0];
+  await expireDailyCreditBuckets(values.userId);
   return db.transaction(async tx => {
     await tx.insert(creditWallets).values({ userId: values.userId, balance: 0 }).onConflictDoNothing({ target: creditWallets.userId });
-    const updated = await tx.update(creditWallets).set({ balance: sql`${creditWallets.balance} - ${values.amount}`, updatedAt: new Date() }).where(and(eq(creditWallets.userId, values.userId), gte(creditWallets.balance, values.amount))).returning({ balance: creditWallets.balance });
-    if (!updated[0]) throw new Error("Insufficient credits. Add credits before starting this task.");
-    return (await tx.insert(creditTransactions).values({ userId: values.userId, amount: -values.amount, balanceAfter: updated[0].balance, kind: "usage", description: values.description, idempotencyKey: values.idempotencyKey }).returning())[0];
+    const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+      FROM credit_wallets WHERE "userId" = ${values.userId} FOR UPDATE`);
+    const wallet = (locked as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+    if (!wallet) throw new Error("Credit wallet could not be loaded.");
+    const allocation = calculateCreditDebit({
+      dailyBalance: Number(wallet.daily_balance),
+      purchasedBalance: Number(wallet.purchased_balance),
+      dailyExpiresAt: wallet.daily_expires_at,
+      amount: values.amount,
+    });
+    await tx.execute(sql`UPDATE credit_wallets SET balance = ${allocation.balance},
+      daily_balance = ${allocation.dailyBalance}, purchased_balance = ${allocation.purchasedBalance},
+      daily_expires_at = CASE WHEN ${allocation.dailyBalance} > 0 THEN daily_expires_at ELSE NULL END,
+      "updatedAt" = now() WHERE "userId" = ${values.userId}`);
+    return (await tx.insert(creditTransactions).values({
+      userId: values.userId,
+      amount: -values.amount,
+      balanceAfter: allocation.balance,
+      kind: "usage",
+      description: values.description,
+      idempotencyKey: values.idempotencyKey,
+    }).returning())[0];
   });
 }
 

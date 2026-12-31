@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRoutineReplyApproval, isSafeRoutineReply } from "./gmail-auto-replies";
+import { buildRoutineReplyApproval, GMAIL_PROCESSING_LEASE_MS, isGmailMessageLeaseExpired, isSafeRoutineReply } from "./gmail-auto-replies";
 
 describe("Gmail auto-reply safety gate", () => {
   it("allows only high-confidence short routine replies", () => {
@@ -27,5 +27,15 @@ describe("Gmail routine reply approval", () => {
       input: { messageId: "message-123", body: "Thanks for reaching out." },
       display: { to: "client@example.com", subject: "Question" },
     });
+  });
+});
+
+describe("Gmail inbox processing recovery", () => {
+  it("uses a bounded lease so interrupted or failed messages can be retried", () => {
+    const now = Date.parse("2026-12-31T12:00:00.000Z");
+    expect(GMAIL_PROCESSING_LEASE_MS).toBe(15 * 60_000);
+    expect(isGmailMessageLeaseExpired(new Date(now - GMAIL_PROCESSING_LEASE_MS - 1), now)).toBe(true);
+    expect(isGmailMessageLeaseExpired(new Date(now - 60_000), now)).toBe(false);
+    expect(isGmailMessageLeaseExpired("not-a-date", now)).toBe(false);
   });
 });

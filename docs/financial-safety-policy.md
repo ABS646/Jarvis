@@ -25,7 +25,7 @@
 | Daily grant reset | Midnight, Africa/Lagos |
 | Purchased top-up expiry | Does not expire daily |
 
-These prices and allowances are not a guarantee of profitability. They remain provisional until the complete variable-cost model and real production usage are verified. Daily grants expire at the daily reset; purchased credits must not be erased by that reset. Enforce a monthly plan-level cost/credit cap so a 31-day month cannot silently exceed the approved exposure.
+These prices and allowances are not a guarantee of profitability. They remain provisional until the complete variable-cost model and real production usage are verified. Daily grants expire at the daily reset; purchased credits must not be erased by that reset. The wallet separates `daily_balance` (with `daily_expires_at`) from `purchased_balance`; the displayed wallet balance must always equal their sum. Usage consumes the daily bucket first, then the purchased bucket. Ordinary owner grants and top-ups are added to the non-expiring purchased bucket. Provider reservation refunds restore the original daily/purchased split when the daily expiry is still valid; any daily portion refunded after expiry is moved to the non-expiring purchased bucket. Expiration is recorded as a negative ledger transaction. Enforce a monthly plan-level cost/credit cap so a 31-day month cannot silently exceed the approved exposure.
 
 ## 3. Margin definition
 

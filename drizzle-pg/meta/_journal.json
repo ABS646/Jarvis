@@ -85,6 +85,13 @@
       "when": 1799060300000,
       "tag": "0011_llm_customer_credit_settlement",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1799060400000,
+      "tag": "0012_paystack_billing",
+      "breakpoints": true
     }
   ]
 }

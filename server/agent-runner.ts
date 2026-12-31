@@ -6,6 +6,7 @@ import {
   setAgentRunPlan,
   updateAgentRun,
   updateAgentRunStep,
+  queueBackgroundJob,
 } from "./db";
 import { agentToolRequiresApproval, executeAgentTool } from "./agent-tools";
 import { invokeLLM } from "./_core/llm";
@@ -36,7 +37,7 @@ function parseModelJson(content: unknown) {
   return JSON.parse(cleaned) as unknown;
 }
 
-async function createPlan(userId: number, goal: string) {
+async function createPlan(userId: number, goal: string, recoveryContext?: { failedTool: string; error: string }) {
   const result = await invokeLLM({
     billingUserId: userId,
     maxTokens: 1400,
@@ -65,7 +66,14 @@ async function createPlan(userId: number, goal: string) {
           "Return strict JSON: {steps:[{title,description,tool,input}]}. Maximum 5 steps. Do not include markdown."
         ].join("\n"),
       },
-      { role: "user", content: goal },
+      { role: "user", content: recoveryContext
+        ? JSON.stringify({
+            goal,
+            recoveryInstruction: "A previous read-only tool failed. Produce a different read-only approach. Do not repeat the failed tool and do not propose any external write action.",
+            failedTool: recoveryContext.failedTool,
+            failureReason: recoveryContext.error.slice(0, 500),
+          })
+        : goal },
     ],
   });
   const parsed = planSchema.parse(parseModelJson(result.choices?.[0]?.message?.content));
@@ -76,6 +84,27 @@ async function createPlan(userId: number, goal: string) {
     inputJson: JSON.stringify(step.input),
     requiresApproval: agentToolRequiresApproval(step.tool),
   }));
+}
+
+const readOnlyFallbackTools = new Set([
+  "knowledge.search", "workflow.list_tasks", "github.search_repositories",
+  "github.get_repository", "gmail.search_messages", "gmail.get_message", "browser.extract_page",
+]);
+
+export function selectReadOnlyFallbackStep<T extends { toolName: string }>(steps: T[], failedTool: string): T | null {
+  return steps.find(step => step.toolName !== failedTool && readOnlyFallbackTools.has(step.toolName)) ?? null;
+}
+
+export function assertExecutableAgentPlan<T extends { toolName: string }>(steps: T[]): T[] {
+  if (!steps.length) throw new Error("The agent planner returned no executable steps. The run cannot be marked complete.");
+  return steps;
+}
+
+export function assertVerifiedAgentSteps<T extends { status: string }>(steps: T[]): T[] {
+  if (!steps.length || steps.some(step => step.status !== "completed")) {
+    throw new Error("Agent completion is blocked because one or more planned steps lack a completed execution record.");
+  }
+  return steps;
 }
 
 function parseInput(step: { toolName: string; inputJson: string }) {
@@ -99,7 +128,7 @@ export async function processAgentRun(runId: number, userId: number) {
     await setAgentRunPlan(runId, userId, planJson, plannedSteps);
   }
 
-  const steps = await listAgentRunSteps(runId, userId);
+  const steps = assertExecutableAgentPlan(await listAgentRunSteps(runId, userId));
   for (const step of steps) {
     run = await getAgentRun(runId, userId);
     if (!run || run.status === "cancelled") return { status: "cancelled" as const, runId };
@@ -162,13 +191,49 @@ export async function processAgentRun(runId: number, userId: number) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Agent tool execution failed.";
       await updateAgentRunStep(step.id, userId, { status: "failed", error: message.slice(0, 4000) });
+      if (!externalWriteTools.has(step.toolName)) {
+        const latestSteps = await listAgentRunSteps(runId, userId);
+        const failedStep = latestSteps.find(item => item.id === step.id);
+        if (failedStep && failedStep.attempts < 2) {
+          try {
+            const alternatives = await createPlan(userId, run.goal, { failedTool: step.toolName, error: message });
+            const fallback = selectReadOnlyFallbackStep(alternatives, step.toolName);
+            if (fallback) {
+              await updateAgentRunStep(step.id, userId, {
+                status: "pending",
+                title: fallback.title,
+                description: fallback.description,
+                toolName: fallback.toolName,
+                inputJson: fallback.inputJson,
+                requiresApproval: fallback.requiresApproval,
+                outputJson: null,
+                approvalRequestId: null,
+                error: null,
+              });
+              await updateAgentRun(runId, userId, { status: "queued", error: null });
+              await queueBackgroundJob({
+                userId,
+                kind: "agent_run",
+                status: "queued",
+                payload: JSON.stringify({ runId }),
+                idempotencyKey: `agent-run-fallback:${runId}:${step.id}:${failedStep.attempts}`,
+                runAfter: new Date(),
+                attempts: 0,
+              });
+              return { status: "replanned" as const, runId, failedTool: step.toolName, fallbackTool: fallback.toolName };
+            }
+          } catch (replanError) {
+            console.warn("[J.A.R.V.I.S agent] Safe fallback planning failed", replanError instanceof Error ? replanError.message : "unknown error");
+          }
+        }
+      }
       throw error;
     }
     const completed = (await listAgentRunSteps(runId, userId)).filter(item => item.status === "completed").length;
     await updateAgentRun(runId, userId, { status: "running", progress: Math.round(completed / steps.length * 90), currentStep: step.stepIndex + 1 });
   }
 
-  const completedSteps = await listAgentRunSteps(runId, userId);
+  const completedSteps = assertVerifiedAgentSteps(await listAgentRunSteps(runId, userId));
   const evidence = completedSteps.map(step => ({
     title: step.title,
     tool: step.toolName,

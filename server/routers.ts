@@ -20,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -28,6 +28,7 @@ import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
+import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
 
 
 function estimateOpenRouterVideoCost(
@@ -394,6 +395,28 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => deleteKnowledgeDocument(input.id, ctx.user.id)),
   }),
 
+  billing: router({
+    checkout: protectedProcedure
+      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "credit_topup"]) }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ctx.user.email) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add an email address to your account before checkout." });
+        try {
+          return await initializePaystackCheckout({
+            userId: ctx.user.id,
+            email: ctx.user.email,
+            product: input.product as PaystackProduct,
+          });
+        } catch (error) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: error instanceof Error ? error.message : "Checkout could not be initialized.",
+          });
+        }
+      }),
+    history: protectedProcedure.query(({ ctx }) => getBillingHistory(ctx.user.id)),
+    manageSubscription: protectedProcedure.mutation(({ ctx }) => createSubscriptionManagementLink(ctx.user.id)),
+  }),
+
   credits: router({
     summary: protectedProcedure.query(async ({ ctx }) => {
       const isOwner = await isConfiguredPlatformOwner(ctx.user.id);
@@ -441,6 +464,16 @@ export const appRouter = router({
         })),
       };
     }),
+    reconcileCustomerSettlements: adminProcedure.mutation(async () => {
+      try {
+        return await reconcileSettledCustomerCredits(50);
+      } catch (error) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: error instanceof Error ? error.message : "Customer settlement recovery failed.",
+        });
+      }
+    }),
     updateProviderBudget: adminProcedure
       .input(z.object({ budgetUsd: z.number().finite().min(0.01).max(10000) }))
       .mutation(async ({ ctx, input }) => {
@@ -483,6 +516,17 @@ export const appRouter = router({
   }),
 
   video: router({
+    jobs: protectedProcedure.query(async ({ ctx }) => {
+      const events = await listActivityEvents(ctx.user.id, 200);
+      return events.filter(event => event.kind === "video_job" && event.metadata).flatMap(event => {
+        try {
+          const metadata = JSON.parse(event.metadata!) as { jobId?: string; model?: string; estimatedUsd?: number };
+          return metadata.jobId ? [{ jobId: metadata.jobId, model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null }] : [];
+        } catch {
+          return [];
+        }
+      }).slice(0, 20);
+    }),
     models: protectedProcedure.query(async () => {
       const response = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
       if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "Video model catalogue is temporarily unavailable." });

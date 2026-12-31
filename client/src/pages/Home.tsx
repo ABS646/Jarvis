@@ -13,6 +13,7 @@ import {
   Clock3,
   Code2,
   Command,
+  CreditCard,
   Cpu,
   Database,
   Download,
@@ -64,7 +65,7 @@ import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Owner Budget";
+type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -258,6 +259,7 @@ const workspaceRoutes: Record<View, string> = {
   "Analytics": "/analytics",
   "Approval Center": "/approvals",
   "Settings": "/settings",
+  "Billing": "/billing",
   "Owner Budget": "/admin",
 };
 
@@ -265,10 +267,11 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Overview", icon: Command, group: "Workspace" },
   { label: "AI Assistant", icon: Bot, group: "Workspace" },
   { label: "Agent Runs", icon: Network, group: "Workspace" },
+  { label: "Billing", icon: CreditCard, group: "System" },
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const loadChatSessions = (): ChatSession[] => {
@@ -741,6 +744,7 @@ export default function Home() {
   const chatSessionSave = trpc.chats.save.useMutation();
   const chatSessionDelete = trpc.chats.delete.useMutation();
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
+  const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const [activeVideoJobId, setActiveVideoJobId] = useState("");
   const videoGenerate = trpc.video.generate.useMutation();
   const videoStatus = trpc.video.status.useQuery({ jobId: activeVideoJobId }, {
@@ -748,8 +752,14 @@ export default function Home() {
     refetchInterval: query => ["completed", "failed", "cancelled", "expired"].includes(query.state.data?.status ?? "") ? false : 10000,
     retry: false,
   });
+  useEffect(() => {
+    if (!activeVideoJobId && videoJobs.data?.[0]?.jobId) setActiveVideoJobId(videoJobs.data[0].jobId);
+  }, [activeVideoJobId, videoJobs.data]);
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
+  const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
+  const billingCheckout = trpc.billing.checkout.useMutation();
+  const billingManage = trpc.billing.manageSubscription.useMutation();
   const connectorCatalog = trpc.connections.catalog.useQuery(undefined, { enabled: Boolean(auth.user) });
   const connectorList = trpc.connections.list.useQuery(undefined, { enabled: !isPublicPreview });
   const connectorStart = trpc.connections.start.useMutation();
@@ -1107,6 +1117,7 @@ export default function Home() {
   const navigateTo = (nextView: View) => {
     if (nextView === "Overview") setLocation("/dashboard");
     else if (nextView === "Settings") setLocation("/settings");
+    else if (nextView === "Billing") setLocation("/billing");
     else if (nextView === "Leads & Outreach") setLocation("/leads");
     else if (nextView === "Integrations") setLocation("/integrations");
     else {
@@ -1735,6 +1746,37 @@ export default function Home() {
     </section>
   );
 
+  const renderBilling = () => (
+    <section className="workspace-page">
+      <div className="page-intro">
+        <div><span className="page-kicker">BILLING & CREDITS</span><h1>Manage your <em>workspace.</em></h1><p>Secure NGN checkout. Credits are added only after server-side payment verification.</p></div>
+        <span className="mode-badge"><ShieldCheck size={14} /> Paystack-secured</span>
+      </div>
+      {creditSummary.data?.unlimited ? (
+        <div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">OWNER ACCOUNT</span><h2>Unlimited platform access</h2></div><CheckCircle2 size={18} /></div><p>Your configured owner account is exempt from customer credit deductions. Customer subscription checkout is not needed for this account.</p></div>
+      ) : (
+        <>
+          <div className="task-summary-grid">
+            <div className="summary-card"><span>Current wallet</span><strong>{creditSummary.data?.balance?.toLocaleString("en-NG") ?? "—"}</strong><small>Available credits</small></div>
+            <div className="summary-card"><span>Active plan</span><strong>{billingHistory.data?.subscription?.plan_key ? String(billingHistory.data.subscription.plan_key).toUpperCase() : "Free"}</strong><small>{billingHistory.data?.subscription?.status ? String(billingHistory.data.subscription.status) : "No active subscription"}</small></div>
+            <div className="summary-card"><span>Payment provider</span><strong>Paystack</strong><small>NGN checkout</small></div>
+          </div>
+          {Boolean(billingHistory.data?.subscription?.subscription_code) && <div className="surface-panel settings-card"><div className="panel-heading"><div><span className="section-eyebrow">SUBSCRIPTION SETTINGS</span><h2>Manage or cancel your plan</h2></div><CreditCard size={18} /></div><p>Open Paystack's secure subscription portal to update your payment method or stop renewal.</p><button className="secondary-action" disabled={billingManage.isPending} onClick={() => billingManage.mutate(undefined, { onSuccess: result => window.location.assign(result.url), onError: error => flash("Subscription portal unavailable", error.message) })}>{billingManage.isPending ? "Opening portal…" : "Manage subscription"} <ArrowUpRight size={13} /></button></div>}
+          <div className="integration-grid">
+            <div className="integration-card"><div className="integration-icon cyan"><Zap size={20} /></div><div className="integration-card-main"><div className="integration-card-title"><div><strong>Basic</strong><span>₦10,000 / month</span></div><span className="connection-state ready">1,300 daily credits</span></div><p>Daily workspace allowance for regular use.</p><div className="integration-card-footer"><span>Recurring monthly subscription</span><button className="primary-action" disabled={billingCheckout.isPending} onClick={() => billingCheckout.mutate({ product: "basic_monthly" }, { onSuccess: result => window.location.assign(result.authorizationUrl), onError: error => flash("Checkout unavailable", error.message) })}>Choose Basic <ArrowUpRight size={13} /></button></div></div></div>
+            <div className="integration-card"><div className="integration-icon green"><Sparkles size={20} /></div><div className="integration-card-main"><div className="integration-card-title"><div><strong>Pro</strong><span>₦20,000 / month</span></div><span className="connection-state connected">2,600 daily credits</span></div><p>Higher daily allowance for heavier workspace use.</p><div className="integration-card-footer"><span>Recurring monthly subscription</span><button className="primary-action" disabled={billingCheckout.isPending} onClick={() => billingCheckout.mutate({ product: "pro_monthly" }, { onSuccess: result => window.location.assign(result.authorizationUrl), onError: error => flash("Checkout unavailable", error.message) })}>Choose Pro <ArrowUpRight size={13} /></button></div></div></div>
+            <div className="integration-card"><div className="integration-icon violet"><CreditCard size={20} /></div><div className="integration-card-main"><div className="integration-card-title"><div><strong>Credit top-up</strong><span>₦3,000</span></div><span className="connection-state ready">10,000 credits</span></div><p>One-time purchase. Purchased credits are not part of the daily allowance.</p><div className="integration-card-footer"><span>One-time payment</span><button className="secondary-action" disabled={billingCheckout.isPending} onClick={() => billingCheckout.mutate({ product: "credit_topup" }, { onSuccess: result => window.location.assign(result.authorizationUrl), onError: error => flash("Checkout unavailable", error.message) })}>Top up credits <ArrowUpRight size={13} /></button></div></div></div>
+          </div>
+        </>
+      )}
+      <div className="surface-panel table-panel">
+        <div className="panel-heading"><div><span className="section-eyebrow">PAYMENT HISTORY</span><h2>Recent transactions</h2></div><button className="secondary-action" onClick={() => void billingHistory.refetch()}><RefreshCw size={14} /> Refresh</button></div>
+        {billingHistory.isLoading ? <p className="section-muted">Loading billing history…</p> : billingHistory.error ? <div className="empty-state compact"><AlertTriangle size={20} /><strong>Billing records are not available yet</strong><span>{billingHistory.error.message}</span></div> : billingHistory.data?.payments.length ? <div className="knowledge-source-list">{billingHistory.data.payments.map(payment => <div className="knowledge-source-row" key={String(payment.reference)}><div className="knowledge-source-icon"><CreditCard size={17} /></div><div className="knowledge-source-copy"><strong>{String(payment.product_key).replaceAll("_", " ")}</strong><span>{String(payment.reference)} · {new Date(String(payment.created_at)).toLocaleString()}</span></div><strong>₦{(Number(payment.amount_kobo) / 100).toLocaleString("en-NG")}</strong><span className="connection-state">{String(payment.status)}</span></div>)}</div> : <div className="empty-state compact"><CreditCard size={20} /><strong>No payments yet</strong><span>Your completed checkouts will appear here after Paystack confirms them.</span></div>}
+      </div>
+      <div className="info-callout"><ShieldCheck size={17} /><div><strong>Payment protection</strong><span>J.A.R.V.I.S never trusts the browser redirect to grant credits. Paystack webhooks and server-side transaction verification must confirm each payment first.</span></div></div>
+    </section>
+  );
+  
   const renderTasks = () => (
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">TASKS & WORKFLOWS</span><h1>Everything <em>in motion.</em></h1><p>Track persisted work, approval boundaries, and verified worker state.</p></div><span className="mode-badge"><ShieldCheck size={14} /> Approval-gated autonomy</span></div><div className="task-summary-grid"><div className="summary-card"><span>Active tasks</span><strong>{tasks.length}</strong><small>Persisted tasks only</small></div><div className="summary-card"><span>Awaiting approval</span><strong>{tasks.filter(task => task.approvalRequired).length}</strong><small>Operator review required</small></div><div className="summary-card"><span>Worker status</span><strong>Unverified</strong><small>No live worker monitor connected</small></div></div><div className="surface-panel table-panel"><div className="panel-heading"><div><span className="section-eyebrow">WORK QUEUE</span><h2>Active tasks</h2></div><span className="section-muted">{tasks.length} persisted items</span></div><div className="task-create-row"><input value={newTaskTitle} onChange={event => setNewTaskTitle(event.target.value)} placeholder="Task title" maxLength={191} aria-label="Task title" /><input value={newTaskDetail} onChange={event => setNewTaskDetail(event.target.value)} placeholder="What needs to be done?" maxLength={12000} aria-label="Task description" /><button className="primary-action" onClick={createTask} disabled={workflowTaskCreate.isPending}><ListTodo size={14} /> {workflowTaskCreate.isPending ? "Saving..." : "Add task"}</button></div><div className="task-table">{tasks.length ? tasks.map(task => <div className="task-table-row" key={task.id}><span className={`task-state-dot ${task.stage.toLowerCase().replaceAll(" ", "-")}`} /><div className="task-table-main"><strong>{task.title}</strong><span>{task.detail}</span><div className="progress-line"><i><b style={{ width: `${task.progress}%` }} /></i><em>{task.progress}%</em></div></div><span className="task-stage">{task.stage}</span><div className="task-row-actions"><button className="secondary-action compact-action" onClick={() => editTask(task)}>Edit</button>{task.approvalRequired ? <button className="secondary-action compact-action" onClick={() => approveTask(task)}><Check size={13} /> Approve prep</button> : <span className="cleared-label"><CheckCircle2 size={14} /> Prep cleared</span>}{!["Complete", "Cancelled", "Failed"].includes(task.stage) && <button className="secondary-action compact-action" onClick={() => updateTaskStatus(task, "completed")}>Complete</button>}<button className="secondary-action compact-action" onClick={() => updateTaskStatus(task, "cancelled")}>Cancel</button><button className="danger-action compact-action" onClick={() => { if (window.confirm(`Delete "${task.title}"?`)) workflowTaskDelete.mutate({ id: Number(task.id) }); }}><Trash2 size={13} /> Delete</button></div></div>) : <div className="empty-state"><ListTodo size={30} /><strong>No persisted tasks</strong><span>Create a task above to store it in the database. Status changes are persisted.</span></div>}</div></div><div className="surface-panel worker-panel"><div><span className="section-eyebrow">BACKGROUND WORKER</span><h2>Worker status is not verified</h2><p>The queue code exists, but this workspace does not claim a heartbeat or job result until a persisted worker event is available.</p></div><div className="worker-stats"><span><b>—</b> heartbeat</span><span><b>—</b> failed jobs</span><span><b>—</b> workload</span></div></div></section>
   );
@@ -1762,7 +1804,15 @@ export default function Home() {
     </section>
   );
   const renderVideoStudio = () => (
-    <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div><VideoStudioPanel onNotice={flash} /><PaidVideoGenerationPanel onNotice={flash} /></section>
+    <section className="workspace-page">
+      <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
+      <VideoStudioPanel onNotice={flash} />
+      <PaidVideoGenerationPanel onNotice={flash} />
+      <div className="surface-panel table-panel">
+        <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
+        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { setActiveVideoJobId(job.jobId); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
+      </div>
+    </section>
   );
   const renderOwnerBudget = () => (
     <section className="workspace-page"><div className="page-intro"><div><span className="page-kicker">OWNER CONTROL CENTRE</span><h1>Control the <em>spend.</em></h1><p>Manage one shared limit for AI chat and video generation, and inspect every recorded provider charge.</p></div><span className="mode-badge"><ShieldCheck size={14} /> Owner only</span></div><OwnerBudgetPanel onNotice={flash} /></section>
@@ -1805,6 +1855,7 @@ export default function Home() {
       case "Analytics": return renderAnalytics();
       case "Approval Center": return renderApprovals();
       case "Settings": return renderSettings();
+      case "Billing": return renderBilling();
       default: return renderOverview();
     }
   };
@@ -1823,6 +1874,7 @@ export default function Home() {
           <button className={`app-nav-item ${view === "Agent Runs" ? "active" : ""}`} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network size={17} /><span>Agents</span></button>
           <button className={`app-nav-item ${view === "Integrations" ? "active" : ""}`} onClick={() => navigateTo("Integrations")}><Unplug size={17} /><span>Connections</span></button>
           <button className="app-nav-item" onClick={() => { setProfileOpen(true); setSidebarOpen(false); }}><Users size={17} /><span>Profile</span></button>
+          <button className={`app-nav-item ${view === "Billing" ? "active" : ""}`} onClick={() => navigateTo("Billing")}><CreditCard size={17} /><span>Billing</span></button>
           <button className={`app-nav-item ${view === "Settings" ? "active" : ""}`} onClick={() => navigateTo("Settings")}><Settings2 size={17} /><span>Settings</span></button>
         </div>
         {auth.user?.role === "admin" && <button className="app-nav-item owner-nav-item" onClick={() => { setLocation("/admin"); setSidebarOpen(false); }}><ShieldCheck size={17} /><span>Owner Control Centre</span></button>}

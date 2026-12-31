@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { getDb } from "./db";
+import { expireDailyCreditBuckets, getDb } from "./db";
+import { calculateCreditDebit, calculateCreditRefund } from "./credit-buckets";
 import { calculateCreditSettlement } from "./billing-policy";
 import { ENV } from "./_core/env";
 
@@ -141,6 +142,7 @@ export async function reserveCustomerCreditsForUsage(id: number, userId: number,
   if (!Number.isSafeInteger(credits) || credits <= 0) throw new Error("Customer credit reservation must be a positive whole number.");
   const db = await getDb();
   if (!db) throw new Error("Customer credit reservation is blocked because the database is unavailable.");
+  await expireDailyCreditBuckets(userId);
   await db.transaction(async tx => {
     const locked = await tx.execute(sql`SELECT user_id, reserved_credits, billing_status
       FROM provider_usage WHERE id = ${id} FOR UPDATE`);
@@ -150,20 +152,32 @@ export async function reserveCustomerCreditsForUsage(id: number, userId: number,
     if (row.billing_status !== "pending" || Number(row.reserved_credits) !== credits) {
       throw new Error("Provider usage credit reservation is not in a reservable state.");
     }
-    await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance) VALUES (${userId}, 0)
-      ON CONFLICT ("userId") DO NOTHING`);
-    const updated = await tx.execute(sql`UPDATE credit_wallets
-      SET balance = balance - ${credits}, "updatedAt" = NOW()
-      WHERE "userId" = ${userId} AND balance >= ${credits}
-      RETURNING balance`);
-    const updatedRows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
-    if (!updatedRows[0]) throw new Error("Insufficient credits. Add credits before using paid AI.");
+    await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance, daily_balance, purchased_balance)
+      VALUES (${userId}, 0, 0, 0) ON CONFLICT ("userId") DO NOTHING`);
+    const walletResult = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+      FROM credit_wallets WHERE "userId" = ${userId} FOR UPDATE`);
+    const wallet = (walletResult as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+    if (!wallet) throw new Error("Customer wallet could not be locked.");
+    const allocation = calculateCreditDebit({
+      dailyBalance: Number(wallet.daily_balance),
+      purchasedBalance: Number(wallet.purchased_balance),
+      dailyExpiresAt: wallet.daily_expires_at,
+      amount: credits,
+    });
+    await tx.execute(sql`UPDATE credit_wallets SET balance = ${allocation.balance},
+      daily_balance = ${allocation.dailyBalance}, purchased_balance = ${allocation.purchasedBalance},
+      daily_expires_at = CASE WHEN ${allocation.dailyBalance} > 0 THEN daily_expires_at ELSE NULL END,
+      "updatedAt" = NOW() WHERE "userId" = ${userId}`);
     await tx.execute(sql`INSERT INTO credit_transactions
       ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-      VALUES (${userId}, ${-credits}, ${updatedRows[0].balance}, 'usage',
+      VALUES (${userId}, ${-credits}, ${allocation.balance}, 'usage',
         'Reserved maximum AI provider cost', ${"provider-usage:" + id + ":reserve"})
       ON CONFLICT ("idempotencyKey") DO NOTHING`);
-    await tx.execute(sql`UPDATE provider_usage SET billing_status = 'reserved' WHERE id = ${id} AND billing_status = 'pending'`);
+    await tx.execute(sql`UPDATE provider_usage SET billing_status = 'reserved',
+      reserved_daily_credits = ${allocation.dailyUsed},
+      reserved_purchased_credits = ${allocation.purchasedUsed},
+      reserved_daily_expires_at = ${allocation.dailyUsed > 0 ? wallet.daily_expires_at : null}
+      WHERE id = ${id} AND billing_status = 'pending'`);
   });
 }
 
@@ -184,11 +198,16 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
   const db = await getDb();
   if (!db) throw new Error("Billing database unavailable while settling customer credits.");
   const safeCost = Number.isFinite(actualProviderCostUsd) ? Math.max(0, actualProviderCostUsd) : 0;
+  const ownerLookup = await db.execute(sql`SELECT user_id FROM provider_usage WHERE id = ${id} LIMIT 1`);
+  const ownerId = Number(((ownerLookup as unknown as { rows?: Array<{ user_id: number | null }> }).rows ?? [])[0]?.user_id);
+  if (Number.isSafeInteger(ownerId) && ownerId > 0) await expireDailyCreditBuckets(ownerId);
   return db.transaction(async tx => {
-    const locked = await tx.execute(sql`SELECT user_id, reserved_credits, billing_fx_rate, billing_status
+    const locked = await tx.execute(sql`SELECT user_id, reserved_credits, billing_fx_rate, billing_status,
+        reserved_daily_credits, reserved_purchased_credits, reserved_daily_expires_at
       FROM provider_usage WHERE id = ${id} FOR UPDATE`);
     const row = (locked as unknown as { rows?: Array<{
       user_id: number | null; reserved_credits: number; billing_fx_rate: string | number | null; billing_status: string;
+      reserved_daily_credits: number; reserved_purchased_credits: number; reserved_daily_expires_at: Date | string | null;
     }> }).rows?.[0];
     if (!row || row.billing_status !== "reserved") return { status: row?.billing_status ?? "missing" };
     const userId = Number(row.user_id);
@@ -210,28 +229,57 @@ export async function settleCustomerCreditsForUsage(id: number, actualProviderCo
 
     let billingStatus: "settled" | "review_required" = "settled";
     if (settlement.refundCredits > 0) {
-      const updated = await tx.execute(sql`UPDATE credit_wallets
-        SET balance = balance + ${settlement.refundCredits}, "updatedAt" = NOW()
-        WHERE "userId" = ${userId} RETURNING balance`);
-      const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
-      if (!rows[0]) throw new Error("Customer wallet missing during provider credit refund.");
+      const reservedDaily = Number(row.reserved_daily_credits ?? 0);
+      const reservedPurchased = Number(row.reserved_purchased_credits ?? 0);
+      const bucketTotal = reservedDaily + reservedPurchased;
+      const refundBuckets = calculateCreditRefund({
+        reservedDailyCredits: bucketTotal === reservedCredits ? reservedDaily : 0,
+        reservedPurchasedCredits: bucketTotal === reservedCredits ? reservedPurchased : reservedCredits,
+        actualCredits: settlement.actualCredits,
+        dailyExpiresAt: row.reserved_daily_expires_at,
+      });
+      const walletResult = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+        FROM credit_wallets WHERE "userId" = ${userId} FOR UPDATE`);
+      const wallet = (walletResult as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+      if (!wallet) throw new Error("Customer wallet missing during provider credit refund.");
+      const currentExpiry = wallet.daily_expires_at ? new Date(wallet.daily_expires_at) : null;
+      const originalExpiry = row.reserved_daily_expires_at ? new Date(row.reserved_daily_expires_at) : null;
+      const dailyExpiry = refundBuckets.dailyRefund > 0 ? (currentExpiry && currentExpiry.getTime() > Date.now() ? currentExpiry : originalExpiry) : currentExpiry;
+      const dailyBalance = Number(wallet.daily_balance) + refundBuckets.dailyRefund;
+      const purchasedBalance = Number(wallet.purchased_balance) + refundBuckets.purchasedRefund;
+      const newBalance = dailyBalance + purchasedBalance;
+      await tx.execute(sql`UPDATE credit_wallets SET balance = ${newBalance}, daily_balance = ${dailyBalance},
+        purchased_balance = ${purchasedBalance}, daily_expires_at = ${dailyBalance > 0 ? dailyExpiry : null},
+        "updatedAt" = NOW() WHERE "userId" = ${userId}`);
       await tx.execute(sql`INSERT INTO credit_transactions
         ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-        VALUES (${userId}, ${settlement.refundCredits}, ${rows[0].balance}, 'refund',
-          'Refunded unused AI provider reservation', ${"provider-usage:" + id + ":refund"})
+        VALUES (${userId}, ${settlement.refundCredits}, ${newBalance}, 'refund',
+          'Refunded unused AI provider reservation to original credit buckets', ${"provider-usage:" + id + ":refund"})
         ON CONFLICT ("idempotencyKey") DO NOTHING`);
     } else if (settlement.additionalCredits > 0) {
-      const updated = await tx.execute(sql`UPDATE credit_wallets
-        SET balance = balance - ${settlement.additionalCredits}, "updatedAt" = NOW()
-        WHERE "userId" = ${userId} AND balance >= ${settlement.additionalCredits}
-        RETURNING balance`);
-      const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
-      if (!rows[0]) {
+      const walletResult = await tx.execute(sql`SELECT daily_balance, purchased_balance, daily_expires_at
+        FROM credit_wallets WHERE "userId" = ${userId} FOR UPDATE`);
+      const wallet = (walletResult as unknown as { rows?: Array<{ daily_balance: number; purchased_balance: number; daily_expires_at: Date | string | null }> }).rows?.[0];
+      if (!wallet) throw new Error("Customer wallet missing during provider overage settlement.");
+      let allocation: ReturnType<typeof calculateCreditDebit> | null = null;
+      try {
+        allocation = calculateCreditDebit({
+          dailyBalance: Number(wallet.daily_balance),
+          purchasedBalance: Number(wallet.purchased_balance),
+          dailyExpiresAt: wallet.daily_expires_at,
+          amount: settlement.additionalCredits,
+        });
+      } catch {
         billingStatus = "review_required";
-      } else {
+      }
+      if (allocation) {
+        await tx.execute(sql`UPDATE credit_wallets SET balance = ${allocation.balance},
+          daily_balance = ${allocation.dailyBalance}, purchased_balance = ${allocation.purchasedBalance},
+          daily_expires_at = CASE WHEN ${allocation.dailyBalance} > 0 THEN daily_expires_at ELSE NULL END,
+          "updatedAt" = NOW() WHERE "userId" = ${userId}`);
         await tx.execute(sql`INSERT INTO credit_transactions
           ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
-          VALUES (${userId}, ${-settlement.additionalCredits}, ${rows[0].balance}, 'usage',
+          VALUES (${userId}, ${-settlement.additionalCredits}, ${allocation.balance}, 'usage',
             'Settled additional AI provider cost', ${"provider-usage:" + id + ":overage"})
           ON CONFLICT ("idempotencyKey") DO NOTHING`);
       }

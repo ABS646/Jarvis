@@ -1,0 +1,375 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { expireDailyCreditBuckets, getDb } from "./db";
+import { nextLagosMidnight } from "./credit-buckets";
+
+export const PAYSTACK_PRODUCTS = {
+  basic_monthly: { amountKobo: 1_000_000, plan: "basic", dailyCredits: 1_300, planEnv: "PAYSTACK_BASIC_PLAN_CODE" },
+  pro_monthly: { amountKobo: 2_000_000, plan: "pro", dailyCredits: 2_600, planEnv: "PAYSTACK_PRO_PLAN_CODE" },
+  credit_topup: { amountKobo: 300_000, credits: 10_000 },
+} as const;
+export type PaystackProduct = keyof typeof PAYSTACK_PRODUCTS;
+
+export function validatePaystackPlan(input: {
+  expectedCode: string;
+  expectedAmountKobo: number;
+  plan: { plan_code?: string; amount?: number; currency?: string; interval?: string };
+}) {
+  if (input.plan.plan_code !== input.expectedCode ||
+      Number(input.plan.amount) !== input.expectedAmountKobo ||
+      input.plan.currency !== "NGN" ||
+      input.plan.interval !== "monthly") {
+    throw new Error("The configured Paystack plan must match the expected NGN monthly price. Checkout was not initialized.");
+  }
+  return true;
+}
+
+function secretKey() {
+  const value = process.env.PAYSTACK_SECRET_KEY?.trim();
+  if (!value) throw new Error("PAYSTACK_SECRET_KEY is not configured.");
+  return value;
+}
+
+function safeHexEqual(expected: string, supplied: string) {
+  if (!/^[a-f0-9]{128}$/i.test(expected) || !/^[a-f0-9]{128}$/i.test(supplied)) return false;
+  const a = Buffer.from(expected, "hex");
+  const b = Buffer.from(supplied, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function verifyPaystackWebhookSignature(input: {
+  rawBody: Buffer;
+  signature?: string | null;
+  legacySignature?: string | null;
+  secretKey: string;
+  webhookSecret?: string | null;
+  nowSeconds?: number;
+}) {
+  const signature = input.signature?.trim();
+  if (signature && input.webhookSecret) {
+    const parts = signature.split(",");
+    const timestamp = parts.find(part => part.startsWith("t="))?.slice(2);
+    const versions = parts.filter(part => part.startsWith("v1=")).map(part => part.slice(3));
+    const seconds = Number(timestamp);
+    const now = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(seconds) || Math.abs(now - seconds) > 300 || versions.length === 0) return false;
+    const expected = createHmac("sha512", input.webhookSecret).update(String(seconds) + ".").update(input.rawBody).digest("hex");
+    return versions.some(value => {
+      const signatureValue = value.includes(":") ? value.slice(value.indexOf(":") + 1) : value;
+      return safeHexEqual(expected, signatureValue);
+    });
+  }
+  const legacy = input.legacySignature?.trim();
+  if (!legacy) return false;
+  const expected = createHmac("sha512", input.secretKey).update(input.rawBody).digest("hex");
+  return safeHexEqual(expected, legacy);
+}
+
+async function paystackRequest<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await fetch("https://api.paystack.co" + path, {
+    ...init,
+    headers: {
+      authorization: "Bearer " + secretKey(),
+      "content-type": "application/json",
+      accept: "application/json",
+      ...init.headers,
+    },
+    redirect: "error",
+    signal: init.signal ?? AbortSignal.timeout(15_000),
+  });
+  const body = await response.json().catch(() => ({})) as { status?: boolean; message?: string; data?: T };
+  if (!response.ok || body.status !== true || body.data === undefined) {
+    throw new Error(body.message || "Paystack request failed with HTTP " + response.status + ".");
+  }
+  return body.data;
+}
+
+export async function initializePaystackCheckout(input: {
+  userId: number;
+  email: string;
+  product: PaystackProduct;
+}) {
+  if (!Number.isSafeInteger(input.userId) || input.userId <= 0) throw new Error("A valid signed-in account is required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) throw new Error("A valid account email is required.");
+  const product = PAYSTACK_PRODUCTS[input.product];
+  const planCode = "planEnv" in product ? process.env[product.planEnv]?.trim() : undefined;
+  if ("planEnv" in product && !planCode) throw new Error(product.planEnv + " is not configured. Create the matching monthly plan in Paystack and add its plan code.");
+  if (planCode && "planEnv" in product) {
+    const remotePlan = await paystackRequest<{ plan_code?: string; amount?: number; currency?: string; interval?: string }>(
+      "/plan/" + encodeURIComponent(planCode),
+      { method: "GET" },
+    );
+    validatePaystackPlan({ expectedCode: planCode, expectedAmountKobo: product.amountKobo, plan: remotePlan });
+  }
+  const reference = "jv" + randomUUID().replace(/-/g, "");
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable. No payment was initialized.");
+  await db.execute(sql`INSERT INTO billing_payments (reference, user_id, product_key, amount_kobo, currency, status)
+    VALUES (${reference}, ${input.userId}, ${input.product}, ${product.amountKobo}, 'NGN', 'pending')`);
+
+  try {
+    const appUrl = (process.env.PUBLIC_APP_URL || "https://jarvis-abs-bbb7.vercel.app").replace(/\/$/, "");
+    const data = await paystackRequest<{ authorization_url: string; reference: string }>("/transaction/initialize", {
+      method: "POST",
+      body: JSON.stringify({
+        email: input.email,
+        amount: String(product.amountKobo),
+        currency: "NGN",
+        reference,
+        callback_url: appUrl + "/dashboard?billing=complete",
+        ...(planCode ? { plan: planCode } : {}),
+        metadata: { jarvis_user_id: input.userId, jarvis_product_key: input.product, jarvis_reference: reference },
+      }),
+    });
+    const authorizationUrl = new URL(data.authorization_url);
+    if (authorizationUrl.protocol !== "https:" || authorizationUrl.hostname !== "checkout.paystack.com") {
+      throw new Error("Paystack returned an unexpected checkout URL.");
+    }
+    await db.execute(sql`UPDATE billing_payments SET authorization_url = ${authorizationUrl.toString()}, updated_at = now() WHERE reference = ${reference}`);
+    return { reference, authorizationUrl: authorizationUrl.toString(), amountKobo: product.amountKobo, currency: "NGN" as const };
+  } catch (error) {
+    await db.execute(sql`UPDATE billing_payments SET status = 'failed', updated_at = now() WHERE reference = ${reference}`);
+    throw error;
+  }
+}
+
+type VerifiedTransaction = {
+  status: string;
+  reference: string;
+  amount: number;
+  currency: string;
+  paid_at?: string;
+  customer?: { customer_code?: string };
+  plan_object?: { plan_code?: string };
+  metadata?: Record<string, unknown> | string;
+};
+
+async function verifyTransaction(reference: string) {
+  return paystackRequest<VerifiedTransaction>("/transaction/verify/" + encodeURIComponent(reference), { method: "GET" });
+}
+
+function lagosDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day;
+}
+
+async function creditOnce(userId: number, credits: number, description: string, key: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  try {
+    return await db.transaction(async tx => {
+      const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${key} LIMIT 1`);
+      const priorRows = (prior as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+      if (priorRows[0]) return { granted: false };
+      await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance) VALUES (${userId}, 0) ON CONFLICT ("userId") DO NOTHING`);
+      const updated = await tx.execute(sql`UPDATE credit_wallets SET balance = balance + ${credits},
+        purchased_balance = purchased_balance + ${credits}, "updatedAt" = now()
+        WHERE "userId" = ${userId} RETURNING balance`);
+      const rows = (updated as unknown as { rows?: Array<{ balance: number }> }).rows ?? [];
+      if (!rows[0]) throw new Error("Customer wallet could not be updated.");
+      await tx.execute(sql`INSERT INTO credit_transactions ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
+        VALUES (${userId}, ${credits}, ${rows[0].balance}, 'grant', ${description}, ${key})`);
+      return { granted: true, balance: Number(rows[0].balance) };
+    });
+  } catch (error) {
+    const check = await db.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${key} LIMIT 1`);
+    const rows = (check as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+    if (rows[0]) return { granted: false };
+    throw error;
+  }
+}
+
+async function processSuccessfulCharge(reference: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const orders = await db.execute(sql`SELECT reference, user_id, product_key, amount_kobo, status
+    FROM billing_payments WHERE reference = ${reference} LIMIT 1`);
+  const rows = (orders as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [];
+  const order = rows[0];
+  if (!order) return { handled: false, reason: "No matching checkout order; recurring invoices are handled separately." };
+  const productKey = String(order.product_key) as PaystackProduct;
+  if (!(productKey in PAYSTACK_PRODUCTS)) throw new Error("The checkout product is not recognized.");
+  const verified = await verifyTransaction(reference);
+  let verifiedMetadata: Record<string, unknown> = {};
+  try {
+    verifiedMetadata = typeof verified.metadata === "string"
+      ? JSON.parse(verified.metadata) as Record<string, unknown>
+      : (verified.metadata ?? {});
+  } catch {
+    verifiedMetadata = {};
+  }
+  if (verified.status !== "success" || verified.reference !== reference ||
+      verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN" ||
+      Number(verifiedMetadata.jarvis_user_id) !== Number(order.user_id) ||
+      verifiedMetadata.jarvis_product_key !== order.product_key ||
+      verifiedMetadata.jarvis_reference !== reference) {
+    await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${reference}`);
+    throw new Error("Paystack verification did not match the expected user, product, reference, amount, and NGN currency.");
+  }
+  const paid = await db.execute(sql`UPDATE billing_payments SET status = 'paid', paid_at = ${verified.paid_at ? new Date(verified.paid_at) : new Date()}, updated_at = now()
+    WHERE reference = ${reference} AND status = 'pending' RETURNING user_id`);
+  const paidRows = (paid as unknown as { rows?: Array<{ user_id: number }> }).rows ?? [];
+  if (!paidRows[0] && order.status !== "paid") return { handled: true, duplicate: true };
+  const userId = Number(paidRows[0]?.user_id ?? order.user_id);
+  if (productKey === "credit_topup") {
+    await creditOnce(userId, PAYSTACK_PRODUCTS.credit_topup.credits, "Paystack credit top-up", "paystack:" + reference);
+  } else {
+    const subscriptionProduct = PAYSTACK_PRODUCTS[productKey];
+    const planCode = process.env[subscriptionProduct.planEnv]?.trim();
+    if (!planCode) throw new Error("The paid subscription's configured Paystack plan code is missing; payment requires owner reconciliation.");
+    const customerCode = verified.customer?.customer_code ?? null;
+    await db.execute(sql`INSERT INTO billing_subscriptions
+      (user_id, plan_key, plan_code, customer_code, status, last_daily_grant_date)
+      VALUES (${userId}, ${subscriptionProduct.plan}, ${planCode}, ${customerCode}, 'active', NULL)
+      ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
+        customer_code = COALESCE(EXCLUDED.customer_code, billing_subscriptions.customer_code),
+        status = 'active', last_daily_grant_date = COALESCE(billing_subscriptions.last_daily_grant_date, EXCLUDED.last_daily_grant_date),
+        updated_at = now()`);
+  }
+  return { handled: true, product: productKey };
+}
+
+export async function handlePaystackWebhook(input: {
+  rawBody: Buffer;
+  signature?: string | null;
+  legacySignature?: string | null;
+}) {
+  const key = secretKey();
+  if (!verifyPaystackWebhookSignature({
+    rawBody: input.rawBody,
+    signature: input.signature,
+    legacySignature: input.legacySignature,
+    secretKey: key,
+    webhookSecret: process.env.PAYSTACK_WEBHOOK_SECRET,
+  })) throw new Error("Invalid Paystack webhook signature.");
+  let event: { event?: string; data?: Record<string, unknown> };
+  try { event = JSON.parse(input.rawBody.toString("utf8")) as typeof event; }
+  catch { throw new Error("Invalid Paystack webhook JSON."); }
+  const eventType = String(event.event ?? "");
+  const data = event.data ?? {};
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const eventKey = [eventType, String(data.id ?? data.reference ?? data.subscription_code ?? "unknown")].join(":");
+  const seen = await db.execute(sql`SELECT event_key FROM billing_webhook_events WHERE event_key = ${eventKey} LIMIT 1`);
+  if (((seen as unknown as { rows?: unknown[] }).rows ?? []).length) return { duplicate: true };
+
+  if (eventType === "charge.success" && typeof data.reference === "string") {
+    const result = await processSuccessfulCharge(data.reference);
+    if (!result.handled) {
+      const subscription = data.subscription as { subscription_code?: string } | undefined;
+      const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
+      if (code) await db.execute(sql`UPDATE billing_subscriptions SET status = 'active', updated_at = now() WHERE subscription_code = ${code}`);
+    }
+  } else if (eventType === "subscription.create") {
+    const customer = data.customer as { customer_code?: string; email?: string } | undefined;
+    const plan = data.plan as { plan_code?: string } | undefined;
+    if (customer?.customer_code && customer.email && plan?.plan_code && typeof data.subscription_code === "string") {
+      const basicCode = process.env.PAYSTACK_BASIC_PLAN_CODE?.trim();
+      const proCode = process.env.PAYSTACK_PRO_PLAN_CODE?.trim();
+      const planKey = plan.plan_code === basicCode ? "basic" : plan.plan_code === proCode ? "pro" : null;
+      const matchedUser = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${customer.email}) LIMIT 1`);
+      const matchedRows = (matchedUser as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+      if (planKey && matchedRows[0]) {
+        await db.execute(sql`INSERT INTO billing_subscriptions
+          (user_id, plan_key, plan_code, customer_code, subscription_code, status, last_daily_grant_date)
+          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'pending_payment', NULL)
+          ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
+            customer_code = EXCLUDED.customer_code, subscription_code = EXCLUDED.subscription_code,
+            status = CASE WHEN billing_subscriptions.status = 'active' THEN 'active' ELSE 'pending_payment' END,
+            updated_at = now()`);
+      }
+    }
+  } else if (eventType === "subscription.not_renew") {
+    if (typeof data.subscription_code === "string") {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = 'non_renewing', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
+    }
+  } else if (eventType === "subscription.disable") {
+    if (typeof data.subscription_code === "string") {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
+    }
+  } else if (eventType === "invoice.payment_failed") {
+    if (typeof data.subscription_code === "string") {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = 'past_due', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
+    }
+  } else if (eventType === "invoice.payment_succeeded" || eventType === "invoice.update") {
+    const subscription = data.subscription as { subscription_code?: string } | undefined;
+    const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
+    const paid = eventType === "invoice.payment_succeeded" || data.paid === true || data.paid === 1 || data.status === "success";
+    if (code) {
+      await db.execute(sql`UPDATE billing_subscriptions SET status = ${paid ? "active" : "past_due"}, updated_at = now() WHERE subscription_code = ${code}`);
+    }
+  }
+  await db.execute(sql`INSERT INTO billing_webhook_events (event_key, event_type) VALUES (${eventKey}, ${eventType}) ON CONFLICT (event_key) DO NOTHING`);
+  return { duplicate: false, event: eventType };
+}
+
+export async function grantDueSubscriptionCredits() {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const today = lagosDate();
+  await expireDailyCreditBuckets();
+  const dailyExpiresAt = nextLagosMidnight(new Date());
+  const result = await db.execute(sql`SELECT s.user_id, s.plan_key FROM billing_subscriptions s
+    INNER JOIN users u ON u.id = s.user_id
+    WHERE s.status IN ('active','non_renewing') AND u.role = 'user'
+      AND (s.last_daily_grant_date IS NULL OR s.last_daily_grant_date < ${today}::date)`);
+  const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" }> }).rows ?? [];
+  let granted = 0;
+  for (const row of rows) {
+    const credits = row.plan_key === "pro" ? 2_600 : 1_300;
+    const key = "subscription-daily:" + row.user_id + ":" + today;
+    await db.transaction(async tx => {
+      const claim = await tx.execute(sql`INSERT INTO billing_daily_grants (user_id, grant_date, credits)
+        VALUES (${row.user_id}, ${today}::date, ${credits}) ON CONFLICT (user_id, grant_date) DO NOTHING RETURNING id`);
+      const claimRows = (claim as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
+      if (!claimRows[0]) return;
+      await tx.execute(sql`INSERT INTO credit_wallets ("userId", balance, daily_balance, purchased_balance)
+        VALUES (${row.user_id}, 0, 0, 0) ON CONFLICT ("userId") DO NOTHING`);
+      const locked = await tx.execute(sql`SELECT purchased_balance FROM credit_wallets WHERE "userId" = ${row.user_id} FOR UPDATE`);
+      const wallet = (locked as unknown as { rows?: Array<{ purchased_balance: number }> }).rows?.[0];
+      if (!wallet) throw new Error("Subscription wallet could not be locked.");
+      const newBalance = Number(wallet.purchased_balance) + credits;
+      await tx.execute(sql`UPDATE credit_wallets SET balance = ${newBalance}, daily_balance = ${credits},
+        daily_expires_at = ${dailyExpiresAt}, "updatedAt" = now() WHERE "userId" = ${row.user_id}`);
+      await tx.execute(sql`INSERT INTO credit_transactions ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
+        VALUES (${row.user_id}, ${credits}, ${newBalance}, 'grant', 'Daily subscription allowance', ${key})`);
+      await tx.execute(sql`UPDATE billing_subscriptions SET last_daily_grant_date = ${today}::date, updated_at = now() WHERE user_id = ${row.user_id}`);
+      granted += 1;
+    });
+  }
+  return { checked: rows.length, granted, date: today };
+}
+
+export async function createSubscriptionManagementLink(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const result = await db.execute(sql`SELECT subscription_code, status FROM billing_subscriptions
+    WHERE user_id = ${userId} LIMIT 1`);
+  const row = ((result as unknown as { rows?: Array<{ subscription_code: string | null; status: string }> }).rows ?? [])[0];
+  if (!row?.subscription_code || !["active", "past_due", "non_renewing"].includes(row.status)) {
+    throw new Error("There is no manageable Paystack subscription on this account.");
+  }
+  const data = await paystackRequest<{ link: string }>(
+    "/subscription/" + encodeURIComponent(row.subscription_code) + "/manage/link",
+    { method: "GET" },
+  );
+  const link = new URL(data.link);
+  if (link.protocol !== "https:" || !["paystack.com", "www.paystack.com"].includes(link.hostname)) {
+    throw new Error("Paystack returned an unexpected subscription-management URL.");
+  }
+  return { url: link.toString() };
+}
+
+export async function getBillingHistory(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  const payments = await db.execute(sql`SELECT reference, product_key, amount_kobo, currency, status, paid_at, created_at
+    FROM billing_payments WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 50`);
+  const subscriptions = await db.execute(sql`SELECT plan_key, status, subscription_code, created_at, updated_at
+    FROM billing_subscriptions WHERE user_id = ${userId} LIMIT 1`);
+  return {
+    payments: (payments as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [],
+    subscription: ((subscriptions as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [])[0] ?? null,
+  };
+}
