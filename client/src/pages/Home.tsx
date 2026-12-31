@@ -302,24 +302,25 @@ const loadActiveChatSession = (): ChatSession => {
 const isVideoRequest = (text: string) =>
   /\b(create|generate|make|produce|render)\b.{0,45}\b(video|clip|short|movie)\b|\b(video|clip|short|movie)\b.{0,35}\b(create|generate|make|produce|render)\b/i.test(text);
 
-const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolution: string): number | null => {
+const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolution: string, generateAudio = false): number | null => {
   if (!pricingSkus || typeof pricingSkus !== "object" || Array.isArray(pricingSkus)) return null;
   const skus = pricingSkus as Record<string, unknown>;
-  const key = `duration_seconds_without_audio_${resolution}`;
+  const audioPart = generateAudio ? "with_audio" : "without_audio";
+  const key = `duration_seconds_${audioPart}_${resolution}`;
   const exact = Object.entries(skus).find(([name]) => name.toLowerCase() === key.toLowerCase());
   let rate = exact ? Number(exact[1]) : 0;
   if (!rate) {
     const cents = Object.entries(skus).find(([name]) => {
       const normalized = name.toLowerCase();
       return normalized.includes("cents_per_second_output") &&
-        normalized.includes("without_audio") &&
+        normalized.includes(audioPart) &&
         (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution.toLowerCase()));
     });
     if (cents) {
       rate = Number(cents[1]) / 100;
-    } else {
+    } else if (!generateAudio) {
       // Normalize OpenRouter's USD-per-video-token SKU to a per-million rate.
-      // Formula: width * height * seconds * 24 / 1024.
+      // This fallback is only valid for silent video; audio needs an explicit audio price.
       const tokenEntry = Object.entries(skus).find(([name]) => {
         const normalized = name.toLowerCase();
         return normalized.includes("video_tokens") &&
@@ -1417,7 +1418,10 @@ export default function Home() {
           const resolution = (resolutions.includes("720p") ? "720p" : resolutions[0]) as "480p" | "720p" | "1080p";
           const ratios = selectedModel.supportedAspectRatios?.length ? selectedModel.supportedAspectRatios : ["16:9"];
           const aspectRatio = (ratios.includes("16:9") ? "16:9" : ratios[0]) as "16:9" | "9:16" | "1:1";
-          const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution);
+          // Chat video must request audio explicitly and only when the provider publishes
+          // a matching with-audio price for this duration and resolution.
+          const generateAudio = true;
+          const estimate = estimateChatVideoCost(selectedModel.pricingSkus, duration, resolution, generateAudio);
           if (requestedDuration !== null && requestedDuration > 600) {
             videoReply = "J.A.R.V.I.S supports finished videos up to 10 minutes (600 seconds), not longer. No generation was submitted."; 
           } else if (requestedDuration !== null && requestedDuration > 30) {
@@ -1425,7 +1429,7 @@ export default function Home() {
           } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
             videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
           } else if (estimate === null) {
-            videoReply = "I recognised your video request, but I cannot safely calculate a published price for this model. No generation was submitted.";
+            videoReply = "I recognised your video request, but this model does not publish a safe matching price for video with audio at the selected duration and resolution. I did not submit a silent video or reserve any budget.";
           } else if (!window.confirm(`Generate this video with Seedance 2.0 Mini?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
             videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
           } else {
@@ -1435,7 +1439,7 @@ export default function Home() {
               duration,
               aspectRatio,
               resolution,
-              generateAudio: false,
+              generateAudio,
             });
             jobId = result.jobId;
             videoReply = `Your video request has been submitted to Seedance 2.0 Mini. Estimated maximum: ${result.estimatedUsd.toFixed(4)} USD. The video will appear here in this chat when it is ready.`;
