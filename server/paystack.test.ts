@@ -1,0 +1,41 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { PAYSTACK_PRODUCTS, verifyPaystackWebhookSignature } from "./paystack";
+
+describe("Paystack billing catalog", () => {
+  it("uses the approved NGN prices and credit grants", () => {
+    expect(PAYSTACK_PRODUCTS.basic_monthly).toMatchObject({ amountKobo: 1_000_000, dailyCredits: 1_300 });
+    expect(PAYSTACK_PRODUCTS.pro_monthly).toMatchObject({ amountKobo: 2_000_000, dailyCredits: 2_600 });
+    expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, credits: 10_000 });
+  });
+});
+
+describe("Paystack webhook signature verification", () => {
+  const rawBody = Buffer.from(JSON.stringify({ event: "charge.success", data: { reference: "abc" } }));
+  it("accepts the legacy HMAC-SHA512 signature", () => {
+    const secretKey = "test_secret";
+    const signature = createHmac("sha512", secretKey).update(rawBody).digest("hex");
+    expect(verifyPaystackWebhookSignature({ rawBody, secretKey, legacySignature: signature })).toBe(true);
+  });
+  it("rejects an invalid legacy signature", () => {
+    expect(verifyPaystackWebhookSignature({ rawBody, secretKey: "test_secret", legacySignature: "0".repeat(128) })).toBe(false);
+  });
+  it("accepts a timestamped signing-secret signature", () => {
+    const nowSeconds = 1_800_000_000;
+    const webhookSecret = "whsec_test";
+    const digest = createHmac("sha512", webhookSecret).update(String(nowSeconds) + ".").update(rawBody).digest("hex");
+    expect(verifyPaystackWebhookSignature({
+      rawBody, secretKey: "unused", webhookSecret, nowSeconds,
+      signature: `t=${nowSeconds},v1=whk_test:${digest}`,
+    })).toBe(true);
+  });
+  it("rejects stale signed events", () => {
+    const nowSeconds = 1_800_000_000;
+    const webhookSecret = "whsec_test";
+    const digest = createHmac("sha512", webhookSecret).update(String(nowSeconds - 301) + ".").update(rawBody).digest("hex");
+    expect(verifyPaystackWebhookSignature({
+      rawBody, secretKey: "unused", webhookSecret, nowSeconds,
+      signature: `t=${nowSeconds - 301},v1=whk_test:${digest}`,
+    })).toBe(false);
+  });
+});
