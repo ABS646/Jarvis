@@ -1,0 +1,48 @@
+-- J.A.R.V.I.S Paystack checkout, subscription and daily-credit ledger.
+-- Safe to apply on staging first. No existing wallet rows are modified.
+
+CREATE TABLE IF NOT EXISTS billing_payments (
+  reference varchar(128) PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_key varchar(24) NOT NULL CHECK (product_key IN ('basic_monthly','pro_monthly','credit_topup')),
+  amount_kobo integer NOT NULL CHECK (amount_kobo > 0),
+  currency varchar(3) NOT NULL DEFAULT 'NGN' CHECK (currency = 'NGN'),
+  status varchar(24) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','review_required')),
+  authorization_url text,
+  paid_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS billing_payments_user_created_idx ON billing_payments(user_id, created_at DESC);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS billing_subscriptions (
+  user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  plan_key varchar(12) NOT NULL CHECK (plan_key IN ('basic','pro')),
+  plan_code varchar(64) NOT NULL,
+  customer_code varchar(64),
+  subscription_code varchar(64) UNIQUE,
+  status varchar(24) NOT NULL DEFAULT 'active' CHECK (status IN ('active','past_due','disabled','cancelled')),
+  last_daily_grant_date date,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS billing_subscriptions_status_idx ON billing_subscriptions(status);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS billing_webhook_events (
+  event_key varchar(191) PRIMARY KEY,
+  event_type varchar(64) NOT NULL,
+  processed_at timestamptz NOT NULL DEFAULT now()
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS billing_daily_grants (
+  id bigserial PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  grant_date date NOT NULL,
+  credits integer NOT NULL CHECK (credits > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(user_id, grant_date)
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS billing_daily_grants_date_idx ON billing_daily_grants(grant_date);
