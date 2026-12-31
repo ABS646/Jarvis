@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS billing_subscriptions (
   plan_code varchar(64) NOT NULL,
   customer_code varchar(64),
   subscription_code varchar(64) UNIQUE,
-  status varchar(24) NOT NULL DEFAULT 'active' CHECK (status IN ('active','past_due','disabled','cancelled')),
+  status varchar(24) NOT NULL DEFAULT 'active' CHECK (status IN ('active','past_due','non_renewing','disabled','cancelled')),
   last_daily_grant_date date,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
