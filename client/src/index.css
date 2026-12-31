@@ -1034,6 +1034,66 @@ html, body, #root {
   .chat-video-status { max-width: calc(100% - 42px); margin-left: 38px; }
 }
 
+.chat-video-progress-card {
+  gap: 12px;
+  padding: 18px;
+  border-color: rgba(57, 232, 255, .34);
+  background: linear-gradient(135deg, rgba(5, 25, 42, .96), rgba(7, 15, 34, .94));
+  box-shadow: 0 0 24px rgba(57, 232, 255, .07), inset 0 1px 0 rgba(135, 239, 255, .06);
+}
+.chat-video-status .chat-video-progress-title {
+  color: #d9faff;
+  font: 600 12px 'IBM Plex Sans', sans-serif;
+  letter-spacing: .01em;
+}
+.chat-video-progress-number {
+  color: #effdff;
+  font: 700 clamp(34px, 8vw, 52px) 'IBM Plex Mono', monospace;
+  letter-spacing: -.07em;
+  line-height: 1;
+  text-shadow: 0 0 22px rgba(57, 232, 255, .24);
+}
+.chat-video-progress-track {
+  width: 100%;
+  height: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(57, 232, 255, .2);
+  border-radius: 999px;
+  background: rgba(2, 10, 20, .9);
+}
+.chat-video-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0a9fc1, #39e8ff, #b2f8ff);
+  background-size: 180% 100%;
+  box-shadow: 0 0 14px rgba(57, 232, 255, .65);
+  transition: width .8s ease;
+  animation: jarvis-video-progress-glow 1.8s linear infinite;
+}
+@keyframes jarvis-video-progress-glow {
+  from { background-position: 100% 0; filter: brightness(.9); }
+  to { background-position: -80% 0; filter: brightness(1.2); }
+}
+.chat-video-status .chat-video-complete-label { color: #8ef4c5; font-weight: 700; }
+.chat-video-download {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 15px;
+  border: 1px solid rgba(57, 232, 255, .4);
+  border-radius: 8px;
+  background: rgba(12, 111, 139, .2);
+  color: #dffaff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.chat-video-download:hover { background: rgba(12, 111, 139, .34); }
+@media (prefers-reduced-motion: reduce) {
+  .chat-video-progress-fill { animation: none; transition: none; }
+}
+
+
 
 /* Mobile-first J.A.R.V.I.S visual refresh */
 :root {
