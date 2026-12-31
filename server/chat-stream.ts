@@ -19,7 +19,7 @@ const streamInput = z.object({
   messages: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().optional().default(""),
-  })).max(100),
+  })),
 });
 
 function writeEvent(res: Response, event: Record<string, unknown>) {
