@@ -39,6 +39,10 @@ DROP TABLE IF EXISTS billing_daily_grants;
 DROP TABLE IF EXISTS billing_webhook_events;
 DROP TABLE IF EXISTS billing_subscriptions;
 DROP TABLE IF EXISTS billing_payments;
+ALTER TABLE provider_usage
+  DROP COLUMN IF EXISTS reserved_daily_expires_at,
+  DROP COLUMN IF EXISTS reserved_purchased_credits,
+  DROP COLUMN IF EXISTS reserved_daily_credits;
 ALTER TABLE credit_wallets
   DROP CONSTRAINT IF EXISTS credit_wallets_balance_matches_buckets,
   DROP CONSTRAINT IF EXISTS credit_wallets_purchased_balance_nonnegative,
