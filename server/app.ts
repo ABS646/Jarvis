@@ -45,7 +45,9 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(express.json({
     limit: "20mb",
     verify: (req, _res, buffer) => {
-      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      if (req.url === "/api/webhooks/paystack") {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      }
     },
   }));
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
