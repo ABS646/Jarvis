@@ -219,9 +219,23 @@ export const appRouter = router({
         if ((activeCampaignRows.rows ?? []).length) {
           throw new TRPCError({ code: "CONFLICT", message: "A Lead Hunter search is already running. Wait for it to finish or stop it before starting another city." });
         }
-        const cities = [...new Set([input.city, ...input.additionalCities].map(value => value.trim()).filter(Boolean))].slice(0, 20);
-        const markets = cities.map(city => ({ city, country: input.country, category: input.category }));
+        const cities: string[] = [];
+        for (const value of [input.city, ...input.additionalCities]) {
+          const normalized = value.trim();
+          if (normalized && !cities.some(city => city.toLowerCase() === normalized.toLowerCase())) cities.push(normalized);
+        }
+        const markets = cities.slice(0, 20).map(city => ({ city, country: input.country, category: input.category }));
         if (!markets.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Add at least one city to search." });
+        const pausedRows = await db.execute(sql`
+          SELECT city FROM lead_discovery_jobs
+          WHERE user_id = ${ctx.user.id} AND country = ${input.country}
+            AND category = ${input.category} AND status = 'paused'
+            AND city IN (${sql.join(markets.map(market => sql`${market.city}`), sql`, `)})
+        `);
+        if ((pausedRows.rows ?? []).length) {
+          const pausedCities = (pausedRows.rows as Array<{ city: string }>).map(row => row.city).join(", ");
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Discovery is paused for: ${pausedCities}. Resume those cities before starting this campaign.` });
+        }
         const requestId = randomUUID();
         for (const market of markets) {
           const discoveryRows = await db.execute(sql`
@@ -281,7 +295,7 @@ export const appRouter = router({
           await updateWorkflowTask(task.id, ctx.user.id, { status: "failed", error: message.slice(0, 2000) });
           await db.execute(sql`
             UPDATE lead_discovery_jobs SET status = 'error', last_error = ${message.slice(0, 2000)}, updated_at = now()
-            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city IN (${sql.join(markets.map(market => sql`${market.city}`), sql`, `)}) AND category = ${input.category}
           `);
           throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Lead Hunter could not queue the search: ${message.slice(0, 300)}` });
         }
