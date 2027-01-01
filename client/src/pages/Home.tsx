@@ -725,6 +725,7 @@ export default function Home() {
   const isPublicPreview = !auth.user;
   const operator = auth.user ?? { name: "Guest", email: "", role: "guest", loginMethod: "Public preview", openId: "public-preview" };
   const assistantChat = trpc.assistant.chat.useMutation();
+  const mediaUpload = trpc.media.upload.useMutation();
   const chatSessionsQuery = trpc.chats.list.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const chatSessionSave = trpc.chats.save.useMutation();
   const chatSessionDelete = trpc.chats.delete.useMutation();
@@ -1219,12 +1220,23 @@ export default function Home() {
         const textDocument = isTextDocumentFile(file) || officeFile;
         const rawText = officeFile ? await extractOfficeText(file) : textDocument ? await file.text() : undefined;
         const mimeType = officeFile ? officeMimeType(file.name) : file.type || "application/octet-stream";
+        const localDataUrl = textDocument ? "" : await readBlobAsDataUrl(file);
+        let storedUrl = localDataUrl;
+        if (!textDocument) {
+          const allowedMime = mimeType.startsWith("image/") ? (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mimeType) ? mimeType : "image/jpeg")
+            : mimeType === "application/pdf" ? mimeType
+            : mimeType.startsWith("audio/") ? (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav"].includes(mimeType) ? mimeType : "audio/webm")
+            : mimeType.startsWith("video/") ? (["video/mp4", "video/webm", "video/quicktime"].includes(mimeType) ? mimeType : "video/mp4")
+            : "application/pdf";
+          const uploaded = await mediaUpload.mutateAsync({ fileName: file.name, contentType: allowedMime as "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf" | "audio/webm" | "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/wav" | "video/mp4" | "video/webm" | "video/quicktime", dataBase64: localDataUrl.split(",")[1] ?? "" });
+          storedUrl = uploaded.url;
+        }
         return {
           id: file.name + "-" + file.lastModified,
           name: file.name,
           type: mimeType,
           size: file.size,
-          dataUrl: textDocument ? "" : await readBlobAsDataUrl(file),
+          dataUrl: storedUrl,
           textContent: rawText?.slice(0, 20_000),
           textTruncated: rawText !== undefined && rawText.length > 20_000,
           previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
@@ -1262,7 +1274,8 @@ export default function Home() {
             flash("Attachment limit reached", "Remove a media attachment first; media files together must fit within 2.5 MiB.");
             return;
           }
-          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, type: blob.type, size: blob.size, dataUrl, previewUrl: URL.createObjectURL(blob) }]);
+          const uploaded = await mediaUpload.mutateAsync({ fileName: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, contentType: "audio/webm", dataBase64: dataUrl.split(",")[1] ?? "" });
+          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: uploaded.fileName, type: blob.type, size: blob.size, dataUrl: uploaded.url, previewUrl: URL.createObjectURL(blob) }]);
           flash("Voice note staged", "Attach it to a command when you are ready.");
         } else {
           flash("Voice note too large", "Keep voice notes under 2.5 MiB so J.A.R.V.I.S can inspect them.");
