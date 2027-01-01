@@ -1238,45 +1238,30 @@ export default function Home() {
   };
   const removeAttachment = (id: string) => setAttachments(previous => previous.filter(item => item.id !== id));
   const toggleVoiceNote = async () => {
-    if (recordingVoiceNote) {
-      mediaRecorderRef.current?.stop();
-      return;
-    }
-    if (!("MediaRecorder" in window) || !navigator.mediaDevices?.getUserMedia) {
-      flash("Voice notes unavailable", "This browser does not expose microphone recording.");
-      return;
-    }
+    if (recordingVoiceNote) { mediaRecorderRef.current?.stop(); return; }
+    if (!("MediaRecorder" in window) || !navigator.mediaDevices?.getUserMedia) { flash("Voice notes unavailable", "This browser does not expose microphone recording."); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       voiceNoteChunksRef.current = [];
       recorder.ondataavailable = event => { if (event.data.size) voiceNoteChunksRef.current.push(event.data); };
-      recorder.onstop = async () => {
+      recorder.onstop = () => {
         const blob = new Blob(voiceNoteChunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        if (blob.size <= MAX_ATTACHMENT_BYTES) {
-          const dataUrl = await readBlobAsDataUrl(blob);
-          if (attachments.length >= 5 || attachments.filter(item => item.textContent === undefined).reduce((total, item) => total + item.size, 0) + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-            flash("Attachment limit reached", "Remove a media attachment first; media files together must fit within 2.5 MiB.");
-            return;
-          }
-          const uploaded = await mediaUpload.mutateAsync({ fileName: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, contentType: "audio/webm", dataBase64: dataUrl.split(",")[1] ?? "" });
-          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: uploaded.fileName, type: blob.type, size: blob.size, dataUrl: uploaded.url, storageKey: uploaded.storageKey, previewUrl: URL.createObjectURL(blob), uploadStatus: "ready", uploadProgress: 100 }]);
-          flash("Voice note staged", "Attach it to a command when you are ready.");
-        } else {
-          flash("Voice note too large", "Keep voice notes under 2.5 MiB so J.A.R.V.I.S can inspect them.");
-        }
         stream.getTracks().forEach(track => track.stop());
         setRecordingVoiceNote(false);
+        if (blob.size > MAX_ATTACHMENT_BYTES || attachments.length >= 5) { flash("Voice note not added", "Keep recordings under 2.5 MiB and within the five-file limit."); return; }
+        const file = new File([blob], "voice-note-" + Date.now() + ".webm", { type: "audio/webm" });
+        const item: LocalAttachment = { id: "voice-" + Date.now(), name: file.name, type: file.type, size: file.size, dataUrl: "", previewUrl: URL.createObjectURL(blob), file, uploadStatus: "uploading", uploadProgress: 10 };
+        setAttachments(previous => [...previous, item]);
+        void uploadAttachment(item);
+        flash("Voice note staged", "Your recording is uploading and will be ready to send shortly.");
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
       setRecordingVoiceNote(true);
       flash("Recording voice note", "Speak naturally, then press Voice note again to stop.");
-    } catch {
-      flash("Microphone permission required", "Allow microphone access to record a voice note.");
-    }
+    } catch { flash("Microphone permission required", "Allow microphone access to record a voice note."); }
   };
-
   const toggleVoiceCall = () => {
     if (!voiceSupported) {
       flash("Voice call unavailable", "Use a browser with Speech Recognition support and allow microphone access.");
