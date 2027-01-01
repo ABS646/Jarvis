@@ -288,10 +288,10 @@ export const appRouter = router({
         await createActivityEvent({
           userId: ctx.user.id,
           kind: "wait",
-          message: `Lead Hunter queued a one-city search for ${input.city}, ${input.country}.`,
-          metadata: JSON.stringify({ taskId: task.id, requestId, limit: input.limit, category: input.category }),
+          message: `Lead Hunter queued ${markets.length} city searches starting in ${input.city}, ${input.country}.`,
+          metadata: JSON.stringify({ taskId: task.id, requestId, limit: input.limit, category: input.category, cities }),
         });
-        return { taskId: task.id, status: "queued" as const, city: input.city, country: input.country, limit: input.limit };
+        return { taskId: task.id, status: "queued" as const, city: input.city, country: input.country, cityCount: markets.length, limit: input.limit };
       }),
     advance: adminProcedure.mutation(async ({ ctx }) => {
       const startedAt = Date.now();
