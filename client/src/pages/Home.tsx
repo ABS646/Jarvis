@@ -1376,7 +1376,10 @@ export default function Home() {
     const isRetry = previousFailure?.text === trimmed;
     let nextMessages: ChatMessage[];
     if (isRetry) {
-      nextMessages = previousFailure.messages;
+      nextMessages = previousFailure.messages.map(message => {
+        const { delivery: _delivery, ...cleanMessage } = message;
+        return cleanMessage;
+      });
     } else {
       failedRequestRef.current = null;
       addLog("user", trimmed);
@@ -1467,16 +1470,28 @@ export default function Home() {
           ? { ...message, content: `${chatMessageText(message.content)}\n\n[Earlier attachment omitted from this follow-up request; its filename is retained above.]` }
           : message;
       });
-      // The server limits message length; an empty or very long old reply must not block the chat.
+      // Normalize the full history before either transport: old empty turns are harmless,
+      // payloads contain only role/content, and no request exceeds the server's history limits.
       const safeMessages = outgoingMessages
-        .filter(message => typeof message.content !== "string" || message.content.trim())
-        .map(message => ({ role: message.role, content: typeof message.content === "string" ? message.content.slice(0, 6000) : message.content }));
+        .map(message => ({
+          role: message.role,
+          content: typeof message.content === "string"
+            ? message.content.trim().slice(0, 6000)
+            : message.content.map(part => part.type === "text"
+              ? { ...part, text: part.text.trim().slice(0, 6000) }
+              : part),
+        }))
+        .filter(message => typeof message.content === "string"
+          ? Boolean(message.content)
+          : message.content.some(part => part.type === "text" && part.text.trim()))
+        .slice(-24)
+        .map(message => ({ role: message.role, content: message.content }));
       const canStream = submittedAttachments.length === 0;
       console.info("[JARVIS chat client]", { event: "send", requestId, messageCount: outgoingMessages.length, transport: canStream ? "sse" : "trpc" });
       if (canStream) {
         let streamedText = "";
         let firstVisibleWordLogged = false;
-        chatHistoryRef.current = [...nextMessages, { role: "assistant" as const, content: "" }].slice(-24);
+        chatHistoryRef.current = nextMessages.slice(-24);
         setChatHistory(chatHistoryRef.current);
         const token = window.localStorage.getItem("jarvis-supabase-access-token");
         const streamResponse = await fetch("/api/assistant/chat-stream", {
@@ -1544,7 +1559,8 @@ export default function Home() {
       const response = await assistantChat.mutateAsync({ brain: "auto", requestId, messages: safeMessages });
       const responseReceivedAt = performance.now();
       console.info("[JARVIS chat client]", { event: "response_received", requestId, elapsedMs: Math.round(responseReceivedAt - sendStartedAt) });
-      const assistantMessage: ChatMessage = { role: "assistant", content: response.message };
+      if (!response.message?.trim()) throw new Error("J.A.R.V.I.S returned an empty reply. Please retry.");
+      const assistantMessage: ChatMessage = { role: "assistant", content: response.message.trim() };
       const normalizedMessages = response.latestAudioTranscript
         ? nextMessages.map((message, index) => index === nextMessages.length - 1 && message.role === "user" && Array.isArray(message.content)
           ? { ...message, content: message.content.map(part => part.type === "file_url" && part.file_url.mime_type?.toLowerCase().startsWith("audio/")
@@ -1590,13 +1606,43 @@ export default function Home() {
         const existingSession = chatSessions.find(session => session.id === currentChatId);
         const firstUserMessage = chatMessageText(chatHistoryRef.current.find(message => message.role === "user")?.content ?? "").replace(/\n\n\[Evidence (?:staged|attached):[\s\S]*$/, "") || "New command session";
         const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
-        const persistedMessages = chatHistoryRef.current.map(message => ({ ...message, content: chatMessageText(message.content) }));
+        const persistedMessages = chatHistoryRef.current
+          .filter(message => message.role !== "assistant" || chatMessageText(message.content).trim())
+          .map(message => ({ role: message.role, content: chatMessageText(message.content) }));
         chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
       }
       const pendingActivityLogs = pendingActivityLogsRef.current.splice(0);
       for (const entry of pendingActivityLogs) activityRecord.mutate(entry);
       setLastAction("SYSTEM READY");
     }
+  };
+
+  const retryFailedMessage = () => {
+    const failed = failedRequestRef.current;
+    if (failed) {
+      void submitText(failed.text);
+      return;
+    }
+    // Recover a failed turn from persisted chat history after refresh. Rebuild the
+    // retry context from the transcript rather than relying on an in-memory ref.
+    const messages = chatHistoryRef.current;
+    let failedIndex = -1;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user" && messages[index].delivery === "failed") {
+        failedIndex = index;
+        break;
+      }
+    }
+    if (failedIndex < 0) return;
+    const failedMessage = messages[failedIndex];
+    const text = chatMessageText(failedMessage.content).replace(/\n\n\[Evidence attached:[\s\S]*$/, "").trim();
+    if (!text) return;
+    const retryMessages = messages.slice(0, failedIndex + 1).map(message => {
+      const { delivery: _delivery, ...cleanMessage } = message;
+      return cleanMessage;
+    });
+    failedRequestRef.current = { text, messages: retryMessages };
+    void submitText(text);
   };
 
   const submitCommand = () => submitText(command || "Please review the attached files and tell me what you find.");
@@ -1709,7 +1755,7 @@ export default function Home() {
             <button className={`secondary-action ${listening ? "selected" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Start voice input"}><Mic size={16} /></button>
             <button className="primary-action" onClick={submitCommand} disabled={processing || (!command.trim() && !attachments.length)} aria-label="Send message"><Send size={15} /></button>
           </div>
-          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => submitText(failedRequestRef.current?.text ?? command)} disabled={processing || (!failedRequestRef.current && !command.trim())}>Retry message</button></div>}
+          {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || (!failedRequestRef.current && !chatHistoryRef.current.some(message => message.role === "user" && message.delivery === "failed") && !command.trim())}>Retry message</button></div>}
         </div>
       </div>
     
@@ -1737,7 +1783,7 @@ export default function Home() {
           <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
           <button className="primary-action" onClick={submitCommand} disabled={processing || !command.trim()} aria-label="Send message"><Send size={15} /><span>Send</span></button>
         </div>
-        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={() => { const failed = failedRequestRef.current; if (failed && !processingRef.current) void submitText(failed.text); }} disabled={processing || !failedRequestRef.current}>Retry message</button></div>}
+        {chatError && <div className="chat-error" role="alert"><span>{chatError}</span><button type="button" onClick={retryFailedMessage} disabled={processing || (!failedRequestRef.current && !chatHistoryRef.current.some(message => message.role === "user" && message.delivery === "failed"))}>Retry message</button></div>}
         <p className="overview-chat-hint">Enter to send · External actions remain approval-gated</p>
       </div>
     </aside>
