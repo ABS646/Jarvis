@@ -26,7 +26,8 @@ export function leadMarketSelectors(category: RestaurantLeadMarket["category"] =
 }
 
 export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefined) {
-  if (!tags?.name?.trim()) return false;\n  return !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
+  if (!tags?.name?.trim()) return false;
+  return !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
 }
 
 function shortError(error: unknown, fallback: string) {
@@ -76,7 +77,8 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const candidateLimit = Math.min(Math.max(cap * 20, 100), 1500);
   const query = `[out:json][timeout:12];(${clauses});out center tags ${candidateLimit};`;
   const endpoints = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
-  type OverpassPayload = { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };\n  let payload: OverpassPayload | null = null;
+  type OverpassPayload = { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
+  let payload: OverpassPayload | null = null;
   let lastError: unknown = null;
 
   for (const endpoint of endpoints) {
