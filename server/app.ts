@@ -10,7 +10,7 @@ import { createContext } from "./_core/context";
 import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { reconcileSettledCustomerCredits } from "./provider-usage";
 import { serveStatic } from "./_core/static";
-import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
+import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions, listPlatformUsers } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 import { handlePaystackWebhook, grantDueSubscriptionCredits } from "./paystack";
 
@@ -108,8 +108,25 @@ export function createApp(options: AppOptions = {}): Express {
       // Campaign jobs
       // enqueue their next market batch as soon as the previous batch completes.
       let processed = 0;
+      // Give the owner Lead Hunter exactly one city-sized worker invocation per
+      // scheduled HTTP request. The next city remains queued for the next cron run.
+      const configuredOwnerEmail = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+      if (configuredOwnerEmail) {
+        const owner = (await listPlatformUsers(200)).find(user =>
+          user.role === "admin" && user.email?.trim().toLowerCase() === configuredOwnerEmail
+        );
+        if (owner) {
+          const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
+          if (leadHunterResult.status !== "idle") {
+            results.push(leadHunterResult);
+            processed += 1;
+          }
+        }
+      }
+      // Other background jobs can still run, but never consume a second city
+      // from the same scheduled request.
       while (processed < 6 && Date.now() - startedAt < 45_000) {
-        const result = await processNextBackgroundJob();
+        const result = await processNextBackgroundJob({ excludeKind: "lead_hunter_campaign" });
         if (result.status === "idle") break;
         results.push(result);
         processed += 1;
