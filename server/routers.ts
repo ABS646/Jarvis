@@ -473,11 +473,12 @@ export const appRouter = router({
 
   video: router({
     jobs: protectedProcedure.query(async ({ ctx }) => {
+      const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
       const events = await listActivityEvents(ctx.user.id, 200);
       return events.filter(event => event.kind === "video_job" && event.metadata).flatMap(event => {
         try {
           const metadata = JSON.parse(event.metadata!) as { jobId?: string; model?: string; estimatedUsd?: number };
-          return metadata.jobId ? [{ jobId: metadata.jobId, model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null }] : [];
+          return metadata.jobId ? [{ jobId: metadata.jobId, ...(ownerExempt ? { model: metadata.model ?? "Video model", estimatedUsd: metadata.estimatedUsd ?? null } : {}) }] : [];
         } catch {
           return [];
         }
@@ -500,6 +501,20 @@ export const appRouter = router({
           generationEnabled: process.env.JARVIS_VIDEO_GENERATION_ENABLED === "true" && process.env.JARVIS_VIDEO_BILLING_READY === "true" && Boolean(process.env.OPENROUTER_API_KEY?.trim()),
         }));
     }),
+    quote: protectedProcedure
+      .input(z.object({ model: z.string().trim().min(3).max(160), duration: z.number().int().min(2).max(30), resolution: z.enum(["480p", "720p", "1080p"]), generateAudio: z.boolean().default(false) }))
+      .mutation(async ({ ctx, input }) => {
+        const catalogueResponse = await fetch("https://openrouter.ai/api/v1/videos/models", { headers: { accept: "application/json" } });
+        if (!catalogueResponse.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "J.A.R.V.I.S cannot verify the current video price. Nothing was submitted." });
+        const catalogue = await catalogueResponse.json() as { data?: Array<Record<string, unknown>> };
+        const model = (catalogue.data ?? []).find(item => item.id === input.model);
+        if (!model || typeof model.id !== "string" || model.id.toLowerCase().startsWith("google/")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This video option is not currently available." });
+        const estimateUsd = estimateOpenRouterVideoCost(model.pricing_skus, input.duration, input.resolution, input.generateAudio);
+        const reservedUsd = reserveVideoProviderCost(estimateUsd);
+        const ownerExempt = await isConfiguredPlatformOwner(ctx.user.id);
+        const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
+        return { estimatedCredits: customerQuote?.estimatedCredits ?? 0, unlimited: ownerExempt, ...(ownerExempt ? { estimatedUsd: reservedUsd, model: input.model } : {}) };
+      }),
     generate: protectedProcedure
       .input(z.object({
         model: z.string().trim().min(3).max(160),
@@ -664,7 +679,7 @@ export const appRouter = router({
           status: result.status ?? "pending",
           videoUrl: result.status === "completed" ? result.urls?.[0] ?? null : null,
           error: result.status === "failed" ? result.error ?? "Video generation failed." : null,
-          usageCost: result.usage?.cost ?? null,
+          ...(ownerExempt ? { usageCost: result.usage?.cost ?? null } : {}),
           billingStatus,
         };
       }),
