@@ -30,7 +30,7 @@ export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefine
 }
 
 function shortError(error: unknown, fallback: string) {
-  return (error instanceof Error ? error.message : fallback).replace(/\\s+/g, " ").slice(0, 700);
+  return (error instanceof Error ? error.message : fallback).replace(/\s+/g, " ").slice(0, 700);
 }
 
 export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
@@ -70,7 +70,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const [south, north, west, east] = bounds;
   const bbox = `${south},${west},${north},${east}`;
   const selectors = leadMarketSelectors(market.category);
-  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\\n");
+  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\n");
   // Fetch a wider candidate set because many OSM businesses have a website tag or
   // are already saved. This is still capped to protect provider load and function time.
   const candidateLimit = Math.min(Math.max(cap * 20, 100), 1500);
@@ -115,7 +115,8 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     return isNoWebsiteLeadCandidate(item.tags);
   });
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
-  let examined = 0;\n  let cityError: string | null = null;
+  let examined = 0;
+  let cityError: string | null = null;
 
   for (const item of candidates) {
     if (savedLeads.length >= cap) break;
@@ -134,7 +135,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
       hasAiChat: Boolean(tags["ai:chat"] || tags.chatbot || tags["contact:chatbot"]),
     });
     if (!scored.qualified) continue;
-    const normalizedName = tags.name.trim().toLowerCase().replace(/[^\\p{L}\\p{N}\\s]/gu, "").replace(/\\s+/g, " ");
+    const normalizedName = tags.name.trim().toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ");
     try {
       const inserted = await db.execute(sql`
         INSERT INTO lead_prospects (
