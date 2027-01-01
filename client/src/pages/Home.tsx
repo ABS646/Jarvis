@@ -276,11 +276,22 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
 const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
+const cleanVideoText = (value: string) => value
+  .replace(/Seedance(?:\s+2\.0\s+Mini)?/gi, "J.A.R.V.I.S")
+  .replace(/OpenRouter/gi, "video service")
+  .replace(/Shotstack(?:\s+(?:Sandbox|Production))?/gi, "J.A.R.V.I.S")
+  .replace(/ElevenLabs/gi, "voice service")
+  .replace(/Estimated maximum[^\n]*/gi, "")
+  .replace(/Estimated provider cost[^\n]*/gi, "")
+  .replace(/Final provider cost[^\n]*/gi, "")
+  .replace(/\b(?:gen-vid-[a-zA-Z0-9_-]+|[a-f0-9]{8}-[a-f0-9-]{20,})\b/gi, "")
+  .replace(/\s{2,}/g, " ").trim();
+const cleanSavedChatMessage = (message: ChatMessage): ChatMessage => typeof message.content === "string" ? { ...message, content: cleanVideoText(message.content) } : message;
 const loadChatSessions = (): ChatSession[] => {
   if (typeof window !== "undefined") {
     try {
       const saved = JSON.parse(window.localStorage.getItem("jarvis-chat-sessions") || "null") as ChatSession[] | null;
-      if (saved?.length) return saved;
+      if (saved?.length) return saved.map(session => ({ ...session, messages: session.messages.map(cleanSavedChatMessage) }));
     } catch { /* use a clean session */ }
   }
   return [];
@@ -508,7 +519,7 @@ function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: stri
   </div>;
 }
 
-function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, detail: string) => void }) {
+function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: string, detail: string) => void; isOwner: boolean }) {
   const models = trpc.video.models.useQuery(undefined, { retry: false });
   const [modelId, setModelId] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -526,17 +537,29 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [renderId, setRenderId] = useState("");
   const preferredModelId = "bytedance/seedance-2.0-mini";
   const selected = models.data?.find(item => item.id === modelId);
+  const quote = trpc.video.quote.useMutation();
   const generate = trpc.video.generate.useMutation({
-    onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
-    onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
+    onSuccess: result => { setJobId(result.jobId); setJobMessage("Got it. J.A.R.V.I.S is creating your video."); onNotice("Video submitted", "J.A.R.V.I.S is creating your video."); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not start this video. Please try again."); onNotice("Video could not start", "J.A.R.V.I.S could not start this video. Please try again."); },
   });
+  const confirmAndGenerate = async () => {
+    try {
+      if (!selected) return;
+      const price = await quote.mutateAsync({ model: selected.id, duration, resolution, generateAudio });
+      const cost = price.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + price.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
+      const owner = isOwner && price.estimatedUsd !== undefined ? "\n\nModel: " + price.model + "\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
+      const promptText = "Create your video with J.A.R.V.I.S?\n\nDuration: " + duration + " seconds\nResolution: " + resolution + "\nFormat: " + aspectRatio + "\n" + cost + owner + "\n\nContinue?";
+      if (!window.confirm(promptText)) return;
+      generate.mutate({ model: selected.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio });
+    } catch { setJobMessage("J.A.R.V.I.S could not verify the credit amount. Nothing was submitted."); }
+  };
   const narration = trpc.video.generateNarration.useMutation({
-    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated with ElevenLabs (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
-    onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
+    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not generate the narration. Please try again."); onNotice("Narration generation failed", "J.A.R.V.I.S could not generate the narration. Please try again."); },
   });
   const assembly = trpc.video.assemble.useMutation({
-    onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack ${result.environment === "production" ? "Production" : "Sandbox"} (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
-    onError: error => { setJobMessage(error.message); onNotice("Assembly could not start", error.message); },
+    onSuccess: result => { setRenderId(result.renderId); setJobMessage("Your video assembly has been queued."); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not start the video assembly. Please try again."); onNotice("Assembly could not start", "J.A.R.V.I.S could not start the video assembly. Please try again."); },
   });
   const renderStatus = trpc.video.renderStatus.useQuery({ renderId }, {
     enabled: Boolean(renderId),
@@ -561,19 +584,16 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   useEffect(() => {
     if (!renderStatus.data) return;
     if (renderStatus.data.status === "done" && renderStatus.data.url) {
-      setJobMessage(renderStatus.data.environment === "sandbox" ? "Shotstack Sandbox assembly completed. The output is watermarked." : "Shotstack Production assembly completed.");
+      setJobMessage(renderStatus.data.environment === "sandbox" ? "Your video assembly is complete." : "Your video assembly is complete.");
     } else if (renderStatus.data.status === "failed") {
-      setJobMessage(renderStatus.data.error || "Shotstack render failed.");
+      setJobMessage("J.A.R.V.I.S could not complete the video assembly. Please try again.");
     } else {
-      setJobMessage(`Shotstack render: ${renderStatus.data.status}.`);
+      setJobMessage("J.A.R.V.I.S is preparing your video assembly.");
     }
   }, [renderStatus.data]);
   useEffect(() => {
     if (!status.data) return;
-    setJobMessage(status.data.billingStatus === "review_required"
-      ? "Provider reports failure without a final cost. The reservation is retained for owner review."
-      : status.data.status === "completed" ? `Completed. Final provider cost: ${Number(status.data.usageCost ?? 0).toFixed(4)}.`
-      : status.data.error || `Video status: ${status.data.status}.`);
+    setJobMessage(status.data.billingStatus === "review_required" ? "Your video needs a billing review. J.A.R.V.I.S will update its status after review." : status.data.status === "completed" ? "Your video is ready." : status.data.status === "failed" ? "J.A.R.V.I.S could not complete this video. Please try again." : "J.A.R.V.I.S is creating your video.");
     if (status.data.videoUrl) setVideoUrl(status.data.videoUrl);
   }, [status.data]);
   const supportedDurations = selected?.supportedDurations?.length ? selected.supportedDurations : [5];
@@ -583,31 +603,31 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
     <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
     <div className="video-options">
-      <label className="profile-field"><span>Model</span><strong>Seedance 2.0 Mini · fixed</strong></label>
+      
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-      <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include model-generated audio when this model publishes a matching audio price. Otherwise the request is rejected before submission.</small></label>
+      <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include generated audio when a matching audio price is available. Otherwise the request is safely rejected before submission.</small></label>
     </div>
-    <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
-    <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
-    <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
-    <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
-    {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
+    <p className="section-description">{models.isLoading ? "Preparing video options…" : selected ? "Video settings are ready. J.A.R.V.I.S will confirm the credit amount before submission." : "Video generation is temporarily unavailable."}</p>
+    <p className="section-description">J.A.R.V.I.S creates short clips. Use the storyboard planner above and assemble clips into a finished video up to 10 minutes.</p>
+    <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a verified price and a credit reservation before submission. The final charge is reconciled after generation.</span></div></div>
+    <button className="primary-action" onClick={() => void confirmAndGenerate()} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    {models.isError && <p className="section-description">J.A.R.V.I.S could not load video options. Please try again later.</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
-    {jobMessage && <p className="section-description">{jobMessage}</p>}
+    {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
     <div className="video-assembly-panel">
-      <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
-      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in both Sandbox and Production.</p>
+      <div className="panel-heading"><div><span className="section-eyebrow">VIDEO ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
+      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in the workspace.</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
-       <label className="profile-field"><span>Narration script (ElevenLabs)</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
-       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
+       <label className="profile-field"><span>Narration script</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
+       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. Voice generation availability and pricing are confirmed before use.</p>
        <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with ElevenLabs?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with J.A.R.V.I.S?\n\nText: ${characters.toLocaleString()} characters\nNarration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
-       }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
+       }}>{narration.isPending ? "Generating narration…" : "Generate narration"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
       <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
@@ -632,7 +652,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Video assembly and narration will unlock when their exact provider prices, wallet reservations, and cost settlement are verified. This assembly step does not submit additional Seedance jobs. Background music remains an optional licensed URL you supply.</p>
+      <p className="section-description">Video assembly and narration will unlock when their exact provider prices, wallet reservations, and cost settlement are verified. This assembly step does not submit additional AI footage jobs. Background music remains an optional licensed URL you supply.</p>
     </div>
   </div>;
 }
@@ -711,6 +731,7 @@ export default function Home() {
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const videoGenerate = trpc.video.generate.useMutation();
+  const videoQuote = trpc.video.quote.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
@@ -879,7 +900,7 @@ export default function Home() {
         window.sessionStorage.setItem("jarvis-active-chat-id", active.id);
         setCurrentChatId(active.id);
         chatHistoryRef.current = active.messages as ChatMessage[];
-        setChatHistory(active.messages as ChatMessage[]);
+        setChatHistory((active.messages as ChatMessage[]).map(cleanSavedChatMessage));
       }
     } else {
       for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
@@ -1374,9 +1395,9 @@ export default function Home() {
         if (videoModels.isLoading) {
           videoReply = "I recognised a video request. The video model catalogue is still loading; please send the request again in a moment.";
         } else if (!selectedModel) {
-          videoReply = "I recognised your video request, but Seedance 2.0 Mini is not currently listed by the provider. I have not submitted anything.";
+          videoReply = "J.A.R.V.I.S video generation is temporarily unavailable. Nothing was submitted.";
         } else if (!selectedModel.generationEnabled) {
-          videoReply = "I recognised your video request. Seedance 2.0 Mini is listed, but paid generation is currently disabled or its provider connection is unavailable. No job was submitted.";
+          videoReply = "J.A.R.V.I.S video generation is not available right now. No video was submitted.";
         } else {
           const durations = selectedModel.supportedDurations?.length ? selectedModel.supportedDurations : [5];
           const minuteMatch = trimmed.match(/\b(\d{1,3})\s*(?:minutes?|mins?)\b/i);
@@ -1396,25 +1417,23 @@ export default function Home() {
           } else if (requestedDuration !== null && requestedDuration > 30) {
             videoReply = "I recognised your long-form video request. The final video can be assembled up to 10 minutes, but this chat flow currently generates one short clip at a time. Use Video Studio to generate clips and assemble them; automatic script-to-scenes generation is not enabled yet. No job was submitted."; 
           } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
-            videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
+            videoReply = "That video duration is not currently supported. Please choose a supported duration.";
           } else if (estimate === null) {
-            videoReply = "I recognised your video request, but this model does not publish a safe matching price for video with audio at the selected duration and resolution. I did not submit a silent video or reserve any budget.";
-          } else if (!window.confirm(`Generate this video with Seedance 2.0 Mini?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
-            videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
+            videoReply = "J.A.R.V.I.S cannot confirm a safe price for those video settings yet. Nothing was submitted.";
           } else {
-            const result = await videoGenerate.mutateAsync({
-              model: selectedModel.id,
-              prompt: trimmed,
-              duration,
-              aspectRatio,
-              resolution,
-              generateAudio,
-            });
-            jobId = result.jobId;
-            videoReply = `Your video request has been submitted to Seedance 2.0 Mini. Estimated maximum: ${result.estimatedUsd.toFixed(4)} USD. The video will appear here in this chat when it is ready.`;
+            const quote = await videoQuote.mutateAsync({ model: selectedModel.id, duration, resolution, generateAudio });
+            const costLine = quote.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + quote.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
+            const ownerLine = operator.role === "admin" && quote.estimatedUsd !== undefined ? "\n\nModel: " + quote.model + "\nEstimated maximum: " + quote.estimatedUsd.toFixed(4) + " USD" : "";
+            if (!window.confirm("Create your video with J.A.R.V.I.S?\n\nDuration: " + duration + " seconds\nResolution: " + resolution + "\nFormat: " + aspectRatio + "\n" + costLine + ownerLine + "\n\nContinue?")) {
+              videoReply = "Video generation cancelled. No video was submitted.";
+            } else {
+              const result = await videoGenerate.mutateAsync({ model: selectedModel.id, prompt: trimmed, duration, aspectRatio, resolution, generateAudio });
+              jobId = result.jobId;
+              videoReply = "Got it. J.A.R.V.I.S is creating your video.";
+            }
           }
         }
-        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(videoReply.includes("submitted to Seedance 2.0 Mini") && jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
+        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
         const updatedMessages = [...nextMessages.slice(0, -1), videoMessage].slice(-24);
         chatHistoryRef.current = updatedMessages;
         setChatHistory(updatedMessages);
@@ -1545,7 +1564,7 @@ export default function Home() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
       const failedMessages = isVideoRequest(trimmed)
-        ? [...nextMessages.slice(0, -1), { role: "assistant" as const, content: `Video was not submitted: ${message}. No video job was created and no provider budget was reserved.` }]
+        ? [...nextMessages.slice(0, -1), { role: "assistant" as const, content: "J.A.R.V.I.S could not submit this video. Please check your credits and try again. No video was created." }]
         : nextMessages.map((item, index) =>
           index === nextMessages.length - 1 && item.role === "user" ? { ...item, delivery: "failed" as const } : item
         );
@@ -1689,7 +1708,7 @@ export default function Home() {
           </div>
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{cleanVideoText(chatMessageText(message.content))}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
           {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running")).slice(0, 1).map(task => {
             const campaign = parseLeadCampaignDetail(task.detail);
             if (!campaign) return null;
@@ -1826,10 +1845,10 @@ export default function Home() {
     <section className="workspace-page">
       <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
       <VideoStudioPanel onNotice={flash} />
-      <PaidVideoGenerationPanel onNotice={flash} />
+      <PaidVideoGenerationPanel onNotice={flash} isOwner={auth.user?.role === "admin"} />
       <div className="surface-panel table-panel">
         <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
-        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId, videoStartedAt: Date.now() }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
+        {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{auth.user?.role === "admin" ? (job.model ?? "Video model") : "J.A.R.V.I.S video"}</strong><span>{auth.user?.role === "admin" && job.estimatedUsd != null ? "Estimated provider cost $" + job.estimatedUsd.toFixed(4) : "Saved generation"}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId, videoStartedAt: Date.now() }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
       </div>
     </section>
   );
