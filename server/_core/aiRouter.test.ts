@@ -50,6 +50,12 @@ describe("J.A.R.V.I.S task-aware brain routing", () => {
     });
   });
 
+  it("routes image attachments to the configured vision-capable orchestrator model", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "openrouter-test-key");
+    vi.stubEnv("JARVIS_MODEL_ORCHESTRATOR", "openai/gpt-4.1-mini");
+    const selection = selectJarvisBrain("auto", [{ role: "user", content: [{ type: "text", text: "What is in this picture?" }, { type: "image_url", image_url: { url: "https://example.test/photo.jpg" } }] }]);
+    expect(selection).toMatchObject({ brain: "orchestrator", model: "openai/gpt-4.1-mini" });
+  });
   it("routes explicit multi-step reasoning to the orchestrator brain", () => {
     expect(classifyJarvisTask([
       { role: "user", content: "Prove this theorem and work through every step." },

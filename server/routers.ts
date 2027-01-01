@@ -49,25 +49,103 @@ export function estimateOpenRouterVideoCost(
   return estimate;
 }
 
-async function transcribeOpenRouterAudio(_dataUrl: string, _userId: number): Promise<string> {
-  throw new TRPCError({
-    code: "PRECONDITION_FAILED",
-    message: "Audio transcription remains paused until duration-based provider pricing and customer-wallet reservation/settlement are implemented. The readiness flag cannot bypass this billing gate.",
-  });
+const MAX_ANALYSIS_FILE_BYTES = 2.5 * 1024 * 1024;
+const MAX_PDF_PAGES = 10;
+const MAX_AUDIO_MINUTES = 30;
+const PDF_OCR_RESERVATION_USD = 0.05;
+const AUDIO_TRANSCRIPTION_RESERVATION_USD = 0.15;
+
+async function downloadOwnedMedia(storageKey: string, userId: number): Promise<Buffer> {
+  if (!storageKey.startsWith("users/" + userId + "/media/") || storageKey.includes("..")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "This attachment does not belong to your account." });
+  }
+  const signedUrl = await storageGetSignedUrl(storageKey);
+  const response = await fetch(signedUrl, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: "J.A.R.V.I.S could not retrieve this private attachment. Please upload it again." });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_ANALYSIS_FILE_BYTES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "This attachment exceeds the safe reading limit. Use a smaller file (2.5 MiB maximum)." });
+  return bytes;
+}
+
+function openAiErrorMessage(payload: any, fallback: string) {
+  const message = payload?.error?.message;
+  return typeof message === "string" ? message.slice(0, 240) : fallback;
+}
+
+async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: number): Promise<string> {
+  if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF reading is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can read PDFs." });
+  const bytes = await downloadOwnedMedia(storageKey, userId);
+  if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") throw new TRPCError({ code: "BAD_REQUEST", message: "This file is not a valid PDF. Please upload a readable PDF." });
+  const pageCount = (bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
+  if (pageCount > MAX_PDF_PAGES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "This PDF has more than " + MAX_PDF_PAGES + " pages. Split it into smaller files and try again." });
+  if (!pageCount) throw new TRPCError({ code: "BAD_REQUEST", message: "J.A.R.V.I.S could not safely count this PDF pages. Export it again as a standard PDF and retry." });
+  const reservation = await reserveProviderSpendAmount({ userId, model: "gpt-6-luna-pdf-ocr", amountUsd: PDF_OCR_RESERVATION_USD, provider: "openai-pdf-ocr" });
+  let actualUsd = reservation.reservedUsd;
+  let status: "succeeded" | "failed" = "failed";
+  let totalTokens = 0;
+  try {
+    const response = await fetch(ENV.openAiBaseUrl + "/responses", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + ENV.openAiApiKey, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(90_000),
+      body: JSON.stringify({
+        model: "gpt-6-luna", store: false, max_output_tokens: 1200,
+        input: [{ role: "user", content: [
+          { type: "input_text", text: "Read this PDF, including scanned pages using OCR. Return a faithful, concise extraction of its important text, headings, dates, names, numbers and tables. Do not guess unreadable text; mark it [unreadable]." },
+          { type: "input_file", filename: fileName.slice(0, 120), file_data: "data:application/pdf;base64," + bytes.toString("base64"), detail: "low" }
+        ] }]
+      })
+    });
+    const payload = await response.json().catch(() => ({})) as any;
+    if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: openAiErrorMessage(payload, "The PDF reader could not process this file. Try exporting it again or upload a clearer scan.") });
+    const output = typeof payload.output_text === "string" ? payload.output_text : (payload.output ?? []).flatMap((item: any) => item.content ?? []).filter((item: any) => item.type === "output_text").map((item: any) => item.text).join("\\n");
+    if (!output.trim()) throw new TRPCError({ code: "BAD_GATEWAY", message: "J.A.R.V.I.S could not extract readable text from this PDF. Try a clearer scan or a smaller file." });
+    const usage = payload.usage ?? {};
+    totalTokens = Number(usage.input_tokens ?? 0) + Number(usage.output_tokens ?? 0);
+    actualUsd = Number(usage.input_tokens ?? 0) * 0.10 / 1000000 + Number(usage.output_tokens ?? 0) * 0.50 / 1000000;
+    status = "succeeded";
+    return output.slice(0, 18000);
+  } finally { await settleProviderSpend(reservation.id, actualUsd, status, totalTokens); }
+}
+
+async function transcribeOpenRouterAudio(storageKey: string, fileName: string, userId: number): Promise<string> {
+  if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Voice transcription is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can transcribe voice notes." });
+  const bytes = await downloadOwnedMedia(storageKey, userId);
+  const reservation = await reserveProviderSpendAmount({ userId, model: "gpt-transcribe", amountUsd: AUDIO_TRANSCRIPTION_RESERVATION_USD, provider: "openai-transcription" });
+  let actualUsd = reservation.reservedUsd;
+  let status: "succeeded" | "failed" = "failed";
+  try {
+    const form = new FormData();
+    form.append("model", "gpt-transcribe");
+    form.append("response_format", "json");
+    const audioBuffer = new ArrayBuffer(bytes.length);
+    new Uint8Array(audioBuffer).set(bytes);
+    form.append("file", new Blob([audioBuffer]), fileName.slice(0, 120));
+    const response = await fetch(ENV.openAiBaseUrl + "/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + ENV.openAiApiKey }, body: form, signal: AbortSignal.timeout(90_000) });
+    const payload = await response.json().catch(() => ({})) as any;
+    if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: openAiErrorMessage(payload, "J.A.R.V.I.S could not transcribe this recording. Try a supported audio format or a clearer recording.") });
+    const transcript = typeof payload.text === "string" ? payload.text.trim() : "";
+    if (!transcript) throw new TRPCError({ code: "BAD_GATEWAY", message: "No speech could be recognized in this recording. Try a clearer voice note." });
+    const seconds = Number(payload.duration ?? payload.usage?.seconds ?? payload.usage?.duration_seconds ?? 0);
+    if (seconds > MAX_AUDIO_MINUTES * 60) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "This recording is longer than " + MAX_AUDIO_MINUTES + " minutes. Trim it and upload again." });
+    if (seconds > 0) actualUsd = seconds / 60 * 0.0045;
+    status = "succeeded";
+    return transcript.slice(0, 12000);
+  } finally { await settleProviderSpend(reservation.id, actualUsd, status); }
 }
 const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
   z.object({
     type: z.literal("image_url"),
-    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional() }),
+    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("file_url"),
-    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
+    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("video_url"),
-    video_url: z.object({ url: z.string().min(1).max(16_000_000) }),
+    video_url: z.object({ url: z.string().min(1).max(16_000_000), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
 ]);
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
@@ -88,7 +166,7 @@ export const appRouter = router({
         const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-120) || "upload";
         const stored = await storagePut(`users/${ctx.user.id}/media/${randomUUID()}-${safeName}`, buffer, input.contentType);
         const downloadUrl = await storageGetSignedUrl(stored.key);
-        return { fileName: input.fileName, contentType: input.contentType, size: buffer.length, url: downloadUrl };
+        return { fileName: input.fileName, contentType: input.contentType, size: buffer.length, url: downloadUrl, storageKey: stored.key };
       }),
   }),
   leadCampaigns: router({
@@ -120,14 +198,34 @@ export const appRouter = router({
   }),
 
   chats: router({
-    list: protectedProcedure.query(({ ctx }) => listChatSessions(ctx.user.id)),
+    list: protectedProcedure.query(async ({ ctx }) => {
+    const sessions = await listChatSessions(ctx.user.id);
+    return Promise.all(sessions.map(async session => ({
+      ...session,
+      messages: await Promise.all((session.messages as Array<Record<string, unknown>>).map(async message => {
+        if (!Array.isArray(message.content)) return message;
+        const content = await Promise.all(message.content.map(async part => {
+          if (!part || typeof part !== "object") return part;
+          const item = part as Record<string, any>;
+          const storageKey = item.type === "image_url" ? item.image_url?.storageKey : item.type === "video_url" ? item.video_url?.storageKey : item.type === "file_url" ? item.file_url?.storageKey : undefined;
+          if (typeof storageKey !== "string" || !storageKey.startsWith("users/" + ctx.user.id + "/media/")) return part;
+          const url = await storageGetSignedUrl(storageKey);
+          if (item.type === "image_url") return { ...item, image_url: { ...item.image_url, url } };
+          if (item.type === "video_url") return { ...item, video_url: { ...item.video_url, url } };
+          if (item.type === "file_url") return { ...item, file_url: { ...item.file_url, url } };
+          return part;
+        }));
+        return { ...message, content };
+      })),
+    })));
+  }),
     save: protectedProcedure
       .input(z.object({
         id: z.string().min(1).max(96),
         title: z.string().trim().min(1).max(191),
         messages: z.array(z.object({
           role: z.enum(["user", "assistant", "system"]),
-          content: z.string().max(20000),
+          content: z.union([z.string().max(20000), chatContentPart.array().min(1).max(9)]),
           videoJobId: z.string().trim().min(6).max(191).optional(),
           videoStartedAt: z.number().int().nonnegative().optional(),
           videoSubmitting: z.boolean().optional(),
@@ -224,10 +322,20 @@ export const appRouter = router({
         const preparedMessages = await Promise.all(input.messages.map(async (message, messageIndex) => {
           if (message.role !== "user" || typeof message.content === "string") return message;
           const parts = await Promise.all(message.content.map(async part => {
-            if (part.type !== "file_url" || !part.file_url.mime_type?.toLowerCase().startsWith("audio/")) return part;
-            if (messageIndex !== latestInputUserIndex) return { type: "text" as const, text: "[Earlier audio attachment was processed in a previous turn.]" };
-            const transcript = await transcribeOpenRouterAudio(part.file_url.url, ctx.user.id);
-            return { type: "text" as const, text: "[Audio transcript: " + transcript + "]" };
+            if (part.type !== "file_url") return part;
+            if (messageIndex !== latestInputUserIndex) return { type: "text" as const, text: "[Earlier attachment is available in chat history.]" };
+            const mime = (part.file_url.mime_type ?? "").toLowerCase();
+            const storageKey = part.file_url.storageKey;
+            if (!storageKey) return { type: "text" as const, text: "[Attachment could not be read: its private storage reference is missing. Please upload it again.]" };
+            if (mime === "application/pdf") {
+              const extracted = await readPdfWithOpenAI(storageKey, part.file_url.fileName ?? "document.pdf", ctx.user.id);
+              return { type: "text" as const, text: "[PDF content extracted by J.A.R.V.I.S (including OCR where needed):\\n" + extracted + "\\nEnd of PDF content.]" };
+            }
+            if (mime.startsWith("audio/")) {
+              const transcript = await transcribeOpenRouterAudio(storageKey, part.file_url.fileName ?? "voice-note.webm", ctx.user.id);
+              return { type: "text" as const, text: "[Voice-note transcript: " + transcript + "]" };
+            }
+            return { type: "text" as const, text: "[Attachment saved, but this file type is not supported for AI reading. J.A.R.V.I.S can preview it only.]" };
           }));
           return { ...message, content: parts };
         }));

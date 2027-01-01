@@ -115,14 +115,14 @@ type Connection = {
 
 type ChatContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } }
-  | { type: "file_url"; file_url: { url: string; mime_type?: string } }
-  | { type: "video_url"; video_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high"; storageKey?: string; fileName?: string; size?: number } }
+  | { type: "file_url"; file_url: { url: string; mime_type?: string; storageKey?: string; fileName?: string; size?: number } }
+  | { type: "video_url"; video_url: { url: string; storageKey?: string; fileName?: string; size?: number } };
 type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPart[]; delivery?: "failed"; videoJobId?: string; videoStartedAt?: number; videoSubmitting?: boolean };
 type ChatProgressStep = { id: string; title: string; status: "running" | "completed" | "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
-type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string };
+type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string; storageKey?: string; file?: File; uploadStatus?: "uploading" | "ready" | "failed"; uploadProgress?: number; uploadError?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
 type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
@@ -833,6 +833,7 @@ export default function Home() {
   const [voiceCallMode, setVoiceCallMode] = useState(false);
   const [recordingVoiceNote, setRecordingVoiceNote] = useState(false);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDetail, setNewTaskDetail] = useState("");
@@ -904,7 +905,7 @@ export default function Home() {
         setChatHistory((active.messages as ChatMessage[]).map(cleanSavedChatMessage));
       }
     } else {
-      for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
+      for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived: Boolean(session.archived) });
     }
   }, [auth.user, chatSessionsQuery.isFetched, chatSessionsQuery.data]);
 
@@ -1130,7 +1131,7 @@ export default function Home() {
     setChatError("");
     chatHistoryRef.current = session.messages;
     setChatHistory(session.messages);
-    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
+    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived: Boolean(session.archived) });
     flash("Chat restored", session.title);
   };
 
@@ -1140,7 +1141,7 @@ export default function Home() {
     const nextSessions = chatSessions.map(item => item.id === session.id ? { ...item, archived, updatedAt: Date.now() } : item);
     setChatSessions(nextSessions);
     window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
-    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived });
+    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived });
     if (session.id === currentChatId) {
       const nextActive = nextSessions.filter(item => !item.archived).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (nextActive) openChat(nextActive);
@@ -1198,100 +1199,71 @@ export default function Home() {
     workflowTaskUpdate.mutate({ id: Number(task.id), status, progress: status === "completed" ? 100 : task.progress });
   };
 
+  const uploadAttachment = async (attachment: LocalAttachment) => {
+    if (!attachment.file) return;
+    const file = attachment.file;
+    setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, uploadStatus: "uploading", uploadProgress: 15, uploadError: undefined } : item));
+    try {
+      const dataUrl = await readBlobAsDataUrl(file);
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, dataUrl, uploadProgress: 45 } : item));
+      const mimeType = attachment.type;
+      const allowedMime = mimeType.startsWith("image/") ? (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mimeType) ? mimeType : "image/jpeg") : mimeType === "application/pdf" ? mimeType : mimeType.startsWith("audio/") ? (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav"].includes(mimeType) ? mimeType : "audio/webm") : mimeType.startsWith("video/") ? (["video/mp4", "video/webm", "video/quicktime"].includes(mimeType) ? mimeType : "video/mp4") : "application/pdf";
+      const uploaded = await mediaUpload.mutateAsync({ fileName: file.name, contentType: allowedMime as "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf" | "audio/webm" | "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/wav" | "video/mp4" | "video/webm" | "video/quicktime", dataBase64: dataUrl.split(",")[1] ?? "" });
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, dataUrl: uploaded.url, storageKey: uploaded.storageKey, uploadStatus: "ready", uploadProgress: 100, uploadError: undefined } : item));
+    } catch {
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, uploadStatus: "failed", uploadProgress: 0, uploadError: "Upload failed. Check your connection and retry." } : item));
+    }
+  };
+  const retryAttachment = (id: string) => { const item = attachments.find(attachment => attachment.id === id); if (item) void uploadAttachment(item); };
+
   const handleAttachmentSelection = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
-    const acceptedFiles: File[] = [];
-    const availableSlots = Math.max(0, 5 - attachments.length);
-    let remainingOfficeBytes = Math.max(0, OFFICE_MAX_BYTES - attachments.filter(file => file.textContent !== undefined).reduce((total, file) => total + file.size, 0));
-    let remainingMediaBytes = Math.max(0, MEDIA_MAX_BYTES - attachments.filter(file => file.textContent === undefined).reduce((total, file) => total + file.size, 0));
-    let rejectedCount = Math.max(0, files.length - availableSlots);
-    for (const file of files.slice(0, availableSlots)) {
+    const accepted = files.slice(0, Math.max(0, 5 - attachments.length));
+    const staged: LocalAttachment[] = [];
+    let remainingMediaBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.filter(item => item.textContent === undefined).reduce((sum, item) => sum + item.size, 0));
+    for (const file of accepted) {
       const officeFile = isOfficeDocumentFile(file);
-      const textFile = isTextDocumentFile(file);
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || textFile || officeFile;
-      const sizeAllowed = officeFile ? file.size <= OFFICE_MAX_BYTES && file.size <= remainingOfficeBytes : file.size <= MEDIA_MAX_BYTES && file.size <= remainingMediaBytes;
-      if (!supportedType || !sizeAllowed) { rejectedCount += 1; continue; }
-      acceptedFiles.push(file);
-      if (officeFile || textFile) remainingOfficeBytes -= file.size; else remainingMediaBytes -= file.size;
-    }
-    try {
-      const nextAttachments = await Promise.all(acceptedFiles.map(async file => {
-        const officeFile = isOfficeDocumentFile(file);
-        const textDocument = isTextDocumentFile(file) || officeFile;
+      const textDocument = isTextDocumentFile(file) || officeFile;
+      const mediaType = file.type || (officeFile ? officeMimeType(file.name) : "application/octet-stream");
+      const supported = mediaType.startsWith("image/") || mediaType === "application/pdf" || mediaType.startsWith("audio/") || mediaType.startsWith("video/") || textDocument;
+      if (!supported || file.size > (textDocument ? OFFICE_MAX_BYTES : MAX_ATTACHMENT_BYTES) || (!textDocument && file.size > remainingMediaBytes)) continue;
+      if (!textDocument) remainingMediaBytes -= file.size;
+      try {
         const rawText = officeFile ? await extractOfficeText(file) : textDocument ? await file.text() : undefined;
-        const mimeType = officeFile ? officeMimeType(file.name) : file.type || "application/octet-stream";
-        const localDataUrl = textDocument ? "" : await readBlobAsDataUrl(file);
-        let storedUrl = localDataUrl;
-        if (!textDocument) {
-          const allowedMime = mimeType.startsWith("image/") ? (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mimeType) ? mimeType : "image/jpeg")
-            : mimeType === "application/pdf" ? mimeType
-            : mimeType.startsWith("audio/") ? (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav"].includes(mimeType) ? mimeType : "audio/webm")
-            : mimeType.startsWith("video/") ? (["video/mp4", "video/webm", "video/quicktime"].includes(mimeType) ? mimeType : "video/mp4")
-            : "application/pdf";
-          const uploaded = await mediaUpload.mutateAsync({ fileName: file.name, contentType: allowedMime as "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf" | "audio/webm" | "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/wav" | "video/mp4" | "video/webm" | "video/quicktime", dataBase64: localDataUrl.split(",")[1] ?? "" });
-          storedUrl = uploaded.url;
-        }
-        return {
-          id: file.name + "-" + file.lastModified,
-          name: file.name,
-          type: mimeType,
-          size: file.size,
-          dataUrl: storedUrl,
-          textContent: rawText?.slice(0, 20_000),
-          textTruncated: rawText !== undefined && rawText.length > 20_000,
-          previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
-        };
-      }));
-      setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
-      if (nextAttachments.length) flash("Evidence staged", nextAttachments.length + " file(s) ready for J.A.R.V.I.S to inspect.");
-      if (rejectedCount) flash("Some files were skipped", "DOCX, XLSX and PPTX files can be up to 20 MiB. Other media and documents remain limited to 2.5 MiB total. " + rejectedCount + " file(s) were not staged.");
-    } catch (error) {
-      flash("Attachment failed", error instanceof Error ? error.message : "J.A.R.V.I.S could not read one of those files in this browser.");
+        staged.push({ id: typeof crypto.randomUUID === "function" ? crypto.randomUUID() : file.name + "-" + file.lastModified, name: file.name, type: mediaType, size: file.size, dataUrl: "", textContent: rawText?.slice(0, 20000), textTruncated: rawText !== undefined && rawText.length > 20000, previewUrl: file.type.startsWith("image/") || file.type.startsWith("video/") || file.type.startsWith("audio/") ? URL.createObjectURL(file) : undefined, file: textDocument ? undefined : file, uploadStatus: textDocument ? "ready" : "uploading", uploadProgress: textDocument ? 100 : 10 });
+      } catch { /* A malformed local document is skipped without discarding other files. */ }
     }
+    setAttachments(previous => [...previous, ...staged].slice(-5));
+    for (const item of staged) if (item.file) void uploadAttachment(item);
+    if (files.length > staged.length) flash("Some files were skipped", "Check file type, size and the five-attachment limit.");
     event.target.value = "";
   };
   const removeAttachment = (id: string) => setAttachments(previous => previous.filter(item => item.id !== id));
-
   const toggleVoiceNote = async () => {
-    if (recordingVoiceNote) {
-      mediaRecorderRef.current?.stop();
-      return;
-    }
-    if (!("MediaRecorder" in window) || !navigator.mediaDevices?.getUserMedia) {
-      flash("Voice notes unavailable", "This browser does not expose microphone recording.");
-      return;
-    }
+    if (recordingVoiceNote) { mediaRecorderRef.current?.stop(); return; }
+    if (!("MediaRecorder" in window) || !navigator.mediaDevices?.getUserMedia) { flash("Voice notes unavailable", "This browser does not expose microphone recording."); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       voiceNoteChunksRef.current = [];
       recorder.ondataavailable = event => { if (event.data.size) voiceNoteChunksRef.current.push(event.data); };
-      recorder.onstop = async () => {
+      recorder.onstop = () => {
         const blob = new Blob(voiceNoteChunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        if (blob.size <= MAX_ATTACHMENT_BYTES) {
-          const dataUrl = await readBlobAsDataUrl(blob);
-          if (attachments.length >= 5 || attachments.filter(item => item.textContent === undefined).reduce((total, item) => total + item.size, 0) + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-            flash("Attachment limit reached", "Remove a media attachment first; media files together must fit within 2.5 MiB.");
-            return;
-          }
-          const uploaded = await mediaUpload.mutateAsync({ fileName: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, contentType: "audio/webm", dataBase64: dataUrl.split(",")[1] ?? "" });
-          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: uploaded.fileName, type: blob.type, size: blob.size, dataUrl: uploaded.url, previewUrl: URL.createObjectURL(blob) }]);
-          flash("Voice note staged", "Attach it to a command when you are ready.");
-        } else {
-          flash("Voice note too large", "Keep voice notes under 2.5 MiB so J.A.R.V.I.S can inspect them.");
-        }
         stream.getTracks().forEach(track => track.stop());
         setRecordingVoiceNote(false);
+        if (blob.size > MAX_ATTACHMENT_BYTES || attachments.length >= 5) { flash("Voice note not added", "Keep recordings under 2.5 MiB and within the five-file limit."); return; }
+        const file = new File([blob], "voice-note-" + Date.now() + ".webm", { type: "audio/webm" });
+        const item: LocalAttachment = { id: "voice-" + Date.now(), name: file.name, type: file.type, size: file.size, dataUrl: "", previewUrl: URL.createObjectURL(blob), file, uploadStatus: "uploading", uploadProgress: 10 };
+        setAttachments(previous => [...previous, item]);
+        void uploadAttachment(item);
+        flash("Voice note staged", "Your recording is uploading and will be ready to send shortly.");
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
       setRecordingVoiceNote(true);
       flash("Recording voice note", "Speak naturally, then press Voice note again to stop.");
-    } catch {
-      flash("Microphone permission required", "Allow microphone access to record a voice note.");
-    }
+    } catch { flash("Microphone permission required", "Allow microphone access to record a voice note."); }
   };
-
   const toggleVoiceCall = () => {
     if (!voiceSupported) {
       flash("Voice call unavailable", "Use a browser with Speech Recognition support and allow microphone access.");
@@ -1345,14 +1317,15 @@ export default function Home() {
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.textContent !== undefined
     ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 20,000 characters.]" : ""}` }
     : attachment.type.startsWith("image/")
-    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
+    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto", storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } }
     : attachment.type.startsWith("video/")
-      ? { type: "video_url", video_url: { url: attachment.dataUrl } }
-      : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type } };
+      ? { type: "video_url", video_url: { url: attachment.dataUrl, storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } }
+      : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type, storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } };
 
   const submitText = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = text.trim() || (attachments.length ? "Please inspect the attached files." : "");
     if (!trimmed || processingRef.current) return;
+    if (attachments.some(item => item.uploadStatus !== "ready")) { setChatError("Finish or retry each attachment upload before sending."); return; }
     // Some mobile webviews do not expose crypto.randomUUID even when the app is otherwise usable.
     // Keep request creation inside a safe fallback so a tap can never fail before the send UI is updated.
     const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -1471,13 +1444,17 @@ export default function Home() {
           role: message.role,
           content: typeof message.content === "string"
             ? message.content.trim().slice(0, 6000)
-            : message.content.map(part => part.type === "text"
-              ? { ...part, text: part.text.trim().slice(0, 6000) }
-              : part),
+            : message.content.map((part): ChatContentPart => {
+              if (part.type === "text") return { ...part, text: part.text.trim().slice(0, 6000) };
+              if (part.type === "image_url") return { type: "image_url", image_url: { url: part.image_url.url, detail: part.image_url.detail } };
+              if (part.type === "file_url" && (part.file_url.mime_type === "application/pdf" || part.file_url.mime_type?.startsWith("audio/"))) return { type: "file_url", file_url: { url: part.file_url.url, mime_type: part.file_url.mime_type, storageKey: part.file_url.storageKey, fileName: part.file_url.fileName, size: part.file_url.size } };
+              const fileName = part.type === "video_url" ? part.video_url.fileName ?? "video" : part.file_url.fileName ?? "file";
+              return { type: "text", text: "[Attachment saved: " + fileName + ". J.A.R.V.I.S can preview this file, but cannot analyze this format.]" };
+            }),
         }))
         .filter(message => typeof message.content === "string"
           ? Boolean(message.content)
-          : message.content.some(part => part.type === "text" && part.text.trim()))
+          : message.content.some(part => part.type !== "text" || Boolean(part.text.trim())))
         .slice(-24)
         .map(message => ({ role: message.role, content: message.content }));
       const canStream = submittedAttachments.length === 0;
@@ -1585,7 +1562,7 @@ export default function Home() {
       chatHistoryRef.current = failedMessages;
       setChatHistory(failedMessages);
       // Keep ordinary failed messages retryable; video errors get an explicit in-chat reason.
-      setAttachments(current => current === submittedAttachments ? [] : current);
+      setCommand(trimmed);
       setChatStatus(null);
       setChatSteps([]);
       setChatError(isVideoRequest(trimmed) ? "" : `Message was not delivered: ${message}`);
@@ -1602,7 +1579,7 @@ export default function Home() {
         const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
         const persistedMessages = chatHistoryRef.current
           .filter(message => message.role !== "assistant" || chatMessageText(message.content).trim())
-          .map(message => ({ role: message.role, content: chatMessageText(message.content) }));
+          .map(message => ({ role: message.role, content: message.content }));
         chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
       }
       const pendingActivityLogs = pendingActivityLogsRef.current.splice(0);
@@ -1721,7 +1698,7 @@ export default function Home() {
           </div>
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{cleanVideoText(chatMessageText(message.content))}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{cleanVideoText(chatMessageText(message.content))}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.filter(part => part.type !== "text").map((part, mediaIndex) => { const meta = part.type === "image_url" ? part.image_url : part.type === "video_url" ? part.video_url : part.file_url; const fileName = meta.fileName || "Attachment"; const fileSize = meta.size ? (meta.size / 1024).toFixed(0) + " KB" : ""; if (part.type === "image_url") return <button type="button" className="chat-image-attachment" key={mediaIndex} onClick={() => setLightboxUrl(part.image_url.url)}><img src={part.image_url.url} alt={fileName} /></button>; if (part.type === "video_url") return <div className="chat-media-attachment" key={mediaIndex}><video controls preload="metadata" src={part.video_url.url} /><span>{fileName} · {fileSize}</span></div>; if (part.file_url.mime_type?.startsWith("audio/")) return <div className="chat-media-attachment" key={mediaIndex}><audio controls preload="metadata" src={part.file_url.url} /><span>{fileName} · {fileSize}</span></div>; return <a className="chat-pdf-attachment" key={mediaIndex} href={part.file_url.url} target="_blank" rel="noreferrer"><span>PDF</span><strong>{fileName}</strong><small>{fileSize} · Open document</small></a>; })}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
           {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running")).slice(0, 1).map(task => {
             const campaign = parseLeadCampaignDetail(task.detail);
             if (!campaign) return null;
@@ -1739,9 +1716,10 @@ export default function Home() {
           })}
           {processing && chatStatus !== null && <div className="ai-message assistant"><div className="ai-avatar">J</div><div className="ai-bubble thinking-bubble"><span>J.A.R.V.I.S · {chatStatus === "working" ? "WORKING…" : "THINKING…"}</span>{chatSteps.length > 0 && <ul className="chat-progress-steps">{chatSteps.map(step => <li key={step.id} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "failed" ? "!" : "•"}</span>{step.title}</li>)}</ul>}{chatStatus !== null && <p><i /><i /><i /></p>}</div></div>}
         </div>
+        {lightboxUrl && <div className="chat-image-lightbox" role="dialog" aria-modal="true" onClick={() => setLightboxUrl(null)}><button type="button" aria-label="Close image preview" onClick={() => setLightboxUrl(null)}><X size={20} /></button><img src={lightboxUrl} alt="Attachment preview" /></div>}
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
         <div className="ai-composer jarvis-full-chat-composer">
-          <div className="ai-attachments">{attachments.length ? attachments.map(item => <div className="attachment-chip" key={item.id}>{item.previewUrl ? <img src={item.previewUrl} alt="" /> : <Upload size={13} />}<span>{item.name}</span><button onClick={() => removeAttachment(item.id)} aria-label={`Remove ${item.name}`}><X size={12} /></button></div>) : null}</div>
+          <div className="ai-attachments">{attachments.map(item => <div className="attachment-chip" key={item.id}>{item.type.startsWith("image/") && item.previewUrl ? <img src={item.previewUrl} alt="" /> : item.type.startsWith("video/") ? <Video size={16} /> : item.type.startsWith("audio/") ? <Headphones size={16} /> : <Upload size={13} />}<span className="attachment-chip-main"><b>{item.name}</b><small>{item.uploadStatus === "uploading" ? "Uploading " + (item.uploadProgress ?? 0) + "%" : item.uploadStatus === "failed" ? item.uploadError : item.textContent !== undefined || item.type.startsWith("image/") ? "Ready for J.A.R.V.I.S" : "Saved · preview only"}</small>{item.uploadStatus === "uploading" && <i className="attachment-progress"><i style={{ width: (item.uploadProgress ?? 0) + "%" }} /></i>}</span>{item.uploadStatus === "failed" && <button type="button" onClick={() => retryAttachment(item.id)}>Retry</button>}<button type="button" onClick={() => removeAttachment(item.id)} aria-label={"Remove " + item.name}><X size={12} /></button></div>)}</div>
           <div className="ai-input-row">
             <button className="secondary-action" onClick={() => attachmentInputRef.current?.click()} aria-label="Attach file"><Paperclip size={16} /></button>
             <input ref={chatInputRef} value={command} onChange={event => setCommand(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submitCommand(); } }} placeholder="Message J.A.R.V.I.S..." aria-label="Message J.A.R.V.I.S" />
