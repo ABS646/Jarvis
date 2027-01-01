@@ -583,7 +583,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
     <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
     <div className="video-options">
-      <label className="profile-field"><span>Model</span><strong>Seedance 2.0 Mini · fixed</strong></label>
+      <label className="profile-field"><span>Model</span><strong>J.A.R.V.I.S video engine</strong></label>
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -711,6 +711,7 @@ export default function Home() {
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const videoGenerate = trpc.video.generate.useMutation();
+  const videoQuote = trpc.video.quote.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
@@ -1399,7 +1400,7 @@ export default function Home() {
             videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
           } else if (estimate === null) {
             videoReply = "I recognised your video request, but this model does not publish a safe matching price for video with audio at the selected duration and resolution. I did not submit a silent video or reserve any budget.";
-          } else if (!window.confirm(`Generate this video with Seedance 2.0 Mini?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
+          } else if (!window.confirm(`Create your video with J.A.R.V.I.S?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
             videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
           } else {
             const result = await videoGenerate.mutateAsync({
@@ -1411,10 +1412,10 @@ export default function Home() {
               generateAudio,
             });
             jobId = result.jobId;
-            videoReply = `Your video request has been submitted to Seedance 2.0 Mini. Estimated maximum: ${result.estimatedUsd.toFixed(4)} USD. The video will appear here in this chat when it is ready.`;
+            videoReply = "Got it. J.A.R.V.I.S is creating your video.";
           }
         }
-        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(videoReply.includes("submitted to Seedance 2.0 Mini") && jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
+        const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
         const updatedMessages = [...nextMessages.slice(0, -1), videoMessage].slice(-24);
         chatHistoryRef.current = updatedMessages;
         setChatHistory(updatedMessages);
