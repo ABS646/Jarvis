@@ -905,7 +905,7 @@ export default function Home() {
         setChatHistory((active.messages as ChatMessage[]).map(cleanSavedChatMessage));
       }
     } else {
-      for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
+      for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived: Boolean(session.archived) });
     }
   }, [auth.user, chatSessionsQuery.isFetched, chatSessionsQuery.data]);
 
@@ -1131,7 +1131,7 @@ export default function Home() {
     setChatError("");
     chatHistoryRef.current = session.messages;
     setChatHistory(session.messages);
-    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
+    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived: Boolean(session.archived) });
     flash("Chat restored", session.title);
   };
 
@@ -1141,7 +1141,7 @@ export default function Home() {
     const nextSessions = chatSessions.map(item => item.id === session.id ? { ...item, archived, updatedAt: Date.now() } : item);
     setChatSessions(nextSessions);
     window.localStorage.setItem("jarvis-chat-sessions", JSON.stringify(nextSessions));
-    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived });
+    if (auth.user) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages, archived });
     if (session.id === currentChatId) {
       const nextActive = nextSessions.filter(item => !item.archived).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (nextActive) openChat(nextActive);
@@ -1588,7 +1588,7 @@ export default function Home() {
         const title = existingSession?.title === "New command session" || !existingSession ? firstUserMessage.slice(0, 46) : existingSession.title;
         const persistedMessages = chatHistoryRef.current
           .filter(message => message.role !== "assistant" || chatMessageText(message.content).trim())
-          .map(message => ({ role: message.role, content: chatMessageText(message.content) }));
+          .map(message => ({ role: message.role, content: message.content }));
         chatSessionSave.mutate({ id: currentChatId, title, messages: persistedMessages, archived: Boolean(existingSession?.archived) });
       }
       const pendingActivityLogs = pendingActivityLogsRef.current.splice(0);
