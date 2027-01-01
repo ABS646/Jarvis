@@ -8,8 +8,8 @@ import { processOwnerGmailInbox } from "./gmail-auto-replies";
 import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunter/chat-discovery";
 import { isCampaignStopped } from "./lead-hunter/campaigns";
 
-// Two at a time, started 1.1s apart, to stay polite to the free OpenStreetMap services.
-const MARKETS_PER_BATCH = 2;
+// One city per invocation keeps the work below Vercel's function deadline.
+const MARKETS_PER_BATCH = 1;
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -63,7 +63,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify(result));
       return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result };
     } else if (job.kind === "lead_hunter_campaign") {
-      const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
+      const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; lastError?: string | null; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
       // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
       // before any discovery call so legacy payloads cannot continue past 100.
@@ -113,13 +113,13 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         }),
       });
       const quota = Math.min(75, Math.floor(campaign.remaining / batchMarkets.length));
-      const settled = await Promise.allSettled(batchMarkets.map(async (item, index) => {
-        if (index) await new Promise(resolve => setTimeout(resolve, index * 1100));
-        return discoverRestaurantLeads(job.userId, [item], quota);
-      }));
+      const settled = await Promise.allSettled(batchMarkets.map(item => discoverRestaurantLeads(job.userId, [item], quota)));
       const succeeded = settled.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-      // One failing city is skipped; if every city fails, the job is retried.
-      if (!succeeded.length) throw (settled[0] as PromiseRejectedResult).reason;
+      // A failed city is recorded and skipped. The campaign must continue to the next city.
+      const cityFailure = settled.find(result => result.status === "rejected");
+      const cityError = cityFailure?.status === "rejected"
+        ? (cityFailure.reason instanceof Error ? cityFailure.reason.message : "City discovery failed.").slice(0, 1000)
+        : null;
       const batch = {
         totalSaved: Math.min(campaign.remaining, succeeded.reduce((sum, result) => sum + result.totalSaved, 0)),
         leads: succeeded.flatMap(result => result.leads).slice(0, campaign.remaining),
@@ -154,7 +154,8 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await updateWorkflowTask(campaign.taskId, job.userId, {
         status: complete ? "completed" : "running",
         progress,
-        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, lastMarket: market, latestBatch: batch.markets[0], leads, status: complete ? "completed" : "running" }),
+        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
+        error: cityError,
       });
       if (complete) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ totalSaved, completedMarkets: nextIndex }));
