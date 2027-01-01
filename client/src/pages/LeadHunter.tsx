@@ -96,6 +96,10 @@ export default function LeadHunter() {
   const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: isAdmin, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
   const utils = trpc.useUtils();
   const leadAdvance = trpc.leadCampaigns.advance.useMutation();
+  const leadStop = trpc.leadCampaigns.stop.useMutation({
+    onSuccess: async () => { await campaignTasks.refetch(); window.alert("Lead Hunter stopped. No outreach was sent."); },
+    onError: error => window.alert(error.message),
+  });
   const advancingRef = useRef(false);
   const campaignTask = (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign" && ["pending", "running"].includes(task.status));
   const latestCampaignTask = campaignTask ?? (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign");
@@ -362,7 +366,7 @@ export default function LeadHunter() {
           {campaignDetail.lastError && <p role="alert" className="section-muted">Last city error: {campaignDetail.lastError}</p>}
           {(campaignDetail.leads ?? []).map(lead => <div key={lead.id} className="lead-campaign-chat-row"><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small><small>{lead.email ?? "No public email"} · {lead.phone ?? "No public phone"}</small><a href={lead.sourceUrl} target="_blank" rel="noreferrer">Open source record</a></div>)}
         </>}
-        {campaignTask && <span className="section-muted">The scheduled worker continues this search while the app is closed. One city is processed per worker job.</span>}
+        {campaignTask && <><span className="section-muted">The scheduled worker continues this search while the app is closed. One city is processed per worker job.</span><button className="secondary-action" disabled={leadStop.isPending} onClick={() => leadStop.mutate()}><Pause size={14}/> {leadStop.isPending ? "Stopping…" : "Stop search"}</button></>}
       </section>}
       <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
         <div className="panel-heading"><div><span className="section-eyebrow">JOB DIAGNOSTICS</span><h2 style={{ margin: 0 }}>Last errors</h2></div><button className="secondary-action" onClick={() => void diagnostics.refetch()}><RefreshCw size={14}/> Refresh</button></div>
