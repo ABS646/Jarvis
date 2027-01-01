@@ -108,6 +108,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
           completedMarkets: campaign.marketIndex,
           totalMarkets: campaign.markets.length,
           activeMarket: market,
+          lastUpdatedAt: new Date().toISOString(),
           leads: campaign.leads ?? [],
           status: "searching",
         }),
