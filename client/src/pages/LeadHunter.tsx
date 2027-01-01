@@ -344,13 +344,9 @@ export default function LeadHunter() {
           >
             <Search size={14} /> {startCampaign.isPending ? "Queueing…" : campaignTask ? "Search running…" : "Start 5-lead search"}
           </button>
-          {activeJob?.status === "paused" ? (
-            <button className="secondary-action" onClick={() => resumeDiscovery.mutate({ country, city, category })}>
-              <Play size={14} /> Resume
-            </button>
-          ) : (
-            <button className="secondary-action" onClick={() => pauseDiscovery.mutate({ country, city, category })}>
-              <Pause size={14} /> Pause
+          {activeJob?.status === "paused" && (
+            <button className="secondary-action" disabled={resumeDiscovery.isPending} onClick={() => resumeDiscovery.mutate({ country, city, category })}>
+              <Play size={14} /> Resume discovery
             </button>
           )}
         </div>
