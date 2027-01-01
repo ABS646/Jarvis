@@ -94,7 +94,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
         signal: AbortSignal.timeout(budget),
       });
       if (!response.ok) {
-        const detail = (await response.text()).replace(/\\s+/g, " ").trim().slice(0, 180);
+        const detail = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 180);
         lastError = new Error(`Overpass returned HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
         if (![403, 406, 429, 502, 503, 504].includes(response.status)) break;
         continue;
