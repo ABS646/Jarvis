@@ -355,18 +355,23 @@ export async function recoverStaleBackgroundJobs() {
     sql`${backgroundJobs.attempts} < 4`
   )).returning({ id: backgroundJobs.id });
 
-  // Exhausted internal jobs and ambiguous external webhooks require operator review.
-  await db.execute(sql`
-    UPDATE agent_runs SET status = 'failed',
-      error = 'Agent worker lease expired after the retry limit. Review the run before restarting it.',
-      completed_at = NOW(), updated_at = NOW()
-    WHERE id IN (
-      SELECT (payload::jsonb ->> 'runId')::integer FROM background_jobs
-      WHERE status = 'running' AND locked_at < ${cutoff}
-        AND kind = 'agent_run' AND attempts >= 4
-        AND payload::jsonb ? 'runId'
-    )
-  `);
+  // Exhausted agent runs require operator review. Keep this cleanup isolated:
+  // a legacy/missing agent_runs table must never block unrelated Lead Hunter jobs.
+  try {
+    await db.execute(sql`
+      UPDATE agent_runs SET status = 'failed',
+        error = 'Agent worker lease expired after the retry limit. Review the run before restarting it.',
+        completed_at = NOW(), updated_at = NOW()
+      WHERE id IN (
+        SELECT (payload::jsonb ->> 'runId')::integer FROM background_jobs
+        WHERE status = 'running' AND locked_at < ${cutoff}
+          AND kind = 'agent_run' AND attempts >= 4
+          AND payload::jsonb ? 'runId'
+      )
+    `);
+  } catch (error) {
+    console.warn("[Worker] Could not mark exhausted agent runs; continuing stale-job cleanup.", error instanceof Error ? error.message : String(error));
+  }
   await db.update(backgroundJobs).set({
     status: "failed",
     lockedAt: null,
