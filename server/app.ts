@@ -111,16 +111,15 @@ export function createApp(options: AppOptions = {}): Express {
       // Give the owner Lead Hunter exactly one city-sized worker invocation per
       // scheduled HTTP request. The next city remains queued for the next cron run.
       const configuredOwnerEmail = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
-      if (configuredOwnerEmail) {
-        const owner = (await listPlatformUsers(200)).find(user =>
-          user.role === "admin" && user.email?.trim().toLowerCase() === configuredOwnerEmail
-        );
-        if (owner) {
-          const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
-          if (leadHunterResult.status !== "idle") {
-            results.push(leadHunterResult);
-            processed += 1;
-          }
+      const platformAdmins = (await listPlatformUsers(200)).filter(user => user.role === "admin");
+      const owner = configuredOwnerEmail
+        ? platformAdmins.find(user => user.email?.trim().toLowerCase() === configuredOwnerEmail)
+        : platformAdmins.length === 1 ? platformAdmins[0] : undefined;
+      if (owner) {
+        const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
+        if (leadHunterResult.status !== "idle") {
+          results.push(leadHunterResult);
+          processed += 1;
         }
       }
       // Other background jobs can still run, but never consume a second city
