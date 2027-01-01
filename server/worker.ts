@@ -93,7 +93,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
-      const size = Math.max(1, Math.min(MARKETS_PER_BATCH, Math.floor(campaign.remaining / 5)));
+      const size = MARKETS_PER_BATCH;
       const batchMarkets = campaign.markets.slice(campaign.marketIndex, campaign.marketIndex + size);
       const market = batchMarkets[0];
       // Publish the active market before the network lookup so chat never leaves
@@ -129,22 +129,8 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
-      for (const lead of batch.leads ?? []) {
-        if (!lead.email) continue;
-        const arabic = /[\u0600-\u06FF]/.test(lead.name);
-        const subject = arabic ? "اقتراح لتطوير حضور نشاطكم على الإنترنت" : "A website and AI assistant idea for your restaurant";
-        const body = arabic
-          ? `مرحباً ${lead.name}،\n\nوجدنا نشاطكم ${lead.name} ضمن دليل الأعمال العام في ${lead.city}، ولم يظهر لنا موقع إلكتروني رسمي مرتبط به.\n\nنساعد المطاعم على إنشاء مواقع سريعة ومتوافقة مع الهواتف، ويمكن إضافة مساعد ذكاء اصطناعي للرد على أسئلة العملاء ومساعدتهم في معرفة الخدمات وساعات العمل.\n\nهل ترغبون في الاطلاع على تصور مختصر دون أي التزام؟\n\nمع التحية،\nفريق J.A.R.V.I.S`
-          : `Hello ${lead.name} team,\n\nI came across ${lead.name} in ${lead.city} while reviewing public business listings. I couldn't find an official website linked to the listing.\n\nWe help restaurants build fast, mobile-friendly websites and can add an AI assistant to answer common customer questions and help visitors find key information.\n\nWould you be open to seeing a short concept for your business? There is no obligation.\n\nRegards,\nJ.A.R.V.I.S team`;
-        await createApprovalRequest({
-          userId: job.userId,
-          action: "Approve Gmail outreach: " + lead.name.slice(0, 120),
-          detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.send_message", input: { to: lead.email, subject, body } }),
-          tag: "gmail_chat",
-          risk: "sensitive",
-          idempotencyKey: `lead-hunter-email:${campaign.taskId}:${lead.id}`,
-        });
-      }
+      // Stage 1 only discovers and saves prospects. Contact drafts are created
+      // later in the owner-reviewed batch workflow, never as a side effect of search.
       const nextIndex = campaign.marketIndex + batchMarkets.length;
       if (await isCampaignStopped(job.userId, campaign.taskId)) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
@@ -156,19 +142,24 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         status: complete ? "completed" : "running",
         progress,
         detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError ?? campaign.lastError ?? null, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
-        error: cityError,
+        error: cityError ?? null,
       });
       if (complete) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ totalSaved, completedMarkets: nextIndex }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex } };
       }
-      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ marketCompleted: market, totalSaved }));
+      // Queue the next city before completing this job. If the queue insert fails,
+      // the current running job remains retryable and the city is safely deduplicated.
       await queueBackgroundJob({
         userId: job.userId,
         kind: "lead_hunter_campaign",
+        status: "queued",
         payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, lastError: cityError ?? campaign.lastError ?? null, leads }),
         idempotencyKey: `lead-hunter:${campaign.requestId}:${nextIndex}`,
+        runAfter: new Date(),
+        attempts: 0,
       });
+      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ marketCompleted: market, totalSaved }));
       return { status: "batch_succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex, totalMarkets: campaign.markets.length } };
     } else if (job.kind === "n8n_webhook") {
       await dispatchN8nWebhook(job);
