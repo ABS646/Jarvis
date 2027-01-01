@@ -118,7 +118,7 @@ async function transcribeOpenRouterAudio(storageKey: string, fileName: string, u
     const form = new FormData();
     form.append("model", "gpt-transcribe");
     form.append("response_format", "json");
-    form.append("file", new Blob([bytes]), fileName.slice(0, 120));
+    const audioBuffer = new ArrayBuffer(bytes.length);\n    new Uint8Array(audioBuffer).set(bytes);\n    form.append("file", new Blob([audioBuffer]), fileName.slice(0, 120));
     const response = await fetch(ENV.openAiBaseUrl + "/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + ENV.openAiApiKey }, body: form, signal: AbortSignal.timeout(90_000) });
     const payload = await response.json().catch(() => ({})) as any;
     if (!response.ok) throw new TRPCError({ code: "BAD_GATEWAY", message: openAiErrorMessage(payload, "J.A.R.V.I.S could not transcribe this recording. Try a supported audio format or a clearer recording.") });
