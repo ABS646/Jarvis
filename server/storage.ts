@@ -33,7 +33,9 @@ function isBucketAlreadyPresent(status: number, body: string) {
   if (status === 409) return true;
   let parsed: Record<string, unknown> = {};
   try { parsed = JSON.parse(body) as Record<string, unknown>; } catch { /* Supabase may return plain text. */ }
-  const code = String(parsed.statusCode ?? parsed.code ?? parsed.error ?? "");
+  const statusCode = String(parsed.statusCode ?? "");
+  const code = String(parsed.code ?? parsed.error ?? "");
+  if (statusCode === "409" || code === "409") return true;
   const message = [body, code, String(parsed.message ?? "")].join(" ");
   return /already.?exists|duplicate|bucketalreadyexists/i.test(message);
 }
