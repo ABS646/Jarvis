@@ -129,7 +129,8 @@ export async function processNextBackgroundJob(only?: { userId?: number; kind?: 
       };
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
-      const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);\n      const failedMarkets = cityError ? [...(campaign.failedMarkets ?? []), { city: market.city, country: market.country, error: cityError }].slice(-20) : (campaign.failedMarkets ?? []);
+      const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
+      const failedMarkets = cityError ? [...(campaign.failedMarkets ?? []), { city: market.city, country: market.country, error: cityError }].slice(-20) : (campaign.failedMarkets ?? []);
       // Stage 1 only discovers and saves prospects. Contact drafts are created
       // later in the owner-reviewed batch workflow, never as a side effect of search.
       const nextIndex = campaign.marketIndex + batchMarkets.length;
