@@ -1330,14 +1330,15 @@ export default function Home() {
   const buildAttachmentPart = (attachment: LocalAttachment): ChatContentPart => attachment.textContent !== undefined
     ? { type: "text", text: `[Attached text document: ${attachment.name}]\n${attachment.textContent}${attachment.textTruncated ? "\n[Document content limited to the first 20,000 characters.]" : ""}` }
     : attachment.type.startsWith("image/")
-    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto" } }
+    ? { type: "image_url", image_url: { url: attachment.dataUrl, detail: "auto", storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } }
     : attachment.type.startsWith("video/")
-      ? { type: "video_url", video_url: { url: attachment.dataUrl } }
-      : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type } };
+      ? { type: "video_url", video_url: { url: attachment.dataUrl, storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } }
+      : { type: "file_url", file_url: { url: attachment.dataUrl, mime_type: attachment.type, storageKey: attachment.storageKey, fileName: attachment.name, size: attachment.size } };
 
   const submitText = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = text.trim() || (attachments.length ? "Please inspect the attached files." : "");
     if (!trimmed || processingRef.current) return;
+    if (attachments.some(item => item.uploadStatus !== "ready")) { setChatError("Finish or retry each attachment upload before sending."); return; }
     // Some mobile webviews do not expose crypto.randomUUID even when the app is otherwise usable.
     // Keep request creation inside a safe fallback so a tap can never fail before the send UI is updated.
     const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -1570,7 +1571,7 @@ export default function Home() {
       chatHistoryRef.current = failedMessages;
       setChatHistory(failedMessages);
       // Keep ordinary failed messages retryable; video errors get an explicit in-chat reason.
-      setAttachments(current => current === submittedAttachments ? [] : current);
+      setCommand(trimmed);
       setChatStatus(null);
       setChatSteps([]);
       setChatError(isVideoRequest(trimmed) ? "" : `Message was not delivered: ${message}`);
