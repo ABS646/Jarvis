@@ -28,6 +28,7 @@ import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
+import { estimateVideoCostFromPricingSkus } from "../shared/video-pricing";
 import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
 
 
@@ -37,60 +38,14 @@ export function estimateOpenRouterVideoCost(
   resolution: string,
   generateAudio: boolean,
 ): number {
-  if (!pricingSkus || typeof pricingSkus !== "object" || Array.isArray(pricingSkus)) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model has no usable published price. No video was submitted." });
-  }
-  const skus = pricingSkus as Record<string, unknown>;
-  const audioPart = generateAudio ? "with_audio" : "without_audio";
-  const expectedKey = ["duration_seconds", audioPart, resolution].join("_");
-  const durationEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === expectedKey.toLowerCase());
-  let rateUsdPerSecond = 0;
-  if (durationEntry) {
-    rateUsdPerSecond = Number(durationEntry[1]);
-  } else {
-    const centsEntry = Object.entries(skus).find(([key]) => {
-      const normalized = key.toLowerCase();
-      return normalized.includes("cents_per_second_output") &&
-        (!normalized.includes("with_audio") || generateAudio) &&
-        (!normalized.includes("without_audio") || !generateAudio) &&
-        (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution));
+  const estimate = estimateVideoCostFromPricingSkus(pricingSkus, duration, resolution, generateAudio);
+  if (estimate === null) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "This model does not publish a safe matching price for the requested video. No video was submitted.",
     });
-    if (centsEntry) {
-      rateUsdPerSecond = Number(centsEntry[1]) / 100;
-    } else {
-      // OpenRouter's video_tokens SKU is a USD-per-output-video-token price
-      // when the catalog value is below $0.01; normalize it to USD per million
-      // tokens before applying the documented width * height * seconds * 24 / 1024 formula.
-      const tokenEntry = Object.entries(skus).find(([key]) => {
-        const normalized = key.toLowerCase();
-        return normalized.includes("video_tokens") &&
-          !normalized.includes("with_video_input") &&
-          !normalized.includes("video_input");
-      });
-      const tokenPrice = tokenEntry ? Number(tokenEntry[1]) : 0;
-      const usdPerMillionTokens = tokenPrice < 0.01 ? tokenPrice * 1_000_000 : tokenPrice;
-      const dimensions = resolution === "720p" ? { width: 1280, height: 720 }
-        : resolution === "480p" ? { width: 854, height: 480 } : null;
-      if (dimensions && Number.isFinite(usdPerMillionTokens) && usdPerMillionTokens > 0) {
-        const tokensPerSecond = (dimensions.width * dimensions.height * 24) / 1024;
-        rateUsdPerSecond = (tokensPerSecond * usdPerMillionTokens) / 1_000_000;
-      }
-    }
   }
-  if (!Number.isFinite(rateUsdPerSecond) || rateUsdPerSecond <= 0) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model's pricing format is not safely supported yet. No video was submitted." });
-  }
-  const minimumEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === "minimum_cents_per_generation");
-  const minimumUsdEntry = Object.entries(skus).find(([key]) => key.toLowerCase() === "minimum_usd_per_generation");
-  const minimumUsd = minimumEntry ? Number(minimumEntry[1]) / 100 : minimumUsdEntry ? Number(minimumUsdEntry[1]) : 0;
-  if (!Number.isFinite(minimumUsd) || minimumUsd < 0) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The model's minimum generation price is invalid. No video was submitted." });
-  }
-  const estimate = Math.max(rateUsdPerSecond * duration, minimumUsd);
-  if (!Number.isFinite(estimate) || estimate <= 0 || estimate > 100) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The estimated video price is outside the supported safe limit. No video was submitted." });
-  }
-  return Math.ceil(estimate * 1_000_000) / 1_000_000;
+  return estimate;
 }
 
 async function transcribeOpenRouterAudio(_dataUrl: string, _userId: number): Promise<string> {
