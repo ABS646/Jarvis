@@ -1,5 +1,5 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob, createApprovalRequest } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getDb, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob, createApprovalRequest } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
 import { listPlatformUsers } from "./db";
@@ -7,6 +7,7 @@ import { ENV } from "./_core/env";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
 import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunter/chat-discovery";
 import { isCampaignStopped } from "./lead-hunter/campaigns";
+import { sql } from "drizzle-orm";
 
 // One city per invocation keeps the work below Vercel's function deadline.
 export const MARKETS_PER_BATCH = 1;
@@ -131,6 +132,20 @@ export async function processNextBackgroundJob(only?: { userId?: number; kind?: 
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
       const failedMarkets = cityError ? [...(campaign.failedMarkets ?? []), { city: market.city, country: market.country, error: cityError }].slice(-20) : (campaign.failedMarkets ?? []);
+      const db = await getDb();
+      if (!db) throw new Error("Database is not available while recording Lead Hunter city results.");
+      await db.execute(sql`
+        UPDATE lead_discovery_jobs SET
+          discovered_today = LEAST(daily_target, discovered_today + ${batch.totalSaved}),
+          status = CASE WHEN status = 'paused' THEN 'paused' ELSE ${cityError ? "error" : "idle"} END,
+          last_error = ${cityError},
+          last_run_at = now(),
+          updated_at = now()
+        WHERE user_id = ${job.userId}
+          AND country = ${market.country}
+          AND city = ${market.city}
+          AND category = ${market.category ?? "all"}
+      `);
       // Stage 1 only discovers and saves prospects. Contact drafts are created
       // later in the owner-reviewed batch workflow, never as a side effect of search.
       const nextIndex = campaign.marketIndex + batchMarkets.length;
