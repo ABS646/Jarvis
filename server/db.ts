@@ -339,7 +339,7 @@ export async function retryBackgroundJob(id: number, runAfter: Date, lastError: 
 export async function recoverStaleBackgroundJobs() {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const cutoff = new Date(Date.now() - 10 * 60 * 1000);
+  const cutoff = new Date(Date.now() - 2 * 60 * 1000);
   // Only replay idempotent internal jobs. A webhook may have completed remotely
   // even if this worker died before recording its acknowledgement.
   const recoverable = await db.update(backgroundJobs).set({
