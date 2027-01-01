@@ -137,7 +137,7 @@ export function createApp(options: AppOptions = {}): Express {
             console.error("[Lead Hunter] Could not persist scheduled worker error", recordError instanceof Error ? recordError.message : "unknown error");
           }
           console.error("[Lead Hunter] Scheduled city worker failed", { userId: owner.id, error: message });
-          processed = 1;
+          processed = 6;
         }
       }
       // Other background jobs can still run, but never consume a second city
