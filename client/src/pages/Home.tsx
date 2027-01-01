@@ -64,6 +64,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import ChatVideoCard from "@/components/ChatVideoCard";
 import { useLocation } from "wouter";
+import { estimateVideoCostFromPricingSkus } from "../../../shared/video-pricing";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
 type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget";
@@ -302,47 +303,8 @@ const loadActiveChatSession = (): ChatSession => {
 const isVideoRequest = (text: string) =>
   /\b(create|generate|make|produce|render)\b.{0,45}\b(video|clip|short|movie)\b|\b(video|clip|short|movie)\b.{0,35}\b(create|generate|make|produce|render)\b/i.test(text);
 
-const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolution: string, generateAudio = false): number | null => {
-  if (!pricingSkus || typeof pricingSkus !== "object" || Array.isArray(pricingSkus)) return null;
-  const skus = pricingSkus as Record<string, unknown>;
-  const audioPart = generateAudio ? "with_audio" : "without_audio";
-  const key = `duration_seconds_${audioPart}_${resolution}`;
-  const exact = Object.entries(skus).find(([name]) => name.toLowerCase() === key.toLowerCase());
-  let rate = exact ? Number(exact[1]) : 0;
-  if (!rate) {
-    const cents = Object.entries(skus).find(([name]) => {
-      const normalized = name.toLowerCase();
-      return normalized.includes("cents_per_second_output") &&
-        normalized.includes(audioPart) &&
-        (!normalized.match(/(?:480p|720p|1080p)/) || normalized.includes(resolution.toLowerCase()));
-    });
-    if (cents) {
-      rate = Number(cents[1]) / 100;
-    } else if (!generateAudio) {
-      // Normalize OpenRouter's USD-per-video-token SKU to a per-million rate.
-      // This fallback is only valid for silent video; audio needs an explicit audio price.
-      const tokenEntry = Object.entries(skus).find(([name]) => {
-        const normalized = name.toLowerCase();
-        return normalized.includes("video_tokens") &&
-          !normalized.includes("with_video_input") &&
-          !normalized.includes("video_input");
-      });
-      const tokenPrice = tokenEntry ? Number(tokenEntry[1]) : 0;
-      const usdPerMillionTokens = tokenPrice < 0.01 ? tokenPrice * 1_000_000 : tokenPrice;
-      const dimensions = resolution === "720p" ? { width: 1280, height: 720 }
-        : resolution === "480p" ? { width: 854, height: 480 } : null;
-      if (dimensions && Number.isFinite(usdPerMillionTokens) && usdPerMillionTokens > 0) {
-        const tokensPerSecond = (dimensions.width * dimensions.height * 24) / 1024;
-        rate = (tokensPerSecond * usdPerMillionTokens) / 1_000_000;
-      }
-    }
-  }
-  const minimumCents = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_cents_per_generation");
-  const minimumUsd = Object.entries(skus).find(([name]) => name.toLowerCase() === "minimum_usd_per_generation");
-  const floor = minimumCents ? Number(minimumCents[1]) / 100 : minimumUsd ? Number(minimumUsd[1]) : 0;
-  const estimate = Math.max(rate * duration, floor);
-  return Number.isFinite(estimate) && estimate > 0 && estimate <= 100 ? Math.ceil(estimate * 1_000_000) / 1_000_000 : null;
-};
+const estimateChatVideoCost = (pricingSkus: unknown, duration: number, resolution: string, generateAudio = false): number | null =>
+  estimateVideoCostFromPricingSkus(pricingSkus, duration, resolution, generateAudio);
 
 const initialLogs: LogEntry[] = [];
 
