@@ -1,27 +1,52 @@
-// Preconfigured storage helpers for Manus WebDev templates
-// Uploads via Forge Server presigned URL to S3 (PUT direct).
-// Downloads return /manus-storage/{key} paths served via 307 redirect.
-
 import { ENV } from "./_core/env";
 
-function getForgeConfig() {
-  const forgeUrl = ENV.forgeApiUrl;
-  const forgeKey = ENV.forgeApiKey;
+const STORAGE_BUCKET = "jarvis-media";
+const MAX_FILE_SIZE = 2.5 * 1024 * 1024;
+const ALLOWED_CONTENT_TYPES = [
+  "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf",
+  "audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav",
+  "video/mp4", "video/webm", "video/quicktime",
+];
 
-  if (!forgeUrl || !forgeKey) {
-    throw new Error(
-      "Storage config missing: set MANUS_API_URL and MANUS_API_KEY",
-    );
+function getSupabaseStorageConfig() {
+  const supabaseUrl = ENV.supabaseUrl;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error("Private upload storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Production.");
   }
-
-  return { forgeUrl: forgeUrl.replace(/\/+$/, ""), forgeKey };
+  return { supabaseUrl, serviceRoleKey };
 }
 
-function normalizeKey(relKey: string): string {
+function encodeStoragePath(key: string) {
+  return key.split("/").map(encodeURIComponent).join("/");
+}
+
+async function ensurePrivateBucket(supabaseUrl: string, serviceRoleKey: string) {
+  const response = await fetch(`${supabaseUrl}/storage/v1/bucket`, {
+    method: "POST",
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      id: STORAGE_BUCKET,
+      name: STORAGE_BUCKET,
+      public: false,
+      file_size_limit: MAX_FILE_SIZE,
+      allowed_mime_types: ALLOWED_CONTENT_TYPES,
+    }),
+  });
+  if (response.ok || response.status === 409) return;
+  const message = await response.text().catch(() => response.statusText);
+  throw new Error(`Private storage bucket setup failed (${response.status}): ${message.slice(0, 300)}`);
+}
+
+function normalizeKey(relKey: string) {
   return relKey.replace(/^\/+/, "");
 }
 
-function appendHashSuffix(relKey: string): string {
+function appendHashSuffix(relKey: string) {
   const hash = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
   const lastDot = relKey.lastIndexOf(".");
   if (lastDot === -1) return `${relKey}_${hash}`;
@@ -33,66 +58,52 @@ export async function storagePut(
   data: Buffer | Uint8Array | string,
   contentType = "application/octet-stream",
 ): Promise<{ key: string; url: string }> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
+  const { supabaseUrl, serviceRoleKey } = getSupabaseStorageConfig();
   const key = appendHashSuffix(normalizeKey(relKey));
+  const blob = typeof data === "string" ? Buffer.from(data) : Buffer.from(data);
+  if (!blob.length || blob.length > MAX_FILE_SIZE) throw new Error("Uploads must be 2.5 MiB or smaller.");
+  if (!ALLOWED_CONTENT_TYPES.includes(contentType)) throw new Error("This file type is not supported.");
 
-  // 1. Get presigned PUT URL from Forge
-  const presignUrl = new URL("v1/storage/presign/put", forgeUrl + "/");
-  presignUrl.searchParams.set("path", key);
-
-  const presignResp = await fetch(presignUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
-  });
-
-  if (!presignResp.ok) {
-    const msg = await presignResp.text().catch(() => presignResp.statusText);
-    throw new Error(`Storage presign failed (${presignResp.status}): ${msg}`);
-  }
-
-  const { url: s3Url } = (await presignResp.json()) as { url: string };
-  if (!s3Url) throw new Error("Forge returned empty presign URL");
-
-  // 2. PUT file directly to S3
-  const blob =
-    typeof data === "string"
-      ? new Blob([data], { type: contentType })
-      : new Blob([data as any], { type: contentType });
-
-  const uploadResp = await fetch(s3Url, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
+  await ensurePrivateBucket(supabaseUrl, serviceRoleKey);
+  const response = await fetch(`${supabaseUrl}/storage/v1/object/${STORAGE_BUCKET}/${encodeStoragePath(key)}`, {
+    method: "POST",
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      "Content-Type": contentType,
+      "x-upsert": "false",
+    },
     body: blob,
   });
-
-  if (!uploadResp.ok) {
-    throw new Error(`Storage upload to S3 failed (${uploadResp.status})`);
+  if (!response.ok) {
+    const message = await response.text().catch(() => response.statusText);
+    throw new Error(`Private upload failed (${response.status}): ${message.slice(0, 300)}`);
   }
-
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: `/private-media/${encodeURIComponent(key)}` };
 }
 
 export async function storageGet(relKey: string): Promise<{ key: string; url: string }> {
   const key = normalizeKey(relKey);
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: `/private-media/${encodeURIComponent(key)}` };
 }
 
 export async function storageGetSignedUrl(relKey: string): Promise<string> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
+  const { supabaseUrl, serviceRoleKey } = getSupabaseStorageConfig();
   const key = normalizeKey(relKey);
-
-  const getUrl = new URL("v1/storage/presign/get", forgeUrl + "/");
-  getUrl.searchParams.set("path", key);
-
-  const resp = await fetch(getUrl, {
-    headers: { Authorization: `Bearer ${forgeKey}` },
+  const response = await fetch(`${supabaseUrl}/storage/v1/object/sign/${STORAGE_BUCKET}/${encodeStoragePath(key)}`, {
+    method: "POST",
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ expiresIn: 60 * 60 }),
   });
-
-  if (!resp.ok) {
-    const msg = await resp.text().catch(() => resp.statusText);
-    throw new Error(`Storage signed URL failed (${resp.status}): ${msg}`);
+  if (!response.ok) {
+    const message = await response.text().catch(() => response.statusText);
+    throw new Error(`Private download link failed (${response.status}): ${message.slice(0, 300)}`);
   }
-
-  const { url } = (await resp.json()) as { url: string };
-  if (!url) throw new Error("Storage did not return a download URL");
-  return url;
+  const result = await response.json() as { signedURL?: string };
+  if (!result.signedURL) throw new Error("Storage did not return a signed download URL.");
+  return result.signedURL.startsWith("http") ? result.signedURL : `${supabaseUrl}/storage/v1${result.signedURL.startsWith("/") ? "" : "/"}${result.signedURL}`;
 }
