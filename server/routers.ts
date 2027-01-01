@@ -208,6 +208,16 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+        const activeCampaignRows = await db.execute(sql`
+          SELECT id FROM workflow_tasks
+          WHERE "userId" = ${ctx.user.id}
+            AND title = 'Lead Hunter restaurant campaign'
+            AND status IN ('pending', 'running')
+          ORDER BY id DESC LIMIT 1
+        `);
+        if ((activeCampaignRows.rows ?? []).length) {
+          throw new TRPCError({ code: "CONFLICT", message: "A Lead Hunter search is already running. Wait for it to finish or stop it before starting another city." });
+        }
         const requestId = randomUUID();
         const discoveryRows = await db.execute(sql`
           INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
@@ -242,23 +252,33 @@ export const appRouter = router({
           progress: 0,
           approvalRequired: 0,
         });
-        await queueBackgroundJob({
-          userId: ctx.user.id,
-          kind: "lead_hunter_campaign",
-          status: "queued",
-          payload: JSON.stringify({
-            taskId: task.id,
-            markets: [{ city: input.city, country: input.country, category: input.category }],
-            marketIndex: 0,
-            remaining: input.limit,
-            totalSaved: 0,
-            requestId,
-            leads: [],
-          }),
-          idempotencyKey: `lead-hunter:${requestId}:0`,
-          runAfter: new Date(),
-          attempts: 0,
-        });
+        try {
+          await queueBackgroundJob({
+            userId: ctx.user.id,
+            kind: "lead_hunter_campaign",
+            status: "queued",
+            payload: JSON.stringify({
+              taskId: task.id,
+              markets: [{ city: input.city, country: input.country, category: input.category }],
+              marketIndex: 0,
+              remaining: input.limit,
+              totalSaved: 0,
+              requestId,
+              leads: [],
+            }),
+            idempotencyKey: `lead-hunter:${requestId}:0`,
+            runAfter: new Date(),
+            attempts: 0,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Background job could not be queued.";
+          await updateWorkflowTask(task.id, ctx.user.id, { status: "failed", error: message.slice(0, 2000) });
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET status = 'error', last_error = ${message.slice(0, 2000)}, updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Lead Hunter could not queue the search: ${message.slice(0, 300)}` });
+        }
         await createActivityEvent({
           userId: ctx.user.id,
           kind: "wait",
