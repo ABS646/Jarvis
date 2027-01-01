@@ -73,7 +73,12 @@ export function estimateVideoCostFromPricingSkus(
         // An explicit audio SKU always wins. If it exists but is unreadable,
         // fail closed instead of silently substituting another rate.
         if (audioSpecific.length) {
-          tokenEntry = resolutionSpecific(audioSpecific) ?? audioSpecific[0];
+          tokenEntry = audioSpecific.find(([key]) => {
+            const normalized = key.toLowerCase();
+            return normalized === `video_tokens_${resolution.toLowerCase()}_with_audio` ||
+              normalized === `video_tokens_with_audio_${resolution.toLowerCase()}`;
+          }) ?? audioSpecific.find(([key]) => key.toLowerCase() === "video_tokens_with_audio");
+          if (!tokenEntry) return null;
         } else {
           tokenEntry = findSku(skus, key => key === `video_tokens_${resolution.toLowerCase()}`) ??
             findSku(skus, key => key === "video_tokens");
@@ -96,12 +101,10 @@ export function estimateVideoCostFromPricingSkus(
   if (estimate === null || !Number.isFinite(estimate) || estimate <= 0) return null;
   const minimumCentsEntry = findSku(skus, key => key === "minimum_cents_per_generation");
   const minimumUsdEntry = findSku(skus, key => key === "minimum_usd_per_generation");
-  const minimumUsd = minimumCentsEntry
-    ? readPositivePrice(minimumCentsEntry[1])! / 100
-    : minimumUsdEntry
-      ? readPositivePrice(minimumUsdEntry[1])!
-      : 0;
-  if (!Number.isFinite(minimumUsd) || minimumUsd < 0) return null;
+  const minimumCents = minimumCentsEntry ? readPositivePrice(minimumCentsEntry[1]) : null;
+  const minimumDollars = minimumUsdEntry ? readPositivePrice(minimumUsdEntry[1]) : null;
+  if ((minimumCentsEntry && minimumCents === null) || (minimumUsdEntry && minimumDollars === null)) return null;
+  const minimumUsd = minimumCentsEntry ? minimumCents! / 100 : minimumUsdEntry ? minimumDollars! : 0;
   const finalEstimate = Math.max(estimate, minimumUsd);
   if (!Number.isFinite(finalEstimate) || finalEstimate <= 0 || finalEstimate > 100) return null;
   return Math.ceil(finalEstimate * 1_000_000) / 1_000_000;
