@@ -206,7 +206,24 @@ export const appRouter = router({
         limit: z.number().int().min(5).max(100).default(5),
       }))
       .mutation(async ({ ctx, input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
         const requestId = randomUUID();
+        const discoveryRows = await db.execute(sql`
+          INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
+          VALUES (${ctx.user.id}, ${input.country}, ${input.city}, ${input.category}, ${Math.max(input.limit, 5)}, 'running', CURRENT_DATE)
+          ON CONFLICT (user_id, country, city, category) DO UPDATE SET
+            status = CASE WHEN lead_discovery_jobs.status = 'paused' THEN 'paused' ELSE 'running' END,
+            daily_target = GREATEST(lead_discovery_jobs.daily_target, EXCLUDED.daily_target),
+            run_date = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN CURRENT_DATE ELSE lead_discovery_jobs.run_date END,
+            discovered_today = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN 0 ELSE lead_discovery_jobs.discovered_today END,
+            last_error = NULL,
+            updated_at = now()
+          RETURNING status
+        `);
+        if ((discoveryRows.rows?.[0] as { status?: string } | undefined)?.status === "paused") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Discovery for this city is paused. Resume it before starting a campaign." });
+        }
         const task = await createWorkflowTask({
           userId: ctx.user.id,
           title: "Lead Hunter restaurant campaign",
