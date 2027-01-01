@@ -27,7 +27,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
     const geoResponse = await fetch(geocodeUrl, {
       headers: { "User-Agent": "J.A.R.V.I.S Lead Hunter/1.1 (https://jarvis-abs-bbb7.vercel.app)", "Accept": "application/json", "Accept-Language": "en,ar;q=0.9" },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2000),
     });
     console.info("[Lead Hunter] Nominatim response", { city: market.city, status: geoResponse.status, ok: geoResponse.ok });
     const geo = await readJsonResponse<Array<{ boundingbox?: string[] }>>(geoResponse, "Location lookup for " + market.city + ", " + market.country);
@@ -48,7 +48,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "J.A.R.V.I.S Lead Hunter/1.1 (https://jarvis-abs-bbb7.vercel.app)", "Accept": "application/json" },
           body: new URLSearchParams({ data: query }),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(2500),
         });
         console.info("[Lead Hunter] Overpass response", { city: market.city, endpoint, status: response.status, ok: response.ok });
         if (response.ok) break;
