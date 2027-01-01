@@ -24,5 +24,5 @@ export function scoreLead(input: LeadScoreInput): LeadScoreResult {
   if (input.industryFit) { score += 10; reasons.push("Industry fits website or customer-support services"); }
   if (input.hasAiChat) { score -= 30; reasons.push("Existing AI chat detected"); }
   score = Math.max(0, Math.min(100, score));
-  return { score, qualified: input.hasReachableContact && score >= 40, reasons };
+  return { score, qualified: score >= 40, reasons };
 }
