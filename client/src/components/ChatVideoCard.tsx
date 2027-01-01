@@ -16,7 +16,7 @@ export default function ChatVideoCard({ jobId, startedAt, submitting = false }: 
     retry: false,
   });
   const status = submitting ? "submitting" : statusQuery.data?.status ?? "pending";
-  const error = statusQuery.data?.error ?? statusQuery.error?.message;
+  const error = "J.A.R.V.I.S could not complete this video. Please try again later.";
   const [now, setNow] = useState(Date.now());
   const [videoUrl, setVideoUrl] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -55,10 +55,10 @@ export default function ChatVideoCard({ jobId, startedAt, submitting = false }: 
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null) as { error?: string } | null;
-          throw new Error(payload?.error || `Video download failed (HTTP ${response.status}).`);
+          throw new Error("J.A.R.V.I.S could not load this video. Please try again.");
         }
         const blob = await response.blob();
-        if (!blob.size) throw new Error("The video provider returned an empty file.");
+        if (!blob.size) throw new Error("The video file is not ready yet.");
         objectUrl = URL.createObjectURL(blob);
         if (!cancelled) setVideoUrl(objectUrl);
       } catch (cause) {
@@ -94,9 +94,9 @@ export default function ChatVideoCard({ jobId, startedAt, submitting = false }: 
       : <span>About {Math.floor(left / 60)} min {left % 60} sec left</span>}
     {status === "completed" && (videoUrl ? <>
       <video controls playsInline src={videoUrl} />
-      <a className="chat-video-download" href={videoUrl} download="jarvis-generated-video.mp4">Download video</a>
+      <a className="chat-video-download" href={videoUrl} download="jarvis-video.mp4">Download video</a>
     </> : loading ? <span>Preparing your video player…</span> : null)}
-    {loadError && <span role="alert">{loadError}</span>}
+    {loadError && <span role="alert">J.A.R.V.I.S could not load this video. Please try again.</span>}
     {loadError && <button type="button" className="secondary-action" onClick={() => { setVideoUrl(""); setAttempt(value => value + 1); }}>Retry video load</button>}
   </div>;
 }
