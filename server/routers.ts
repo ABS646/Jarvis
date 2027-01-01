@@ -658,7 +658,7 @@ export const appRouter = router({
         model: z.string().trim().min(3).max(160),
         prompt: z.string().trim().min(8).max(2400),
         duration: z.number().int().min(2).max(30),
-        aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+        aspectRatio: z.enum(["16:9", "9:16"]).default("16:9"),
         resolution: z.enum(["480p", "720p", "1080p"]),
         generateAudio: z.boolean().default(false),
         referenceImageStorageKey: z.string().trim().min(1).max(500),
@@ -677,13 +677,14 @@ export const appRouter = router({
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That non-Google video model is not currently available." });
         }
         if (input.model !== "meta/muse-video-2") {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model is not approved for real-person character references. Choose Meta Muse Video 2. No video was submitted." });
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model is not configured for the character-reference photo flow. Choose Meta Muse Video 2. No video was submitted." });
         }
         if (!input.referenceImageStorageKey.startsWith("users/" + ctx.user.id + "/media/") || input.referenceImageStorageKey.includes("..")) {
           throw new TRPCError({ code: "FORBIDDEN", message: "The selected photo does not belong to your account. No video was submitted." });
         }
         const referenceImageUrl = await storageGetSignedUrl(input.referenceImageStorageKey);
-        const referenceCheck = await fetch(referenceImageUrl, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(10000) });
+        const referenceCheck = await fetch(referenceImageUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10000) });
+        await referenceCheck.body?.cancel();
         if (!referenceCheck.ok || !referenceCheck.headers.get("content-type")?.startsWith("image/")) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "J.A.R.V.I.S could not verify the attached photo. Nothing was submitted; upload it again." });
         }
