@@ -281,7 +281,9 @@ const cleanVideoText = (value: string) => value
   .replace(/OpenRouter/gi, "video service")
   .replace(/Shotstack(?:\s+(?:Sandbox|Production))?/gi, "J.A.R.V.I.S")
   .replace(/ElevenLabs/gi, "voice service")
-  .replace(/(?:Estimated maximum|Estimated provider cost|Final provider cost|Estimated maximum charge)[:\s]+\$?[0-9]+(?:\.[0-9]+)?\s*(?:USD)?/gi, "")
+  .replace(/Estimated maximum[^\n]*/gi, "")
+  .replace(/Estimated provider cost[^\n]*/gi, "")
+  .replace(/Final provider cost[^\n]*/gi, "")
   .replace(/\b(?:gen-vid-[a-zA-Z0-9_-]+|[a-f0-9]{8}-[a-f0-9-]{20,})\b/gi, "")
   .replace(/\s{2,}/g, " ").trim();
 const cleanSavedChatMessage = (message: ChatMessage): ChatMessage => typeof message.content === "string" ? { ...message, content: cleanVideoText(message.content) } : message;
@@ -517,7 +519,7 @@ function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: stri
   </div>;
 }
 
-function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, detail: string) => void }) {
+function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: string, detail: string) => void; isOwner: boolean }) {
   const models = trpc.video.models.useQuery(undefined, { retry: false });
   const [modelId, setModelId] = useState("");
   const [prompt, setPrompt] = useState("");
