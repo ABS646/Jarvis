@@ -44,7 +44,7 @@ async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgr
   await markBackgroundJobWaiting(job.id);
 }
 
-export async function processNextBackgroundJob(only?: { userId: number; kind: string }) {
+export async function processNextBackgroundJob(only?: { userId?: number; kind?: string; excludeKind?: string }) {
   await recoverStaleBackgroundJobs();
   const job = await claimNextBackgroundJob(only);
   if (!job) return { status: "idle" as const };
