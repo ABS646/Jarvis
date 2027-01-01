@@ -536,8 +536,8 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const preferredModelId = "bytedance/seedance-2.0-mini";
   const selected = models.data?.find(item => item.id === modelId);
   const generate = trpc.video.generate.useMutation({
-    onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
-    onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
+    onSuccess: result => { setJobId(result.jobId); setJobMessage("Got it. J.A.R.V.I.S is creating your video."); onNotice("Video submitted", "J.A.R.V.I.S is creating your video."); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not start this video. Please try again."); onNotice("Video could not start", "J.A.R.V.I.S could not start this video. Please try again."); },
   });
   const confirmAndGenerate = async () => {
     try {
@@ -609,7 +609,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
     <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
-    <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    <button className="primary-action" onClick={() => void confirmAndGenerate()} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
     {models.isError && <p className="section-description">J.A.R.V.I.S could not load video options. Please try again later.</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
     {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
@@ -618,13 +618,13 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
       <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in both Sandbox and Production.</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
-       <label className="profile-field"><span>Narration script (ElevenLabs)</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
-       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. ElevenLabs usage is charged to its own account; J.A.R.V.I.S cannot show an exact currency price from the current provider configuration.</p>
+       <label className="profile-field"><span>Narration script</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
+       <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. Voice generation availability and pricing are confirmed before use.</p>
        <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with ElevenLabs?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with J.A.R.V.I.S?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
-       }}>{narration.isPending ? "Generating narration…" : "Generate narration (ElevenLabs)"}</button>
+       }}>{narration.isPending ? "Generating narration…" : "Generate narration"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
       <label className="profile-field"><span>Background music URL (optional)</span><input value={musicUrl} onChange={event => setMusicUrl(event.target.value)} placeholder="https://.../music.mp3" /></label>
       <button className="primary-action" disabled={assembly.isPending || !assemblyManifest.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
@@ -1842,7 +1842,7 @@ export default function Home() {
     <section className="workspace-page">
       <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
       <VideoStudioPanel onNotice={flash} />
-      <PaidVideoGenerationPanel onNotice={flash} />
+      <PaidVideoGenerationPanel onNotice={flash} isOwner={auth.user?.role === "admin"} />
       <div className="surface-panel table-panel">
         <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
         {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{job.model}</strong><span>{job.jobId} · Estimated provider cost {job.estimatedUsd == null ? "unavailable" : "$" + job.estimatedUsd.toFixed(4)}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId, videoStartedAt: Date.now() }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
