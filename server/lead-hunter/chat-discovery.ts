@@ -112,11 +112,11 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     return Boolean(tags.name?.trim()) && !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
   });
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
-  let examined = 0;
+  let examined = 0;\n  let cityError: string | null = null;
 
   for (const item of candidates) {
     if (savedLeads.length >= cap) break;
-    if (remainingMs() < 1000) throw new Error(`Lead Hunter reached its ${LEAD_CITY_DEADLINE_MS / 1000}-second safety deadline in ${market.city}. ${savedLeads.length} leads were already saved; retrying will safely skip duplicates.`);
+    if (remainingMs() < 1000) { cityError = `Lead Hunter reached its ${LEAD_CITY_DEADLINE_MS / 1000}-second safety deadline in ${market.city}. ${savedLeads.length} leads were already saved; retrying will safely skip duplicates.`; break; }
     examined++;
     const tags = item.tags ?? {};
     const phone = tags.phone ?? tags["contact:phone"] ?? null;
@@ -132,23 +132,28 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     });
     if (!scored.qualified) continue;
     const normalizedName = tags.name.trim().toLowerCase().replace(/[^\\p{L}\\p{N}\\s]/gu, "").replace(/\\s+/g, " ");
-    const inserted = await db.execute(sql`
-      INSERT INTO lead_prospects (
-        user_id, source_key, name, category, city, country, website, phone, email,
-        source_url, score, status, notes
-      ) VALUES (
-        ${userId}, ${sourceKey}, ${tags.name.trim().slice(0, 255)},
-        ${tags.amenity === "cafe" ? "Restaurant · cafe" : tags.amenity ? "Service · " + tags.amenity : tags.shop ? "Shop · " + tags.shop : tags.office ? "Office · " + tags.office : tags.craft ? "Craft · " + tags.craft : "Business"},
-        ${market.city.slice(0, 120)}, ${market.country.slice(0, 80)}, NULL,
-        ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null},
-        ${sourceUrl}, ${scored.score}, 'discovered',
-        ${"Discovered via OpenStreetMap. No website tag was present. " + scored.reasons.join("; ")}
-      )
-      ON CONFLICT (user_id, source_key) DO NOTHING
-      RETURNING id, name, city, country, phone, email, score, source_url AS "sourceUrl"
-    `);
-    const lead = (inserted.rows ?? [])[0] as typeof savedLeads[number] | undefined;
-    if (lead) savedLeads.push(lead);
+    try {
+      const inserted = await db.execute(sql`
+        INSERT INTO lead_prospects (
+          user_id, source_key, name, category, city, country, website, phone, email,
+          source_url, score, status, notes
+        ) VALUES (
+          ${userId}, ${sourceKey}, ${tags.name.trim().slice(0, 255)},
+          ${tags.amenity === "cafe" ? "Restaurant · cafe" : tags.amenity ? "Service · " + tags.amenity : tags.shop ? "Shop · " + tags.shop : tags.office ? "Office · " + tags.office : tags.craft ? "Craft · " + tags.craft : "Business"},
+          ${market.city.slice(0, 120)}, ${market.country.slice(0, 80)}, NULL,
+          ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null},
+          ${sourceUrl}, ${scored.score}, 'discovered',
+          ${"Discovered via OpenStreetMap. No website tag was present. " + scored.reasons.join("; ")}
+        )
+        ON CONFLICT (user_id, source_key) DO NOTHING
+        RETURNING id, name, city, country, phone, email, score, source_url AS "sourceUrl"
+      `);
+      const lead = (inserted.rows ?? [])[0] as typeof savedLeads[number] | undefined;
+      if (lead) savedLeads.push(lead);
+    } catch (error) {
+      cityError = `Saving a lead from ${market.city} failed: ${shortError(error, "database write failed")}.`;
+      break;
+    }
   }
 
   const result = {
