@@ -1384,9 +1384,9 @@ export default function Home() {
         if (videoModels.isLoading) {
           videoReply = "I recognised a video request. The video model catalogue is still loading; please send the request again in a moment.";
         } else if (!selectedModel) {
-          videoReply = "I recognised your video request, but Seedance 2.0 Mini is not currently listed by the provider. I have not submitted anything.";
+          videoReply = "J.A.R.V.I.S video generation is temporarily unavailable. Nothing was submitted.";
         } else if (!selectedModel.generationEnabled) {
-          videoReply = "I recognised your video request. Seedance 2.0 Mini is listed, but paid generation is currently disabled or its provider connection is unavailable. No job was submitted.";
+          videoReply = "J.A.R.V.I.S video generation is not available right now. No video was submitted.";
         } else {
           const durations = selectedModel.supportedDurations?.length ? selectedModel.supportedDurations : [5];
           const minuteMatch = trimmed.match(/\b(\d{1,3})\s*(?:minutes?|mins?)\b/i);
@@ -1406,22 +1406,20 @@ export default function Home() {
           } else if (requestedDuration !== null && requestedDuration > 30) {
             videoReply = "I recognised your long-form video request. The final video can be assembled up to 10 minutes, but this chat flow currently generates one short clip at a time. Use Video Studio to generate clips and assemble them; automatic script-to-scenes generation is not enabled yet. No job was submitted."; 
           } else if (requestedDuration !== null && !durations.includes(requestedDuration)) {
-            videoReply = `Seedance 2.0 Mini does not currently list a ${requestedDuration}-second option. Available durations: ${durations.join(", ")} seconds. I have not submitted anything.`;
+            videoReply = "That video duration is not currently supported. Please choose a supported duration.";
           } else if (estimate === null) {
-            videoReply = "I recognised your video request, but this model does not publish a safe matching price for video with audio at the selected duration and resolution. I did not submit a silent video or reserve any budget.";
-          } else if (!window.confirm(`Create your video with J.A.R.V.I.S?\n\nDuration: ${duration} seconds\nResolution: ${resolution}\nFormat: ${aspectRatio}\nEstimated maximum: ${estimate.toFixed(4)} USD\n\nContinue?`)) {
-            videoReply = "Video generation cancelled. I have not submitted a job or reserved provider budget.";
+            videoReply = "J.A.R.V.I.S cannot confirm a safe price for those video settings yet. Nothing was submitted.";
           } else {
-            const result = await videoGenerate.mutateAsync({
-              model: selectedModel.id,
-              prompt: trimmed,
-              duration,
-              aspectRatio,
-              resolution,
-              generateAudio,
-            });
-            jobId = result.jobId;
-            videoReply = "Got it. J.A.R.V.I.S is creating your video.";
+            const quote = await videoQuote.mutateAsync({ model: selectedModel.id, duration, resolution, generateAudio });
+            const costLine = quote.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + quote.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
+            const ownerLine = operator.role === "admin" && quote.estimatedUsd !== undefined ? "\n\nModel: " + quote.model + "\nEstimated maximum: " + quote.estimatedUsd.toFixed(4) + " USD" : "";
+            if (!window.confirm("Create your video with J.A.R.V.I.S?\n\nDuration: " + duration + " seconds\nResolution: " + resolution + "\nFormat: " + aspectRatio + "\n" + costLine + ownerLine + "\n\nContinue?")) {
+              videoReply = "Video generation cancelled. No video was submitted.";
+            } else {
+              const result = await videoGenerate.mutateAsync({ model: selectedModel.id, prompt: trimmed, duration, aspectRatio, resolution, generateAudio });
+              jobId = result.jobId;
+              videoReply = "Got it. J.A.R.V.I.S is creating your video.";
+            }
           }
         }
         const videoMessage: ChatMessage = { role: "assistant", content: videoReply, ...(jobId ? { videoJobId: jobId, videoStartedAt: Date.now() } : {}) };
@@ -1699,7 +1697,7 @@ export default function Home() {
           </div>
         </div>
         <div ref={chatMessagesRef} onScroll={handleChatScroll} className="ai-messages jarvis-full-chat-messages" aria-live="polite">
-          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{chatMessageText(message.content)}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
+          {chatHistory.length === 1 && chatHistory[0].role === "assistant" && !processing ? <div className="jarvis-welcome"><div className="jarvis-welcome-orb"><span>J</span></div><h1>How can I help?</h1><p>Your command channel is ready.</p></div> : chatHistory.map((message, index) => <div className={`ai-message ${message.role} ${message.delivery === "failed" ? "message-failed" : ""}`} key={`${message.role}-${index}-${message.videoJobId ?? (message.videoSubmitting ? "video-pending" : "")}`}><div className="ai-avatar">{message.role === "assistant" ? "J" : "YOU"}</div><div className="ai-bubble"><span>{message.role === "assistant" ? "J.A.R.V.I.S" : message.delivery === "failed" ? "YOU · NOT SENT" : "YOU"}</span><div className="ai-message-markdown"><Streamdown>{cleanVideoText(chatMessageText(message.content))}</Streamdown></div>{message.delivery === "failed" && <small className="message-attachment-note">Not delivered. Use Retry below to send this message again.</small>}{Array.isArray(message.content) && message.content.some(part => part.type !== "text") && <small className="message-attachment-note">Attachment content included for analysis</small>}{message.videoSubmitting && <ChatVideoCard jobId="" startedAt={message.videoStartedAt} submitting />}{message.videoJobId && <ChatVideoCard jobId={message.videoJobId} startedAt={message.videoStartedAt} />}{message.role === "assistant" && chatMessageText(message.content).trim() && !(processing && index === chatHistory.length - 1) && <AssistantMessageActions text={chatMessageText(message.content)} />}</div></div>)}
           {(workflowTasksQuery.data ?? []).filter(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running")).slice(0, 1).map(task => {
             const campaign = parseLeadCampaignDetail(task.detail);
             if (!campaign) return null;
