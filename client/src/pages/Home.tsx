@@ -547,19 +547,19 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
       if (!selected) return;
       const price = await quote.mutateAsync({ model: selected.id, duration, resolution, generateAudio });
       const cost = price.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + price.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
-      const owner = isOwner && price.estimatedUsd !== undefined ? "\\n\\nModel: " + price.model + "\\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
-      const promptText = "Create your video with J.A.R.V.I.S?\\n\\nDuration: " + duration + " seconds\\nResolution: " + resolution + "\\nFormat: " + aspectRatio + "\\n" + cost + owner + "\\n\\nContinue?";
+      const owner = isOwner && price.estimatedUsd !== undefined ? "\n\nModel: " + price.model + "\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
+      const promptText = "Create your video with J.A.R.V.I.S?\n\nDuration: " + duration + " seconds\nResolution: " + resolution + "\nFormat: " + aspectRatio + "\n" + cost + owner + "\n\nContinue?";
       if (!window.confirm(promptText)) return;
       generate.mutate({ model: selected.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio });
     } catch { setJobMessage("J.A.R.V.I.S could not verify the credit amount. Nothing was submitted."); }
   };
   const narration = trpc.video.generateNarration.useMutation({
     onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
-    onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not generate the narration. Please try again."); onNotice("Narration generation failed", "J.A.R.V.I.S could not generate the narration. Please try again."); },
   });
   const assembly = trpc.video.assemble.useMutation({
-    onSuccess: result => { setRenderId(result.renderId); setJobMessage(`Assembly queued in Shotstack ${result.environment === "production" ? "Production" : "Sandbox"} (${result.clipCount} clips, ${Math.round(result.durationSeconds)} seconds).`); },
-    onError: error => { setJobMessage(error.message); onNotice("Assembly could not start", error.message); },
+    onSuccess: result => { setRenderId(result.renderId); setJobMessage("Your video assembly has been queued."); },
+    onError: () => { setJobMessage("J.A.R.V.I.S could not start the video assembly. Please try again."); onNotice("Assembly could not start", "J.A.R.V.I.S could not start the video assembly. Please try again."); },
   });
   const renderStatus = trpc.video.renderStatus.useQuery({ renderId }, {
     enabled: Boolean(renderId),
@@ -609,7 +609,7 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include model-generated audio when this model publishes a matching audio price. Otherwise the request is rejected before submission.</small></label>
     </div>
-    <p className="section-description">{selected?.description || (models.isLoading ? "Loading supported models…" : "No supported non-Google video models were returned.")}</p>
+    <p className="section-description">{models.isLoading ? "Preparing video options…" : selected ? "Video settings are ready. J.A.R.V.I.S will confirm the credit amount before submission." : "Video generation is temporarily unavailable."}</p>
     <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
     <button className="primary-action" onClick={() => void confirmAndGenerate()} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
@@ -618,8 +618,8 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
     {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
     <div className="video-assembly-panel">
-      <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
-      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in both Sandbox and Production.</p>
+      <div className="panel-heading"><div><span className="section-eyebrow">VIDEO ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
+      <p className="section-description">Paste one public HTTPS video URL per line in the format URL | seconds. Clips are placed one after another. The complete video is limited to 10 minutes in the workspace.</p>
       <label className="profile-field"><span>Video clips</span><textarea className="video-brief-input" value={assemblyManifest} onChange={event => setAssemblyManifest(event.target.value)} rows={5} placeholder="https://your-public-video-url.mp4 | 10&#10;https://another-video-url.mp4 | 12" /></label>
        <label className="profile-field"><span>Narration script</span><textarea className="video-brief-input" value={narrationText} onChange={event => setNarrationText(event.target.value.slice(0, 10000))} rows={4} maxLength={10000} placeholder="Paste the narration script here (up to 10,000 characters)…" /></label>
        <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. Voice generation availability and pricing are confirmed before use.</p>
