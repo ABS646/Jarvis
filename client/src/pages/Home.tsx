@@ -551,7 +551,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     } catch { setJobMessage("J.A.R.V.I.S could not verify the credit amount. Nothing was submitted."); }
   };
   const narration = trpc.video.generateNarration.useMutation({
-    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated with ElevenLabs (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
+    onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
     onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
   });
   const assembly = trpc.video.assemble.useMutation({
@@ -581,19 +581,16 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   useEffect(() => {
     if (!renderStatus.data) return;
     if (renderStatus.data.status === "done" && renderStatus.data.url) {
-      setJobMessage(renderStatus.data.environment === "sandbox" ? "Shotstack Sandbox assembly completed. The output is watermarked." : "Shotstack Production assembly completed.");
+      setJobMessage(renderStatus.data.environment === "sandbox" ? "Your video assembly is complete." : "Your video assembly is complete.");
     } else if (renderStatus.data.status === "failed") {
-      setJobMessage(renderStatus.data.error || "Shotstack render failed.");
+      setJobMessage("J.A.R.V.I.S could not complete the video assembly. Please try again.");
     } else {
-      setJobMessage(`Shotstack render: ${renderStatus.data.status}.`);
+      setJobMessage("J.A.R.V.I.S is preparing your video assembly.");
     }
   }, [renderStatus.data]);
   useEffect(() => {
     if (!status.data) return;
-    setJobMessage(status.data.billingStatus === "review_required"
-      ? "Provider reports failure without a final cost. The reservation is retained for owner review."
-      : status.data.status === "completed" ? `Completed. Final provider cost: ${Number(status.data.usageCost ?? 0).toFixed(4)}.`
-      : status.data.error || `Video status: ${status.data.status}.`);
+    setJobMessage(status.data.billingStatus === "review_required" ? "Your video needs a billing review. J.A.R.V.I.S will update its status after review." : status.data.status === "completed" ? "Your video is ready." : status.data.status === "failed" ? "J.A.R.V.I.S could not complete this video. Please try again." : "J.A.R.V.I.S is creating your video.");
     if (status.data.videoUrl) setVideoUrl(status.data.videoUrl);
   }, [status.data]);
   const supportedDurations = selected?.supportedDurations?.length ? selected.supportedDurations : [5];
@@ -603,7 +600,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
     <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
     <div className="video-options">
-      <label className="profile-field"><span>Model</span><strong>J.A.R.V.I.S video engine</strong></label>
+      {isOwner && selected && <label className="profile-field"><span>Internal model</span><strong>{selected.id}</strong></label>}
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -613,9 +610,9 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <p className="section-description">AI footage is generated as provider-supported short clips. The AI storyboard planner is available in the panel above; generated clips can be assembled into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a published price, reserves its estimate before submission, and settles against the provider's final reported cost. Paid rendering remains disabled until the authorised account holder approves billing and the owner enables the server flag.</span></div></div>
     <button className="primary-action" onClick={() => generate.mutate({ model: modelId, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio })} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
-    {models.isError && <p className="section-description">Video catalogue unavailable: {models.error.message}</p>}
+    {models.isError && <p className="section-description">J.A.R.V.I.S could not load video options. Please try again later.</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
-    {jobMessage && <p className="section-description">{jobMessage}</p>}
+    {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
     {videoUrl && <div className="video-output"><video controls src={videoUrl} /><a className="primary-action" href={videoUrl} target="_blank" rel="noreferrer">Open generated video</a></div>}
     <div className="video-assembly-panel">
       <div className="panel-heading"><div><span className="section-eyebrow">SHOTSTACK ASSEMBLY</span><h3>Combine generated clips</h3></div><Video size={18} /></div>
@@ -652,7 +649,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
       }}>{assembly.isPending ? "Queueing assembly…" : "Assemble video (10-minute max)"}</button>
       {renderId && <p className="section-description">Render ID: {renderId} · Status: {renderStatus.data?.status ?? "queued"}</p>}
       {renderStatus.data?.url && <div className="video-output"><video controls src={renderStatus.data.url} /><a className="primary-action" href={renderStatus.data.url} target="_blank" rel="noreferrer">Open assembled video</a></div>}
-      <p className="section-description">Video assembly and narration will unlock when their exact provider prices, wallet reservations, and cost settlement are verified. This assembly step does not submit additional Seedance jobs. Background music remains an optional licensed URL you supply.</p>
+      <p className="section-description">Video assembly and narration will unlock when their exact provider prices, wallet reservations, and cost settlement are verified. This assembly step does not submit additional AI footage jobs. Background music remains an optional licensed URL you supply.</p>
     </div>
   </div>;
 }
