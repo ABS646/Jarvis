@@ -661,6 +661,7 @@ export const appRouter = router({
         aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
         resolution: z.enum(["480p", "720p", "1080p"]),
         generateAudio: z.boolean().default(false),
+        referenceImageStorageKey: z.string().trim().min(1).max(500),
       }))
       .mutation(async ({ ctx, input }) => {
         if (process.env.JARVIS_VIDEO_GENERATION_ENABLED !== "true" || process.env.JARVIS_VIDEO_BILLING_READY !== "true") {
@@ -674,6 +675,17 @@ export const appRouter = router({
         const model = (catalogue.data ?? []).find(item => item.id === input.model);
         if (!model || typeof model.id !== "string" || model.id.toLowerCase().startsWith("google/")) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That non-Google video model is not currently available." });
+        }
+        if (input.model !== "meta/muse-video-2") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This model is not approved for real-person character references. Choose Meta Muse Video 2. No video was submitted." });
+        }
+        if (!input.referenceImageStorageKey.startsWith("users/" + ctx.user.id + "/media/") || input.referenceImageStorageKey.includes("..")) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "The selected photo does not belong to your account. No video was submitted." });
+        }
+        const referenceImageUrl = await storageGetSignedUrl(input.referenceImageStorageKey);
+        const referenceCheck = await fetch(referenceImageUrl, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(10000) });
+        if (!referenceCheck.ok || !referenceCheck.headers.get("content-type")?.startsWith("image/")) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "J.A.R.V.I.S could not verify the attached photo. Nothing was submitted; upload it again." });
         }
         const durations = Array.isArray(model.supported_durations) ? model.supported_durations as number[] : [];
         const resolutions = Array.isArray(model.supported_resolutions) ? model.supported_resolutions as string[] : [];
@@ -719,7 +731,7 @@ export const appRouter = router({
             method: "POST",
             headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "application/json", "Idempotency-Key": idempotencyKey },
             redirect: "error",
-            body: JSON.stringify({ model: input.model, prompt: input.prompt, duration: input.duration, aspect_ratio: input.aspectRatio, resolution: input.resolution, generate_audio: input.generateAudio }),
+            body: JSON.stringify({ model: input.model, prompt: input.prompt, duration: input.duration, aspect_ratio: input.aspectRatio, resolution: input.resolution, generate_audio: input.generateAudio, input_references: [{ type: "image_url", image_url: { url: referenceImageUrl } }] }),
           });
         } catch (error) {
           // The provider may have accepted the job before the network failed. Keep the reservation held.
