@@ -402,6 +402,31 @@ export async function recoverStaleBackgroundJobs() {
   return { recovered: recoverable.length };
 }
 
+export async function listLeadHunterBackgroundJobs(userId: number, limit = 10) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 30);
+  const result = await db.execute(sql`
+    SELECT id, status, attempts,
+      "runAfter" AS "runAfter", "lockedAt" AS "lockedAt",
+      "lastError" AS "lastError", "resultPayload" AS "resultPayload",
+      "createdAt" AS "createdAt", "updatedAt" AS "updatedAt",
+      payload::jsonb ->> 'taskId' AS "taskId",
+      payload::jsonb ->> 'marketIndex' AS "marketIndex",
+      payload::jsonb -> 'markets' -> 0 ->> 'city' AS city,
+      payload::jsonb -> 'markets' -> 0 ->> 'country' AS country
+    FROM background_jobs
+    WHERE "userId" = ${userId} AND kind = 'lead_hunter_campaign'
+    ORDER BY id DESC
+    LIMIT ${safeLimit}
+  `);
+  return (result.rows ?? []) as Array<{
+    id: number; status: string; attempts: number; runAfter: Date; lockedAt: Date | null;
+    lastError: string | null; resultPayload: string | null; createdAt: Date; updatedAt: Date;
+    taskId: string | null; marketIndex: string | null; city: string | null; country: string | null;
+  }>;
+}
+
 export async function getBackgroundJobByIdempotencyKey(idempotencyKey: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
