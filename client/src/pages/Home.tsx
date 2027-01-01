@@ -122,7 +122,7 @@ type ChatMessage = { role: "user" | "assistant"; content: string | ChatContentPa
 type ChatProgressStep = { id: string; title: string; status: "running" | "completed" | "failed" };
 type TaskStage = "Pending" | "Running" | "Reasoning" | "Preparing" | "Awaiting approval" | "Approved" | "Complete" | "Failed" | "Cancelled";
 type TaskItem = { id: string; title: string; detail: string; stage: TaskStage; progress: number; approvalRequired: boolean };
-type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string };
+type LocalAttachment = { id: string; name: string; type: string; size: number; dataUrl: string; textContent?: string; textTruncated?: boolean; previewUrl?: string; storageKey?: string; file?: File; uploadStatus?: "uploading" | "ready" | "failed"; uploadProgress?: number; uploadError?: string };
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
 type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
@@ -833,6 +833,7 @@ export default function Home() {
   const [voiceCallMode, setVoiceCallMode] = useState(false);
   const [recordingVoiceNote, setRecordingVoiceNote] = useState(false);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDetail, setNewTaskDetail] = useState("");
