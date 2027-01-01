@@ -24,6 +24,14 @@ describe("private media bucket setup", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toMatchObject({ public: false });
   });
 
+  it("recognizes statusCode 409 even when the HTTP response is 400", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(400, { statusCode: "409" }))
+      .mockResolvedValueOnce(jsonResponse(200, { message: "updated" }))
+      .mockResolvedValueOnce(jsonResponse(200, { id: "jarvis-media", public: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(ensurePrivateBucket("https://example.supabase.co", "service-role-secret")).resolves.toBeUndefined();
+  });
   it("rejects an existing bucket if privacy cannot be enforced", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse(409, { message: "Bucket already exists" }))
