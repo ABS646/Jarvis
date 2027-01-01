@@ -182,6 +182,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     source: "OpenStreetMap / Overpass",
     markets: [result],
     leads: savedLeads,
+    error: cityError,
     note: "Saved immediately to the existing Lead Hunter database. Businesses without a public email remain available for manual review; no outreach was sent.",
   };
 }
