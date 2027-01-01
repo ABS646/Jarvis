@@ -126,6 +126,7 @@ type LocalAttachment = { id: string; name: string; type: string; size: number; d
 type ChatSession = { id: string; title: string; updatedAt: number; messages: ChatMessage[]; archived?: boolean };
 type VideoScene = { title: string; caption: string; visual: string; accent: string };
 type VideoPlan = { title: string; summary: string; scenes: VideoScene[]; durationSeconds: number; aspectRatio: "16:9" | "9:16" | "1:1"; style: string };
+type VideoReferenceImage = { storageKey: string; url: string; fileName: string };
 
 const MAX_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
@@ -519,7 +520,7 @@ function OwnerBudgetPanel({ onNotice }: { onNotice: (title: string, detail: stri
   </div>;
 }
 
-function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: string, detail: string) => void; isOwner: boolean }) {
+function PaidVideoGenerationPanel({ onNotice, isOwner, referenceImage }: { onNotice: (title: string, detail: string) => void; isOwner: boolean; referenceImage: VideoReferenceImage | null }) {
   const models = trpc.video.models.useQuery(undefined, { retry: false });
   const [modelId, setModelId] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -535,7 +536,9 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
   const [narrationText, setNarrationText] = useState("");
   const [musicUrl, setMusicUrl] = useState("");
   const [renderId, setRenderId] = useState("");
-  const preferredModelId = "bytedance/seedance-2.0-mini";
+  const preferredModelId = "meta/muse-video-2";
+  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [quotedPrice, setQuotedPrice] = useState<{ estimatedCredits: number; unlimited: boolean; estimatedUsd?: number; model?: string } | null>(null);
   const selected = models.data?.find(item => item.id === modelId);
   const quote = trpc.video.quote.useMutation();
   const generate = trpc.video.generate.useMutation({
@@ -548,9 +551,16 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
       const price = await quote.mutateAsync({ model: selected.id, duration, resolution, generateAudio });
       const cost = price.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + price.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
       const owner = isOwner && price.estimatedUsd !== undefined ? "\n\nModel: " + price.model + "\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
-      const promptText = "Create your video with J.A.R.V.I.S?\n\nDuration: " + duration + " seconds\nResolution: " + resolution + "\nFormat: " + aspectRatio + "\n" + cost + owner + "\n\nContinue?";
-      if (!window.confirm(promptText)) return;
-      generate.mutate({ model: selected.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio });
+      if (!referenceImage?.storageKey || !referenceImage.url) {
+        setJobMessage("No usable photo reference is attached. Nothing was submitted. Attach the photo again and wait for its upload to finish.");
+        return;
+      }
+      if (selected.id !== "meta/muse-video-2") {
+        setJobMessage("The selected model is not approved for real-person reference photos. Nothing was submitted.");
+        return;
+      }
+      setQuotedPrice(price);
+      setShowConfirmation(true);
     } catch { setJobMessage("J.A.R.V.I.S could not verify the credit amount. Nothing was submitted."); }
   };
   const narration = trpc.video.generateNarration.useMutation({
@@ -606,13 +616,32 @@ function PaidVideoGenerationPanel({ onNotice, isOwner }: { onNotice: (title: str
       
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-      <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+      <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.filter(value => value === "16:9" || value === "9:16").map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field video-audio-toggle"><span>Generated audio</span><input type="checkbox" checked={generateAudio} onChange={event => setGenerateAudio(event.target.checked)} /><small>Include generated audio when a matching audio price is available. Otherwise the request is safely rejected before submission.</small></label>
     </div>
     <p className="section-description">{models.isLoading ? "Preparing video options…" : selected ? "Video settings are ready. J.A.R.V.I.S will confirm the credit amount before submission." : "Video generation is temporarily unavailable."}</p>
     <p className="section-description">J.A.R.V.I.S creates short clips. Use the storyboard planner above and assemble clips into a finished video up to 10 minutes.</p>
     <div className="info-callout"><ShieldCheck size={16} /><div><strong>Shared-budget protection</strong><span>Each request requires a verified price and a credit reservation before submission. The final charge is reconciled after generation.</span></div></div>
-    <button className="primary-action" onClick={() => void confirmAndGenerate()} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    <div className="video-reference-card">
+      {referenceImage?.url ? <img src={referenceImage.url} alt="Selected character reference" /> : <div className="video-reference-empty">No photo attached</div>}
+      <div><strong>Character reference</strong><span>{referenceImage?.fileName ?? "Attach a photo in chat first"}</span><small>The photo is sent as a reference image, not used as the opening frame.</small></div>
+    </div>
+    <button className="primary-action" onClick={() => void confirmAndGenerate()} disabled={generate.isPending || Boolean(jobId) || prompt.trim().length < 8 || !selected?.generationEnabled || !referenceImage?.storageKey}>{generate.isPending ? "Submitting…" : selected?.generationEnabled ? "Generate AI video" : "Paid generation locked"}</button>
+    {showConfirmation && quotedPrice && referenceImage && <div className="video-confirmation" role="dialog" aria-modal="true" aria-label="Confirm video generation">
+      <div className="video-confirmation-card">
+        <h3>Confirm video with your photo</h3>
+        <img src={referenceImage.url} alt="Photo that will be sent as the character reference" />
+        <p><strong>{referenceImage.fileName}</strong></p>
+        <p>Your photo will be sent to Meta Muse Video 2 as a character reference, not as the opening frame.</p>
+        <p>{duration}s · {resolution} · {aspectRatio} · {generateAudio ? "Audio on" : "Audio off"}</p>
+        <p>{quotedPrice.unlimited ? "Owner account: unlimited credits." : "Maximum charge: " + quotedPrice.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits."}</p>
+        {isOwner && quotedPrice.estimatedUsd !== undefined && <p>{"Estimated provider maximum: $" + quotedPrice.estimatedUsd.toFixed(4) + " USD"}</p>}
+        <div className="video-action-row">
+          <button className="secondary-action" onClick={() => setShowConfirmation(false)}>Cancel</button>
+          <button className="primary-action" onClick={() => { setShowConfirmation(false); generate.mutate({ model: selected!.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio, referenceImageStorageKey: referenceImage.storageKey }); }}>Confirm &amp; generate</button>
+        </div>
+      </div>
+    </div>
     {models.isError && <p className="section-description">J.A.R.V.I.S could not load video options. Please try again later.</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
     {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
@@ -1836,7 +1865,15 @@ export default function Home() {
     <section className="workspace-page">
       <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
       <VideoStudioPanel onNotice={flash} />
-      <PaidVideoGenerationPanel onNotice={flash} isOwner={auth.user?.role === "admin"} />
+      <PaidVideoGenerationPanel onNotice={flash} isOwner={auth.user?.role === "admin"} referenceImage={(() => {
+        for (let index = chatHistory.length - 1; index >= 0; index -= 1) {
+          const message = chatHistory[index];
+          if (message.role !== "user" || typeof message.content === "string") continue;
+          const imagePart = message.content.find(part => part.type === "image_url" && Boolean(part.image_url.storageKey));
+          if (imagePart?.type === "image_url") return { storageKey: imagePart.image_url.storageKey!, url: imagePart.image_url.url, fileName: imagePart.image_url.fileName ?? "Attached photo" };
+        }
+        return null;
+      })()} />
       <div className="surface-panel table-panel">
         <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
         {videoJobs.isLoading ? <p className="section-muted">Loading saved video jobs…</p> : videoJobs.data?.length ? <div className="knowledge-source-list">{videoJobs.data.map(job => <div className="knowledge-source-row" key={job.jobId}><div className="knowledge-source-icon"><Video size={17} /></div><div className="knowledge-source-copy"><strong>{auth.user?.role === "admin" ? (job.model ?? "Video model") : "J.A.R.V.I.S video"}</strong><span>{auth.user?.role === "admin" && job.estimatedUsd != null ? "Estimated provider cost $" + job.estimatedUsd.toFixed(4) : "Saved generation"}</span></div><button className="secondary-action compact-action" onClick={() => { const messages: ChatMessage[] = [...chatHistory, { role: "assistant" as const, content: "J.A.R.V.I.S is tracking this saved video. Its progress will appear here until it is ready.", videoJobId: job.jobId, videoStartedAt: Date.now() }].slice(-24); chatHistoryRef.current = messages; setChatHistory(messages); navigateTo("AI Assistant"); }}>Track in chat</button></div>)}</div> : <div className="empty-state compact"><Video size={20} /><strong>No saved video jobs</strong><span>Submitted generations will remain available here so tracking can resume after reopening J.A.R.V.I.S.</span></div>}
