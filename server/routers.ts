@@ -93,8 +93,16 @@ export const appRouter = router({
   }),
   leadCampaigns: router({
     advance: adminProcedure.mutation(async ({ ctx }) => {
-      const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
-      return { status: result.status };
+      const startedAt = Date.now();
+      try {
+        const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
+        console.info("[Lead Hunter] advance completed", { userId: ctx.user.id, durationMs: Date.now() - startedAt, status: result.status, jobId: "jobId" in result ? result.jobId : null });
+        return { ...result, durationMs: Date.now() - startedAt };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Lead Hunter advance failed";
+        console.error("[Lead Hunter] advance failed", { userId: ctx.user.id, durationMs: Date.now() - startedAt, error: message });
+        throw error;
+      }
     }),
     stop: adminProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
   }),

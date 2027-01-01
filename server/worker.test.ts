@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backgroundRetryDelayMs, clampLeadCampaignCapacity, MAX_BACKGROUND_JOB_ATTEMPTS } from "./worker";
+import { backgroundRetryDelayMs, clampLeadCampaignCapacity, MARKETS_PER_BATCH, MAX_BACKGROUND_JOB_ATTEMPTS } from "./worker";
 
 describe("background job retry policy", () => {
   it("uses bounded exponential backoff", () => {
@@ -29,5 +29,11 @@ describe("Lead Hunter campaign capacity", () => {
   it("returns no remaining capacity once 100 leads have been saved", () => {
     expect(clampLeadCampaignCapacity(120, 20)).toEqual({ totalSaved: 100, remaining: 0 });
     expect(clampLeadCampaignCapacity(100, 500)).toEqual({ totalSaved: 100, remaining: 0 });
+  });
+});
+
+describe("Lead Hunter city execution", () => {
+  it("limits each advance request to one city", () => {
+    expect(MARKETS_PER_BATCH).toBe(1);
   });
 });
