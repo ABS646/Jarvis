@@ -641,7 +641,7 @@ function PaidVideoGenerationPanel({ onNotice, isOwner, referenceImage }: { onNot
           <button className="primary-action" onClick={() => { setShowConfirmation(false); generate.mutate({ model: selected!.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio, referenceImageStorageKey: referenceImage.storageKey }); }}>Confirm &amp; generate</button>
         </div>
       </div>
-    </div>
+    </div>}
     {models.isError && <p className="section-description">J.A.R.V.I.S could not load video options. Please try again later.</p>}
     {!selected?.generationEnabled && <p className="section-description">The free local storyboard renderer remains available. No paid video request can be submitted while this control is locked.</p>}
     {jobMessage && <p className="section-description">{cleanVideoText(jobMessage)}</p>}
