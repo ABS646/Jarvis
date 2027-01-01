@@ -1442,11 +1442,12 @@ export default function Home() {
           role: message.role,
           content: typeof message.content === "string"
             ? message.content.trim().slice(0, 6000)
-            : message.content.flatMap(part => part.type === "text"
-              ? [{ ...part, text: part.text.trim().slice(0, 6000) }]
-              : part.type === "image_url"
-                ? [{ type: "image_url" as const, image_url: { url: part.image_url.url, detail: part.image_url.detail } }]
-                : [{ type: "text" as const, text: "[Attachment saved: " + (part.type === "video_url" ? part.video_url.fileName ?? "video" : part.file_url.fileName ?? "file") + ". J.A.R.V.I.S can display this file, but cannot analyze this format in the current chat model.]" }]),
+            : message.content.map((part): ChatContentPart => {
+              if (part.type === "text") return { ...part, text: part.text.trim().slice(0, 6000) };
+              if (part.type === "image_url") return { type: "image_url", image_url: { url: part.image_url.url, detail: part.image_url.detail } };
+              const fileName = part.type === "video_url" ? part.video_url.fileName ?? "video" : part.file_url.fileName ?? "file";
+              return { type: "text", text: "[Attachment saved: " + fileName + ". J.A.R.V.I.S can display this file, but cannot analyze this format in the current chat model.]" };
+            }),
         }))
         .filter(message => typeof message.content === "string"
           ? Boolean(message.content)
