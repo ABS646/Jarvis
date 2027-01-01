@@ -59,15 +59,15 @@ const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
   z.object({
     type: z.literal("image_url"),
-    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional() }),
+    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("file_url"),
-    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
+    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("video_url"),
-    video_url: z.object({ url: z.string().min(1).max(16_000_000) }),
+    video_url: z.object({ url: z.string().min(1).max(16_000_000), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
 ]);
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
@@ -88,7 +88,7 @@ export const appRouter = router({
         const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-120) || "upload";
         const stored = await storagePut(`users/${ctx.user.id}/media/${randomUUID()}-${safeName}`, buffer, input.contentType);
         const downloadUrl = await storageGetSignedUrl(stored.key);
-        return { fileName: input.fileName, contentType: input.contentType, size: buffer.length, url: downloadUrl };
+        return { fileName: input.fileName, contentType: input.contentType, size: buffer.length, url: downloadUrl, storageKey: stored.key };
       }),
   }),
   leadCampaigns: router({
@@ -120,14 +120,34 @@ export const appRouter = router({
   }),
 
   chats: router({
-    list: protectedProcedure.query(({ ctx }) => listChatSessions(ctx.user.id)),
+    list: protectedProcedure.query(async ({ ctx }) => {
+    const sessions = await listChatSessions(ctx.user.id);
+    return Promise.all(sessions.map(async session => ({
+      ...session,
+      messages: await Promise.all((session.messages as Array<Record<string, unknown>>).map(async message => {
+        if (!Array.isArray(message.content)) return message;
+        const content = await Promise.all(message.content.map(async part => {
+          if (!part || typeof part !== "object") return part;
+          const item = part as Record<string, any>;
+          const storageKey = item.type === "image_url" ? item.image_url?.storageKey : item.type === "video_url" ? item.video_url?.storageKey : item.type === "file_url" ? item.file_url?.storageKey : undefined;
+          if (typeof storageKey !== "string" || !storageKey.startsWith("users/" + ctx.user.id + "/media/")) return part;
+          const url = await storageGetSignedUrl(storageKey);
+          if (item.type === "image_url") return { ...item, image_url: { ...item.image_url, url } };
+          if (item.type === "video_url") return { ...item, video_url: { ...item.video_url, url } };
+          if (item.type === "file_url") return { ...item, file_url: { ...item.file_url, url } };
+          return part;
+        }));
+        return { ...message, content };
+      })),
+    })));
+  }),
     save: protectedProcedure
       .input(z.object({
         id: z.string().min(1).max(96),
         title: z.string().trim().min(1).max(191),
         messages: z.array(z.object({
           role: z.enum(["user", "assistant", "system"]),
-          content: z.string().max(20000),
+          content: z.union([z.string().max(20000), chatContentPart.array().min(1).max(9)]),
           videoJobId: z.string().trim().min(6).max(191).optional(),
           videoStartedAt: z.number().int().nonnegative().optional(),
           videoSubmitting: z.boolean().optional(),
