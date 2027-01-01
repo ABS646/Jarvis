@@ -165,10 +165,10 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   };
   await createActivityEvent({
     userId,
-    kind: "success",
-    message: `Lead Hunter saved ${savedLeads.length} no-website prospects in ${market.city}, ${market.country}.`,
+    kind: cityError ? "error" : "success",
+    message: cityError ?? `Lead Hunter saved ${savedLeads.length} no-website prospects in ${market.city}, ${market.country}.`,
     metadata: JSON.stringify({ maximum: cap, ...result, source: "OpenStreetMap / Overpass" }),
-  });
+  }).catch(error => console.error("[Lead Hunter] Activity record failed", shortError(error, "activity write failed")));
   return {
     requestedMaximum: cap,
     totalSaved: savedLeads.length,
