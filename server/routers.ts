@@ -315,6 +315,16 @@ export const appRouter = router({
         return { ...result, durationMs: Date.now() - startedAt };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Lead Hunter advance failed";
+        try {
+          const db = await getDb();
+          if (db) await db.execute(sql`
+            UPDATE lead_discovery_jobs
+            SET status = 'error', last_error = ${message.slice(0, 2000)}, updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND status = 'running'
+          `);
+        } catch (recordError) {
+          console.error("[Lead Hunter] Could not persist worker error", recordError instanceof Error ? recordError.message : "unknown error");
+        }
         console.error("[Lead Hunter] advance failed", { userId: ctx.user.id, durationMs: Date.now() - startedAt, error: message });
         throw error;
       }
