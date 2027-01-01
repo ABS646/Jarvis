@@ -28,6 +28,7 @@ import { generateNarrationAudio } from "./elevenlabs";
 import { executeAgentTool } from "./agent-tools";
 import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
+import { discoverRestaurantLeads } from "./lead-hunter/chat-discovery";
 import { estimateVideoCostFromPricingSkus } from "../shared/video-pricing";
 import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
 import { storagePut, storageGetSignedUrl } from "./storage";
@@ -1430,8 +1431,6 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
-
-        // Ensure a discovery job row exists and respect pause + daily target.
         await db.execute(sql`
           INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
           VALUES (${ctx.user.id}, ${input.country}, ${input.city}, ${input.category}, ${Math.max(input.limit, 40)}, 'running', CURRENT_DATE)
@@ -1441,8 +1440,6 @@ export const appRouter = router({
             run_date = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN CURRENT_DATE ELSE lead_discovery_jobs.run_date END,
             discovered_today = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN 0 ELSE lead_discovery_jobs.discovered_today END
         `);
-        // Reserve this batch atomically before calling public providers. Concurrent requests
-        // cannot each observe the same remaining allowance and exceed the daily target.
         const reservationRows = await db.execute(sql`
           WITH candidate AS (
             SELECT id, daily_target, discovered_today,
@@ -1470,168 +1467,44 @@ export const appRouter = router({
               AND city = ${input.city} AND category = ${input.category} LIMIT 1
           `);
           const state = (stateRows.rows ?? [])[0] as { status: string; dailyTarget: number; discoveredToday: number } | undefined;
-          if (state?.status === "paused") {
-            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Discovery for this market is paused. Resume it before running again." });
-          }
-          return {
-            found: 0, saved: 0, remaining: 0,
-            source: "OpenStreetMap / Overpass",
-            attribution: "© OpenStreetMap contributors. Daily target already reached for this market.",
-          };
+          if (state?.status === "paused") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Discovery for this market is paused. Resume it before running again." });
+          return { found: 0, saved: 0, remaining: 0, source: "OpenStreetMap / Overpass", attribution: "Daily target already reached for this market." };
         }
         const batchLimit = reservation.discoveredToday - reservation.reservationStart;
         const remaining = Math.max(0, reservation.dailyTarget - reservation.reservationStart);
-        const releaseReservation = async () => {
+        try {
+          const result = await discoverRestaurantLeads(ctx.user.id, [{ city: input.city, country: input.country, category: input.category }], batchLimit);
+          const saved = result.totalSaved;
+          const error = result.error ?? null;
+          await db.execute(sql`
+            UPDATE lead_discovery_jobs SET
+              discovered_today = GREATEST(0, discovered_today - ${batchLimit - saved}),
+              status = CASE WHEN status = 'paused' THEN 'paused' ELSE ${error ? "error" : "idle"} END,
+              last_error = ${error},
+              last_run_at = now(),
+              updated_at = now()
+            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
+          `);
+          return {
+            found: result.markets[0]?.found ?? 0,
+            saved,
+            remaining: Math.max(0, remaining - saved),
+            source: result.source,
+            attribution: error ?? "© OpenStreetMap contributors. Data used under the ODbL. Businesses without public contact details may still be saved for manual review.",
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Lead Hunter discovery failed.";
           await db.execute(sql`
             UPDATE lead_discovery_jobs SET
               discovered_today = GREATEST(0, discovered_today - ${batchLimit}),
-              status = CASE WHEN status = 'running' THEN 'idle' ELSE status END,
+              status = 'error',
+              last_error = ${message.slice(0, 2000)},
+              last_run_at = now(),
               updated_at = now()
-            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city}
-              AND category = ${input.category} AND run_date = CURRENT_DATE
-          `);
-        };
-
-        const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
-        geocodeUrl.search = new URLSearchParams({ city: input.city, country: input.country, format: "jsonv2", limit: "1" }).toString();
-        let geoResponse: Response;
-        try {
-          geoResponse = await fetch(geocodeUrl, {
-            headers: { "User-Agent": "JARVIS-LeadHunter/1.0 (business discovery; contact: support@jarvis.app)", "Accept-Language": "en" },
-            signal: AbortSignal.timeout(15000),
-          });
-        } catch {
-          await releaseReservation();
-          await db.execute(sql`
-            UPDATE lead_discovery_jobs SET status = 'error', last_error = ${"Geocoding request failed"}, last_run_at = now(), updated_at = now()
             WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
           `);
-          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service could not be reached. Try again later." });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: `Lead Hunter failed in ${input.city}, ${input.country}: ${message.slice(0, 400)}` });
         }
-        if (!geoResponse.ok) {
-          await db.execute(sql`
-            UPDATE lead_discovery_jobs SET discovered_today = GREATEST(0, discovered_today - ${batchLimit}), status = 'error', last_error = ${"Geocoding unavailable"}, last_run_at = now(), updated_at = now()
-            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
-          `);
-          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public location service is temporarily unavailable. Try again later." });
-        }
-        const geo = await geoResponse.json() as Array<{ boundingbox?: string[]; display_name?: string }>;
-        const bounds = geo[0]?.boundingbox?.map(Number);
-        if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
-          await releaseReservation();
-          throw new TRPCError({ code: "NOT_FOUND", message: "We couldn't locate that city and country. Check the spelling and try again." });
-        }
-        const [south, north, west, east] = bounds;
-        const bbox = `${south},${west},${north},${east}`;
-        const selectors = input.category === "all"
-          ? [`["shop"]`, `["office"]`, `["craft"]`, `["amenity"~"restaurant|cafe|clinic|pharmacy|bank|fuel|car_rental|car_wash|laundry|barber|hairdresser|dentist|doctors|hospital|veterinary"]`]
-          : [`["${input.category}"]`];
-        const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\n");
-        const overpassQuery = `[out:json][timeout:25];(${clauses});out center tags ${batchLimit * 2};`;
-        let response: Response;
-        try {
-          response = await fetch("https://overpass-api.de/api/interpreter", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
-            body: new URLSearchParams({ data: overpassQuery }),
-            signal: AbortSignal.timeout(35000),
-          });
-        } catch {
-          await releaseReservation();
-          await db.execute(sql`
-            UPDATE lead_discovery_jobs SET status = 'error', last_error = ${"Overpass request failed"}, last_run_at = now(), updated_at = now()
-            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
-          `);
-          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map could not be reached. Wait a minute and retry." });
-        }
-        if (!response.ok) {
-          await db.execute(sql`
-            UPDATE lead_discovery_jobs SET discovered_today = GREATEST(0, discovered_today - ${batchLimit}), status = 'error', last_error = ${"Overpass rate limited or unavailable"}, last_run_at = now(), updated_at = now()
-            WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
-          `);
-          throw new TRPCError({ code: "BAD_GATEWAY", message: "The public business map is busy or rate-limiting requests. Wait a minute and retry." });
-        }
-        const payload = await response.json() as { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };
-        const candidates = (payload.elements ?? []).filter(item => {
-          const tags = item.tags ?? {};
-          const hasContact = Boolean(tags.phone || tags["contact:phone"] || tags.email || tags["contact:email"]);
-          return Boolean(tags.name) && !tags.website && !tags["contact:website"] && !tags.url && hasContact;
-        }).slice(0, batchLimit);
-
-        let saved = 0;
-        for (const item of candidates) {
-          const tags = item.tags ?? {};
-          const category = tags.shop ? `Shop · ${tags.shop}`
-            : tags.office ? `Office · ${tags.office}`
-            : tags.craft ? `Craft · ${tags.craft}`
-            : tags.amenity ? `Service · ${tags.amenity}`
-            : "Business";
-          const phone = tags.phone ?? tags["contact:phone"] ?? null;
-          const email = tags.email ?? tags["contact:email"] ?? null;
-          const contactPage = tags["contact:website"] ?? tags.website ?? null;
-          const sourceKey = `${item.type}/${item.id}`;
-          const sourceUrl = `https://www.openstreetmap.org/${item.type}/${item.id}`;
-          const hasActiveSocial = Boolean(tags.facebook || tags.instagram || tags["contact:facebook"] || tags["contact:instagram"] || tags["contact:twitter"]);
-          const industryFit = Boolean(tags.shop || tags.office || tags.craft || tags.amenity);
-          const hasAiChat = Boolean(tags["ai:chat"] || tags.chatbot || tags["contact:chatbot"]);
-          const scored = scoreLead({
-            hasWebsite: false,
-            hasActiveSocial,
-            hasReachableContact: Boolean(phone || email),
-            industryFit,
-            hasAiChat,
-          });
-          if (!scored.qualified) continue;
-          const score = scored.score;
-          const normalizedName = tags.name.trim().toLowerCase().replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ");
-          const qualificationReason = scored.reasons.join("; ");
-          const insert = await db.execute(sql`
-            INSERT INTO lead_prospects (
-              user_id, source_key, name, category, city, country, website, phone, email, contact_page,
-              source_url, score, status, qualification_reason, normalized_name, notes
-            ) VALUES (
-              ${ctx.user.id}, ${sourceKey}, ${tags.name}, ${category}, ${input.city}, ${input.country},
-              NULL, ${phone}, ${email}, ${contactPage}, ${sourceUrl}, ${score}, 'discovered',
-              ${qualificationReason}, ${normalizedName}, ${"Discovered via OpenStreetMap Overpass. Prioritized because no website tag was present."}
-            )
-            ON CONFLICT (user_id, source_key) DO UPDATE SET
-              name = EXCLUDED.name,
-              category = EXCLUDED.category,
-              phone = COALESCE(EXCLUDED.phone, lead_prospects.phone),
-              email = COALESCE(EXCLUDED.email, lead_prospects.email),
-              contact_page = COALESCE(EXCLUDED.contact_page, lead_prospects.contact_page),
-              source_url = EXCLUDED.source_url,
-              score = GREATEST(lead_prospects.score, EXCLUDED.score),
-              qualification_reason = COALESCE(EXCLUDED.qualification_reason, lead_prospects.qualification_reason),
-              normalized_name = COALESCE(EXCLUDED.normalized_name, lead_prospects.normalized_name),
-              updated_at = now()
-            RETURNING (xmax = 0) AS inserted
-          `);
-          const row = (insert.rows ?? [])[0] as { inserted?: boolean } | undefined;
-          if (row?.inserted) saved += 1;
-        }
-
-        await db.execute(sql`
-          UPDATE lead_discovery_jobs SET
-            discovered_today = GREATEST(0, discovered_today - ${batchLimit - saved}),
-            status = CASE WHEN status = 'paused' THEN 'paused' ELSE 'idle' END,
-            last_error = NULL,
-            last_run_at = now(),
-            updated_at = now()
-          WHERE user_id = ${ctx.user.id} AND country = ${input.country} AND city = ${input.city} AND category = ${input.category}
-        `);
-        await createActivityEvent({
-          userId: ctx.user.id, kind: "success",
-          message: `Lead discovery found ${candidates.length} no-website businesses in ${input.city}; saved ${saved} new prospects.`,
-          metadata: JSON.stringify({ city: input.city, country: input.country, found: candidates.length, saved }),
-        });
-        return {
-          found: candidates.length,
-          saved,
-          remaining: Math.max(0, remaining - saved),
-          source: "OpenStreetMap / Overpass",
-          attribution: "© OpenStreetMap contributors. Data used under the ODbL. Only publicly mapped businesses without a website tag were considered.",
-        };
       }),
 
     updateStatus: adminProcedure
