@@ -766,7 +766,7 @@ export default function Home() {
   const leadAdvance = trpc.leadCampaigns.advance.useMutation();
   const leadStop = trpc.leadCampaigns.stop.useMutation();
   const advancingRef = useRef(false);
-  const hasActiveCampaign = (workflowTasksQuery.data ?? []).some(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running"));
+  const hasActiveCampaign = (workflowTasksQuery.data ?? []).some(task => task.title === "Lead Hunter restaurant campaign" && (task.status === "pending" || task.status === "running" || task.status === "failed"));
   useEffect(() => {
     if (!hasActiveCampaign) return;
     const run = async () => {
