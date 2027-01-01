@@ -140,9 +140,6 @@ export default function LeadHunter() {
     onSuccess: () => utils.leads.discoveryJob.invalidate(),
     onError: error => window.alert(error.message),
   });
-  const pauseDiscovery = trpc.leads.pauseDiscovery.useMutation({
-    onSuccess: () => utils.leads.discoveryJob.invalidate(),
-  });
   const resumeDiscovery = trpc.leads.resumeDiscovery.useMutation({
     onSuccess: () => utils.leads.discoveryJob.invalidate(),
   });
