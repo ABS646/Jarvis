@@ -539,6 +539,17 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Video submitted. J.A.R.V.I.S will check its status."); onNotice("Video submitted", `Estimated maximum charge: ${result.estimatedUsd.toFixed(4)}. It is reserved against the shared budget.`); },
     onError: error => { setJobMessage(error.message); onNotice("Video could not start", error.message); },
   });
+  const confirmAndGenerate = async () => {
+    try {
+      if (!selected) return;
+      const price = await quote.mutateAsync({ model: selected.id, duration, resolution, generateAudio });
+      const cost = price.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + price.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
+      const owner = isOwner && price.estimatedUsd !== undefined ? "\\n\\nModel: " + price.model + "\\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
+      const promptText = "Create your video with J.A.R.V.I.S?\\n\\nDuration: " + duration + " seconds\\nResolution: " + resolution + "\\nFormat: " + aspectRatio + "\\n" + cost + owner + "\\n\\nContinue?";
+      if (!window.confirm(promptText)) return;
+      generate.mutate({ model: selected.id, prompt: prompt.trim(), duration, aspectRatio, resolution, generateAudio });
+    } catch { setJobMessage("J.A.R.V.I.S could not verify the credit amount. Nothing was submitted."); }
+  };
   const narration = trpc.video.generateNarration.useMutation({
     onSuccess: result => { setVoiceoverUrl(result.url); setJobMessage(`Narration generated with ElevenLabs (${result.characterCount.toLocaleString()} characters). The temporary media URL is ready for assembly.`); onNotice("Narration ready", "Your generated narration is attached to the assembly form."); },
     onError: error => { setJobMessage(error.message); onNotice("Narration generation failed", error.message); },
