@@ -26,9 +26,10 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
     geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
     const geoResponse = await fetch(geocodeUrl, {
-      headers: { "User-Agent": "JARVIS-LeadHunter/1.0", "Accept-Language": "en,ar;q=0.9" },
-      signal: AbortSignal.timeout(8000),
+      headers: { "User-Agent": "J.A.R.V.I.S Lead Hunter/1.1 (https://jarvis-abs-bbb7.vercel.app)", "Accept": "application/json", "Accept-Language": "en,ar;q=0.9" },
+      signal: AbortSignal.timeout(2500),
     });
+    console.info("[Lead Hunter] Nominatim response", { city: market.city, status: geoResponse.status, ok: geoResponse.ok });
     const geo = await readJsonResponse<Array<{ boundingbox?: string[] }>>(geoResponse, "Location lookup for " + market.city + ", " + market.country);
     const bounds = geo[0]?.boundingbox?.map(Number);
     if (!bounds || bounds.length !== 4 || bounds.some(value => !Number.isFinite(value))) {
@@ -38,12 +39,28 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
     const [south, north, west, east] = bounds;
     const bbox = `${south},${west},${north},${east}`;
     const query = `[out:json][timeout:18];(nwr["amenity"~"restaurant|cafe"]["name"](${bbox}););out center tags ${Math.min(remaining * 3, 1500)};`;
-    const response = await fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "JARVIS-LeadHunter/1.0" },
-      body: new URLSearchParams({ data: query }),
-      signal: AbortSignal.timeout(22000),
-    });
+    const overpassEndpoints = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+    let response: Response | null = null;
+    let lastOverpassError: unknown;
+    for (const endpoint of overpassEndpoints) {
+      try {
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "J.A.R.V.I.S Lead Hunter/1.1 (https://jarvis-abs-bbb7.vercel.app)", "Accept": "application/json" },
+          body: new URLSearchParams({ data: query }),
+          signal: AbortSignal.timeout(3500),
+        });
+        console.info("[Lead Hunter] Overpass response", { city: market.city, endpoint, status: response.status, ok: response.ok });
+        if (response.ok) break;
+        if (![403, 406, 429, 502, 503, 504].includes(response.status)) break;
+        lastOverpassError = new Error(`Overpass returned HTTP ${response.status}`);
+        await new Promise(resolve => setTimeout(resolve, 1100));
+      } catch (error) {
+        lastOverpassError = error;
+        response = null;
+      }
+    }
+    if (!response) throw lastOverpassError instanceof Error ? lastOverpassError : new Error("Overpass request failed.");
     const payload = await readJsonResponse<{ elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> }>(response, "Restaurant map search for " + market.city);
     const candidates = (payload.elements ?? []).filter(item => {
       const tags = item.tags ?? {};
