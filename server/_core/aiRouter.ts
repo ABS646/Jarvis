@@ -31,6 +31,11 @@ export function classifyJarvisTask(
   messages: Array<{ role: string; content: unknown }>
 ): TaskClassification {
   const latest = [...messages].reverse().find(message => message.role === "user");
+  const hasImageAttachment = messages.some(message => message.role === "user" && Array.isArray(message.content)
+    && message.content.some(part => Boolean(part && typeof part === "object" && "type" in part && part.type === "image_url")));
+  if (hasImageAttachment) {
+    return { brain: "orchestrator", taskType: "research", reason: "An image attachment requires a vision-capable model." };
+  }
   const content = (typeof latest?.content === "string"
     ? latest.content
     : JSON.stringify(latest?.content ?? "")
