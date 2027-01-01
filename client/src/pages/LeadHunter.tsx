@@ -71,6 +71,7 @@ export default function LeadHunter() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
   const [city, setCity] = useState("Dubai");
+  const [additionalCitiesText, setAdditionalCitiesText] = useState("");
   const [country, setCountry] = useState("United Arab Emirates");
   const [category, setCategory] = useState<"all" | "shop" | "office" | "amenity" | "craft">("all");
   const [dailyTarget, setDailyTarget] = useState(5);
@@ -132,7 +133,7 @@ export default function LeadHunter() {
   const startCampaign = trpc.leadCampaigns.start.useMutation({
     onSuccess: async result => {
       await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
-      window.alert(`Lead Hunter queued a search in ${result.city}, ${result.country}. It will continue in the background even if you close the app. Each verified lead is saved immediately; no email is sent.`);
+      window.alert(`Lead Hunter queued ${result.cityCount} city search${result.cityCount === 1 ? "" : "es"}, starting with ${result.city}, ${result.country}. One city is processed per worker request. Results are saved immediately and the search continues after you close the app. No email is sent.`);
     },
     onError: error => window.alert(error.message),
   });
@@ -306,6 +307,10 @@ export default function LeadHunter() {
             <span className="section-muted">City / region</span>
             <input value={city} onChange={e => setCity(e.target.value)} style={{ minWidth: 140 }} />
           </label>
+          <label style={{ display: "grid", gap: 4, minWidth: 220 }}>
+            <span className="section-muted">Next cities (optional, one per line)</span>
+            <textarea value={additionalCitiesText} onChange={e => setAdditionalCitiesText(e.target.value)} rows={2} placeholder="Riyadh&#10;Jeddah&#10;Doha" style={{ minWidth: 220, resize: "vertical" }} />
+          </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">Category</span>
             <select value={category} onChange={e => setCategory(e.target.value as typeof category)}>
@@ -337,7 +342,10 @@ export default function LeadHunter() {
           <button
             className="primary-action"
             disabled={startCampaign.isPending || Boolean(campaignTask)}
-            onClick={() => startCampaign.mutate({ city, country, category, limit: Math.min(100, Math.max(5, dailyTarget)) })}
+            onClick={() => {
+              const additionalCities = [...new Set(additionalCitiesText.split(/[\r\n,]+/).map(value => value.trim()).filter(value => value.length >= 2 && value.toLowerCase() !== city.trim().toLowerCase()))].slice(0, 19);
+              startCampaign.mutate({ city, additionalCities, country, category, limit: 5 });
+            }}
           >
             <Search size={14} /> {startCampaign.isPending ? "Queueing…" : campaignTask ? "Search running…" : "Start 5-lead search"}
           </button>
