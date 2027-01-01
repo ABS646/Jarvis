@@ -711,7 +711,6 @@ export default function Home() {
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const videoGenerate = trpc.video.generate.useMutation();
-  const videoQuote = trpc.video.quote.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
