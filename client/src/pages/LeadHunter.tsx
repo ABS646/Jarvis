@@ -98,9 +98,10 @@ export default function LeadHunter() {
   const leadAdvance = trpc.leadCampaigns.advance.useMutation();
   const advancingRef = useRef(false);
   const campaignTask = (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign" && ["pending", "running"].includes(task.status));
+  const latestCampaignTask = campaignTask ?? (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign");
   const campaignDetail = (() => {
-    if (!campaignTask?.detail) return null;
-    try { return JSON.parse(campaignTask.detail) as { requestedMaximum?: number; totalSaved?: number; completedMarkets?: number; totalMarkets?: number; activeMarket?: { city?: string; country?: string } | null; lastError?: string | null; leads?: Lead[] }; }
+    if (!latestCampaignTask?.detail) return null;
+    try { return JSON.parse(latestCampaignTask.detail) as { requestedMaximum?: number; totalSaved?: number; completedMarkets?: number; totalMarkets?: number; activeMarket?: { city?: string; country?: string } | null; lastError?: string | null; leads?: Lead[] }; }
     catch { return null; }
   })();
   useEffect(() => {
@@ -354,8 +355,8 @@ export default function LeadHunter() {
         </p>
       </section>
 
-      {(campaignTask || campaignTasks.data?.some(task => task.title === "Lead Hunter restaurant campaign")) && <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
-        <div className="panel-heading"><div><span className="section-eyebrow">BACKGROUND SEARCH</span><h2 style={{ margin: 0 }}>Lead Hunter progress</h2></div><span className="section-muted">{campaignTask?.status ?? "Idle"}</span></div>
+      {latestCampaignTask && <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
+        <div className="panel-heading"><div><span className="section-eyebrow">BACKGROUND SEARCH</span><h2 style={{ margin: 0 }}>Lead Hunter progress</h2></div><span className="section-muted">{latestCampaignTask?.status ?? "Idle"}</span></div>
         {campaignDetail && <><strong>{campaignDetail.totalSaved ?? 0} / {campaignDetail.requestedMaximum ?? 5} saved</strong>
           <span className="section-muted">{campaignDetail.activeMarket?.city ? `Current city: ${campaignDetail.activeMarket.city}, ${campaignDetail.activeMarket.country}` : `${campaignDetail.completedMarkets ?? 0} / ${campaignDetail.totalMarkets ?? 1} cities processed`}</span>
           {campaignDetail.lastError && <p role="alert" className="section-muted">Last city error: {campaignDetail.lastError}</p>}
