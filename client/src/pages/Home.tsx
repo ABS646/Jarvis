@@ -1220,12 +1220,14 @@ export default function Home() {
     const files = Array.from(event.target.files ?? []);
     const accepted = files.slice(0, Math.max(0, 5 - attachments.length));
     const staged: LocalAttachment[] = [];
+    let remainingMediaBytes = Math.max(0, MAX_TOTAL_ATTACHMENT_BYTES - attachments.filter(item => item.textContent === undefined).reduce((sum, item) => sum + item.size, 0));
     for (const file of accepted) {
       const officeFile = isOfficeDocumentFile(file);
       const textDocument = isTextDocumentFile(file) || officeFile;
       const mediaType = file.type || (officeFile ? officeMimeType(file.name) : "application/octet-stream");
       const supported = mediaType.startsWith("image/") || mediaType === "application/pdf" || mediaType.startsWith("audio/") || mediaType.startsWith("video/") || textDocument;
-      if (!supported || file.size > (textDocument ? OFFICE_MAX_BYTES : MAX_ATTACHMENT_BYTES)) continue;
+      if (!supported || file.size > (textDocument ? OFFICE_MAX_BYTES : MAX_ATTACHMENT_BYTES) || (!textDocument && file.size > remainingMediaBytes)) continue;
+      if (!textDocument) remainingMediaBytes -= file.size;
       try {
         const rawText = officeFile ? await extractOfficeText(file) : textDocument ? await file.text() : undefined;
         staged.push({ id: typeof crypto.randomUUID === "function" ? crypto.randomUUID() : file.name + "-" + file.lastModified, name: file.name, type: mediaType, size: file.size, dataUrl: "", textContent: rawText?.slice(0, 20000), textTruncated: rawText !== undefined && rawText.length > 20000, previewUrl: file.type.startsWith("image/") || file.type.startsWith("video/") || file.type.startsWith("audio/") ? URL.createObjectURL(file) : undefined, file: textDocument ? undefined : file, uploadStatus: textDocument ? "ready" : "uploading", uploadProgress: textDocument ? 100 : 10 });
