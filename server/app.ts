@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import { sql } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
@@ -10,7 +11,7 @@ import { createContext } from "./_core/context";
 import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { reconcileSettledCustomerCredits } from "./provider-usage";
 import { serveStatic } from "./_core/static";
-import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions } from "./db";
+import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions, getDb, listPlatformUsers } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 import { handlePaystackWebhook, grantDueSubscriptionCredits } from "./paystack";
 
@@ -108,8 +109,41 @@ export function createApp(options: AppOptions = {}): Express {
       // Campaign jobs
       // enqueue their next market batch as soon as the previous batch completes.
       let processed = 0;
+      // Give the owner Lead Hunter exactly one city-sized worker invocation per
+      // scheduled HTTP request. The next city remains queued for the next cron run.
+      const configuredOwnerEmail = (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+      const platformAdmins = (await listPlatformUsers(200)).filter(user => user.role === "admin");
+      const owner = configuredOwnerEmail
+        ? platformAdmins.find(user => user.email?.trim().toLowerCase() === configuredOwnerEmail)
+          ?? (platformAdmins.length === 1 ? platformAdmins[0] : undefined)
+        : platformAdmins.length === 1 ? platformAdmins[0] : undefined;
+      if (owner) {
+        try {
+          const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
+          if (leadHunterResult.status !== "idle") {
+            results.push(leadHunterResult);
+            processed += 1;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Lead Hunter scheduled worker failed.";
+          try {
+            const db = await getDb();
+            if (db) await db.execute(sql`
+              UPDATE lead_discovery_jobs
+              SET status = 'error', last_error = ${message.slice(0, 2000)}, updated_at = now()
+              WHERE user_id = ${owner.id} AND status = 'running'
+            `);
+          } catch (recordError) {
+            console.error("[Lead Hunter] Could not persist scheduled worker error", recordError instanceof Error ? recordError.message : "unknown error");
+          }
+          console.error("[Lead Hunter] Scheduled city worker failed", { userId: owner.id, error: message });
+          processed = 6;
+        }
+      }
+      // Other background jobs can still run, but never consume a second city
+      // from the same scheduled request.
       while (processed < 6 && Date.now() - startedAt < 45_000) {
-        const result = await processNextBackgroundJob();
+        const result = await processNextBackgroundJob({ excludeKind: "lead_hunter_campaign" });
         if (result.status === "idle") break;
         results.push(result);
         processed += 1;

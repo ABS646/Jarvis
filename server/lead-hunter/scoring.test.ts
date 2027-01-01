@@ -20,7 +20,7 @@ describe("Lead Hunter scoring", () => {
     });
   });
 
-  it("deducts for existing AI chat and rejects leads without contact", () => {
+  it("deducts for existing AI chat and rejects low-scoring leads", () => {
     expect(scoreLead({
       hasWebsite: true,
       weakWebsite: true,
@@ -28,6 +28,14 @@ describe("Lead Hunter scoring", () => {
       industryFit: true,
       hasAiChat: true,
     })).toMatchObject({ score: 5, qualified: false });
+  });
+
+  it("keeps a strong no-website business even when public contact details are missing", () => {
+    expect(scoreLead({
+      hasWebsite: false,
+      hasReachableContact: false,
+      industryFit: true,
+    })).toMatchObject({ score: 50, qualified: true });
   });
 
   it("discards a low-scoring lead even when it is reachable", () => {

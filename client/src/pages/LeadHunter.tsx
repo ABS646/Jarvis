@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
@@ -71,9 +71,10 @@ export default function LeadHunter() {
   const auth = useAuth();
   const [, setLocation] = useLocation();
   const [city, setCity] = useState("Dubai");
+  const [additionalCitiesText, setAdditionalCitiesText] = useState("");
   const [country, setCountry] = useState("United Arab Emirates");
   const [category, setCategory] = useState<"all" | "shop" | "office" | "amenity" | "craft">("all");
-  const [dailyTarget, setDailyTarget] = useState(40);
+  const [dailyTarget, setDailyTarget] = useState(5);
   const [messageLead, setMessageLead] = useState<Lead | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [filterHasWebsite, setFilterHasWebsite] = useState<"any" | "yes" | "no">("no");
@@ -92,23 +93,38 @@ export default function LeadHunter() {
   const pipeline = trpc.leads.pipelineSummary.useQuery(undefined, { enabled: isAdmin, retry: false });
   const jobs = trpc.leads.discoveryJob.useQuery(undefined, { enabled: isAdmin, retry: false });
   const prices = trpc.leads.prices.useQuery(undefined, { enabled: isAdmin && showPricing, retry: false });
+  const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: isAdmin, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
+  const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: isAdmin, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
   const utils = trpc.useUtils();
-
-  const discover = trpc.leads.discover.useMutation({
+  const leadAdvance = trpc.leadCampaigns.advance.useMutation({
+    onSuccess: async () => {
+      await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
+      await utils.leads.list.invalidate();
+      await utils.leads.pipelineSummary.invalidate();
+    },
+    onError: error => window.alert(error.message),
+  });
+  const leadStop = trpc.leadCampaigns.stop.useMutation({
+    onSuccess: async () => { await campaignTasks.refetch(); window.alert("Lead Hunter stopped. No outreach was sent."); },
+    onError: error => window.alert(error.message),
+  });
+  const campaignTask = (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign" && ["pending", "running"].includes(task.status));
+  const latestCampaignTask = campaignTask ?? (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign");
+  const campaignDetail = (() => {
+    if (!latestCampaignTask?.detail) return null;
+    try { return JSON.parse(latestCampaignTask.detail) as { requestedMaximum?: number; totalSaved?: number; completedMarkets?: number; totalMarkets?: number; activeMarket?: { city?: string; country?: string } | null; lastError?: string | null; leads?: Lead[] }; }
+    catch { return null; }
+  })();
+  const startCampaign = trpc.leadCampaigns.start.useMutation({
     onSuccess: async result => {
-      await Promise.all([utils.leads.list.invalidate(), utils.leads.discoveryJob.invalidate(), utils.leads.pipelineSummary.invalidate()]);
-      window.alert(
-        `Found ${result.found} businesses without a listed website. Saved ${result.saved} new prospects.\nRemaining toward daily target: ${result.remaining}.\nSource: ${result.source}. ${result.attribution}`,
-      );
+      await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
+      window.alert(`Lead Hunter queued ${result.cityCount} city search${result.cityCount === 1 ? "" : "es"}, starting with ${result.city}, ${result.country}. Each city is processed separately and saved immediately. In Preview, tap Process next city; the production worker continues automatically after you close the app. No email is sent.`);
     },
     onError: error => window.alert(error.message),
   });
   const setTarget = trpc.leads.setDiscoveryTarget.useMutation({
     onSuccess: () => utils.leads.discoveryJob.invalidate(),
     onError: error => window.alert(error.message),
-  });
-  const pauseDiscovery = trpc.leads.pauseDiscovery.useMutation({
-    onSuccess: () => utils.leads.discoveryJob.invalidate(),
   });
   const resumeDiscovery = trpc.leads.resumeDiscovery.useMutation({
     onSuccess: () => utils.leads.discoveryJob.invalidate(),
@@ -144,7 +160,7 @@ export default function LeadHunter() {
   const rows = leads.data ?? [];
   const counts = useMemo(() => ({
     total: rows.length,
-    qualified: rows.filter(x => x.score >= 40 && Boolean(x.phone || x.email)).length,
+    qualified: rows.filter(x => x.score >= 40).length,
     contactable: rows.filter(x => x.phone || x.email).length,
   }), [rows]);
   const pipelineCounts = pipeline.data ?? {};
@@ -276,6 +292,10 @@ export default function LeadHunter() {
             <span className="section-muted">City / region</span>
             <input value={city} onChange={e => setCity(e.target.value)} style={{ minWidth: 140 }} />
           </label>
+          <label style={{ display: "grid", gap: 4, minWidth: 220 }}>
+            <span className="section-muted">Next cities (optional, one per line)</span>
+            <textarea value={additionalCitiesText} onChange={e => setAdditionalCitiesText(e.target.value)} rows={2} placeholder="Riyadh&#10;Jeddah&#10;Doha" style={{ minWidth: 220, resize: "vertical" }} />
+          </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span className="section-muted">Category</span>
             <select value={category} onChange={e => setCategory(e.target.value as typeof category)}>
@@ -306,24 +326,39 @@ export default function LeadHunter() {
           </button>
           <button
             className="primary-action"
-            disabled={discover.isPending || activeJob?.status === "paused"}
-            onClick={() => discover.mutate({ city, country, category, limit: Math.min(dailyTarget, 100) })}
+            disabled={startCampaign.isPending || Boolean(campaignTask)}
+            onClick={() => {
+              const additionalCities = [...new Set(additionalCitiesText.split(/[\r\n,]+/).map(value => value.trim()).filter(value => value.length >= 2 && value.toLowerCase() !== city.trim().toLowerCase()))].slice(0, 19);
+              startCampaign.mutate({ city, additionalCities, country, category, limit: 5 });
+            }}
           >
-            <Search size={14} /> {discover.isPending ? "Discovering…" : "Run discovery"}
+            <Search size={14} /> {startCampaign.isPending ? "Queueing…" : campaignTask ? "Search running…" : "Start 5-lead search"}
           </button>
-          {activeJob?.status === "paused" ? (
-            <button className="secondary-action" onClick={() => resumeDiscovery.mutate({ country, city, category })}>
-              <Play size={14} /> Resume
-            </button>
-          ) : (
-            <button className="secondary-action" onClick={() => pauseDiscovery.mutate({ country, city, category })}>
-              <Pause size={14} /> Pause
+          {activeJob?.status === "paused" && (
+            <button className="secondary-action" disabled={resumeDiscovery.isPending} onClick={() => resumeDiscovery.mutate({ country, city, category })}>
+              <Play size={14} /> Resume discovery
             </button>
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. Only returned, contactable records are saved; no target padding.
+          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
         </p>
+      </section>
+
+      {latestCampaignTask && <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
+        <div className="panel-heading"><div><span className="section-eyebrow">BACKGROUND SEARCH</span><h2 style={{ margin: 0 }}>Lead Hunter progress</h2></div><span className="section-muted">{latestCampaignTask?.status ?? "Idle"}</span></div>
+        {campaignDetail && <><strong>{campaignDetail.totalSaved ?? 0} / {campaignDetail.requestedMaximum ?? 5} saved</strong>
+          <span className="section-muted">{campaignDetail.activeMarket?.city ? `Current city: ${campaignDetail.activeMarket.city}, ${campaignDetail.activeMarket.country}` : `${campaignDetail.completedMarkets ?? 0} / ${campaignDetail.totalMarkets ?? 1} cities processed`}</span>
+          {campaignDetail.lastError && <p role="alert" className="section-muted">Last city error: {campaignDetail.lastError}</p>}
+          {(campaignDetail.leads ?? []).map(lead => <div key={lead.id} className="lead-campaign-chat-row"><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small><small>{lead.email ?? "No public email"} · {lead.phone ?? "No public phone"}</small><a href={lead.sourceUrl} target="_blank" rel="noreferrer">Open source record</a></div>)}
+        </>}
+        {campaignTask && <><span className="section-muted">Production processes one city every five-minute worker run, even after you close the app. Preview has no scheduled worker, so use the manual control to verify each city.</span><div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><button className="secondary-action" disabled={leadAdvance.isPending} onClick={() => void leadAdvance.mutateAsync()}><Play size={14}/> {leadAdvance.isPending ? "Processing one city…" : "Process next city now"}</button><button className="secondary-action" disabled={leadStop.isPending} onClick={() => leadStop.mutate()}><Pause size={14}/> {leadStop.isPending ? "Stopping…" : "Stop search"}</button></div></>}
+      </section>}
+      <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
+        <div className="panel-heading"><div><span className="section-eyebrow">JOB DIAGNOSTICS</span><h2 style={{ margin: 0 }}>Last errors</h2></div><button className="secondary-action" onClick={() => void diagnostics.refetch()}><RefreshCw size={14}/> Refresh</button></div>
+        {diagnostics.isLoading ? <p className="section-muted">Reading saved job errors…</p> : diagnostics.isError ? <p role="alert" className="section-muted">{diagnostics.error.message}</p> : (diagnostics.data?.backgroundJobs ?? []).slice(0, 5).map(job => <div key={job.id} className="lead-campaign-chat-row"><b>Job #{job.id} · {job.status} · attempt {job.attempts}</b><small>{job.city ?? "Unknown city"}{job.country ? `, ${job.country}` : ""}</small>{job.lastError && <small role="alert">{job.lastError}</small>}</div>)}
+        {(diagnostics.data?.discoveryJobs ?? []).slice(0, 5).map(job => job.lastError ? <div key={"discovery-" + job.id} className="lead-campaign-chat-row"><b>{job.city}, {job.country}</b><small role="alert">{job.lastError}</small></div> : null)}
+        {!diagnostics.isLoading && !diagnostics.isError && !(diagnostics.data?.backgroundJobs?.length) && !(diagnostics.data?.discoveryJobs?.length) && <p className="section-muted">No saved Lead Hunter job errors or job records were found.</p>}
       </section>
 
       {showPricing && (

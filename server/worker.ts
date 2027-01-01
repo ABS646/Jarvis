@@ -1,5 +1,5 @@
 import { decryptSecret, fetchProviderIdentity, type Provider } from "./connectors";
-import { claimNextBackgroundJob, finishBackgroundJob, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob, createApprovalRequest } from "./db";
+import { claimNextBackgroundJob, finishBackgroundJob, getDb, getEnvironmentSecret, getServiceConnectionById, markBackgroundJobWaiting, recoverStaleBackgroundJobs, retryBackgroundJob, updateServiceConnectionIdentity, updateAgentRun, updateWorkflowTask, queueBackgroundJob, createApprovalRequest } from "./db";
 import { callbackUrl, signN8nPayload } from "./n8n";
 import { processAgentRun } from "./agent-runner";
 import { listPlatformUsers } from "./db";
@@ -7,6 +7,7 @@ import { ENV } from "./_core/env";
 import { processOwnerGmailInbox } from "./gmail-auto-replies";
 import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunter/chat-discovery";
 import { isCampaignStopped } from "./lead-hunter/campaigns";
+import { sql } from "drizzle-orm";
 
 // One city per invocation keeps the work below Vercel's function deadline.
 export const MARKETS_PER_BATCH = 1;
@@ -44,7 +45,7 @@ async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgr
   await markBackgroundJobWaiting(job.id);
 }
 
-export async function processNextBackgroundJob(only?: { userId: number; kind: string }) {
+export async function processNextBackgroundJob(only?: { userId?: number; kind?: string; excludeKind?: string }) {
   await recoverStaleBackgroundJobs();
   const job = await claimNextBackgroundJob(only);
   if (!job) return { status: "idle" as const };
@@ -63,7 +64,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify(result));
       return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result };
     } else if (job.kind === "lead_hunter_campaign") {
-      const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; lastError?: string | null; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
+      const campaign = JSON.parse(job.payload) as { taskId: number; markets: RestaurantLeadMarket[]; marketIndex: number; remaining: number; totalSaved: number; requestId: string; lastError?: string | null; failedMarkets?: Array<{ city: string; country: string; error: string }>; leads?: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> };
       if (!Number.isSafeInteger(campaign.taskId) || !Array.isArray(campaign.markets) || campaign.marketIndex < 0 || campaign.marketIndex >= campaign.markets.length || campaign.remaining < 0) throw new Error("Lead Hunter campaign payload is invalid.");
       // Jobs queued by pre-100-cap deployments can survive a release. Clamp them
       // before any discovery call so legacy payloads cannot continue past 100.
@@ -93,7 +94,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
         }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind };
       }
-      const size = Math.max(1, Math.min(MARKETS_PER_BATCH, Math.floor(campaign.remaining / 5)));
+      const size = MARKETS_PER_BATCH;
       const batchMarkets = campaign.markets.slice(campaign.marketIndex, campaign.marketIndex + size);
       const market = batchMarkets[0];
       // Publish the active market before the network lookup so chat never leaves
@@ -118,9 +119,10 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       const succeeded = settled.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
       // A failed city is recorded and skipped. The campaign must continue to the next city.
       const cityFailure = settled.find(result => result.status === "rejected");
+      const partialFailure = succeeded.find(result => typeof result.error === "string" && result.error.length > 0);
       const cityError = cityFailure?.status === "rejected"
         ? (cityFailure.reason instanceof Error ? cityFailure.reason.message : "City discovery failed.").slice(0, 1000)
-        : null;
+        : partialFailure?.error?.slice(0, 1000) ?? null;
       const batch = {
         totalSaved: Math.min(campaign.remaining, succeeded.reduce((sum, result) => sum + result.totalSaved, 0)),
         leads: succeeded.flatMap(result => result.leads).slice(0, campaign.remaining),
@@ -129,22 +131,23 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       const totalSaved = campaign.totalSaved + batch.totalSaved;
       const remaining = Math.max(0, campaign.remaining - batch.totalSaved);
       const leads = [...(campaign.leads ?? []), ...(batch.leads ?? [])].slice(0, 100);
-      for (const lead of batch.leads ?? []) {
-        if (!lead.email) continue;
-        const arabic = /[\u0600-\u06FF]/.test(lead.name);
-        const subject = arabic ? "اقتراح لتطوير حضور نشاطكم على الإنترنت" : "A website and AI assistant idea for your restaurant";
-        const body = arabic
-          ? `مرحباً ${lead.name}،\n\nوجدنا نشاطكم ${lead.name} ضمن دليل الأعمال العام في ${lead.city}، ولم يظهر لنا موقع إلكتروني رسمي مرتبط به.\n\nنساعد المطاعم على إنشاء مواقع سريعة ومتوافقة مع الهواتف، ويمكن إضافة مساعد ذكاء اصطناعي للرد على أسئلة العملاء ومساعدتهم في معرفة الخدمات وساعات العمل.\n\nهل ترغبون في الاطلاع على تصور مختصر دون أي التزام؟\n\nمع التحية،\nفريق J.A.R.V.I.S`
-          : `Hello ${lead.name} team,\n\nI came across ${lead.name} in ${lead.city} while reviewing public business listings. I couldn't find an official website linked to the listing.\n\nWe help restaurants build fast, mobile-friendly websites and can add an AI assistant to answer common customer questions and help visitors find key information.\n\nWould you be open to seeing a short concept for your business? There is no obligation.\n\nRegards,\nJ.A.R.V.I.S team`;
-        await createApprovalRequest({
-          userId: job.userId,
-          action: "Approve Gmail outreach: " + lead.name.slice(0, 120),
-          detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.send_message", input: { to: lead.email, subject, body } }),
-          tag: "gmail_chat",
-          risk: "sensitive",
-          idempotencyKey: `lead-hunter-email:${campaign.taskId}:${lead.id}`,
-        });
-      }
+      const failedMarkets = cityError ? [...(campaign.failedMarkets ?? []), { city: market.city, country: market.country, error: cityError }].slice(-20) : (campaign.failedMarkets ?? []);
+      const db = await getDb();
+      if (!db) throw new Error("Database is not available while recording Lead Hunter city results.");
+      await db.execute(sql`
+        UPDATE lead_discovery_jobs SET
+          discovered_today = LEAST(daily_target, discovered_today + ${batch.totalSaved}),
+          status = CASE WHEN status = 'paused' THEN 'paused' ELSE ${cityError ? "error" : "idle"} END,
+          last_error = ${cityError},
+          last_run_at = now(),
+          updated_at = now()
+        WHERE user_id = ${job.userId}
+          AND country = ${market.country}
+          AND city = ${market.city}
+          AND category = ${market.category ?? "all"}
+      `);
+      // Stage 1 only discovers and saves prospects. Contact drafts are created
+      // later in the owner-reviewed batch workflow, never as a side effect of search.
       const nextIndex = campaign.marketIndex + batchMarkets.length;
       if (await isCampaignStopped(job.userId, campaign.taskId)) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ stopped: true }));
@@ -155,20 +158,25 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await updateWorkflowTask(campaign.taskId, job.userId, {
         status: complete ? "completed" : "running",
         progress,
-        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError ?? campaign.lastError ?? null, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
-        error: cityError,
+        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError ?? campaign.lastError ?? null, failedMarkets, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
+        error: cityError ?? null,
       });
       if (complete) {
         await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ totalSaved, completedMarkets: nextIndex }));
         return { status: "succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex } };
       }
-      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ marketCompleted: market, totalSaved }));
+      // Queue the next city before completing this job. If the queue insert fails,
+      // the current running job remains retryable and the city is safely deduplicated.
       await queueBackgroundJob({
         userId: job.userId,
         kind: "lead_hunter_campaign",
-        payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, lastError: cityError ?? campaign.lastError ?? null, leads }),
+        status: "queued",
+        payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, lastError: cityError ?? campaign.lastError ?? null, failedMarkets, leads }),
         idempotencyKey: `lead-hunter:${campaign.requestId}:${nextIndex}`,
+        runAfter: new Date(),
+        attempts: 0,
       });
+      await finishBackgroundJob(job.id, "succeeded", undefined, JSON.stringify({ marketCompleted: market, totalSaved }));
       return { status: "batch_succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex, totalMarkets: campaign.markets.length } };
     } else if (job.kind === "n8n_webhook") {
       await dispatchN8nWebhook(job);
