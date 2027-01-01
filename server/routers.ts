@@ -30,6 +30,7 @@ import { reserveChatRequest } from "./chat-rate-limit";
 import { scoreLead } from "./lead-hunter/scoring";
 import { estimateVideoCostFromPricingSkus } from "../shared/video-pricing";
 import { initializePaystackCheckout, getBillingHistory, createSubscriptionManagementLink, type PaystackProduct } from "./paystack";
+import { storagePut, storageGetSignedUrl } from "./storage";
 
 
 export function estimateOpenRouterVideoCost(
@@ -72,6 +73,24 @@ const chatContentPart = z.discriminatedUnion("type", [
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
 
 export const appRouter = router({
+  media: router({
+    upload: protectedProcedure
+      .input(z.object({
+        fileName: z.string().trim().min(1).max(180),
+        contentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav", "video/mp4", "video/webm", "video/quicktime"]),
+        dataBase64: z.string().min(1).max(3_600_000),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const buffer = Buffer.from(input.dataBase64, "base64");
+        if (!buffer.length || buffer.length > 2.5 * 1024 * 1024) {
+          throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Uploads must be 2.5 MiB or smaller." });
+        }
+        const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(-120) || "upload";
+        const stored = await storagePut(`users/${ctx.user.id}/media/${randomUUID()}-${safeName}`, buffer, input.contentType);
+        const downloadUrl = await storageGetSignedUrl(stored.key);
+        return { fileName: input.fileName, contentType: input.contentType, size: buffer.length, url: downloadUrl };
+      }),
+  }),
   leadCampaigns: router({
     advance: adminProcedure.mutation(async ({ ctx }) => {
       const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
