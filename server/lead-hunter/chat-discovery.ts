@@ -26,7 +26,7 @@ export function leadMarketSelectors(category: RestaurantLeadMarket["category"] =
 }
 
 export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefined) {
-  return Boolean(tags?.name?.trim()) && !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
+  if (!tags?.name?.trim()) return false;\n  return !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
 }
 
 function shortError(error: unknown, fallback: string) {
@@ -36,7 +36,7 @@ function shortError(error: unknown, fallback: string) {
 export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
   const cap = clampLeadDiscoveryLimit(maximum);
   if (cap === 0) {
-    return { requestedMaximum: 0, totalSaved: 0, remainingCapacity: 0, source: "OpenStreetMap / Overpass", markets: [], leads: [], note: "No discovery was run because the campaign has no remaining capacity." };
+    return { requestedMaximum: 0, totalSaved: 0, remainingCapacity: 0, source: "OpenStreetMap / Overpass", markets: [], leads: [], error: null, note: "No discovery was run because the campaign has no remaining capacity." };
   }
   if (markets.length !== 1) throw new Error("Lead Hunter processes exactly one city per request.");
   const market = markets[0];
@@ -76,7 +76,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const candidateLimit = Math.min(Math.max(cap * 20, 100), 1500);
   const query = `[out:json][timeout:12];(${clauses});out center tags ${candidateLimit};`;
   const endpoints = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
-  let payload: { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> } | null = null;
+  type OverpassPayload = { elements?: Array<{ type: string; id: number; tags?: Record<string, string> }> };\n  let payload: OverpassPayload | null = null;
   let lastError: unknown = null;
 
   for (const endpoint of endpoints) {
@@ -99,7 +99,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
         if (![403, 406, 429, 502, 503, 504].includes(response.status)) break;
         continue;
       }
-      payload = await readJsonResponse<typeof payload>(response, `Business search for ${market.city}, ${market.country}`);
+      payload = await readJsonResponse<OverpassPayload>(response, `Business search for ${market.city}, ${market.country}`);
       break;
     } catch (error) {
       lastError = error;
