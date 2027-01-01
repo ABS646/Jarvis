@@ -96,12 +96,18 @@ export default function LeadHunter() {
   const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: isAdmin, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
   const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: isAdmin, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
   const utils = trpc.useUtils();
-  const leadAdvance = trpc.leadCampaigns.advance.useMutation();
+  const leadAdvance = trpc.leadCampaigns.advance.useMutation({
+    onSuccess: async () => {
+      await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
+      await utils.leads.list.invalidate();
+      await utils.leads.pipelineSummary.invalidate();
+    },
+    onError: error => window.alert(error.message),
+  });
   const leadStop = trpc.leadCampaigns.stop.useMutation({
     onSuccess: async () => { await campaignTasks.refetch(); window.alert("Lead Hunter stopped. No outreach was sent."); },
     onError: error => window.alert(error.message),
   });
-  const advancingRef = useRef(false);
   const campaignTask = (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign" && ["pending", "running"].includes(task.status));
   const latestCampaignTask = campaignTask ?? (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign");
   const campaignDetail = (() => {
@@ -109,31 +115,10 @@ export default function LeadHunter() {
     try { return JSON.parse(latestCampaignTask.detail) as { requestedMaximum?: number; totalSaved?: number; completedMarkets?: number; totalMarkets?: number; activeMarket?: { city?: string; country?: string } | null; lastError?: string | null; leads?: Lead[] }; }
     catch { return null; }
   })();
-  useEffect(() => {
-    if (!campaignTask) return;
-    const advance = async () => {
-      if (advancingRef.current) return;
-      advancingRef.current = true;
-      try {
-        await leadAdvance.mutateAsync();
-        await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
-        await utils.leads.list.invalidate();
-        await utils.leads.pipelineSummary.invalidate();
-      } catch (error) {
-        console.warn("[Lead Hunter] background advance failed", error);
-      } finally {
-        advancingRef.current = false;
-      }
-    };
-    void advance();
-    const timer = window.setInterval(() => void advance(), 2000);
-    return () => window.clearInterval(timer);
-  }, [campaignTask?.id]);
-
   const startCampaign = trpc.leadCampaigns.start.useMutation({
     onSuccess: async result => {
       await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
-      window.alert(`Lead Hunter queued ${result.cityCount} city search${result.cityCount === 1 ? "" : "es"}, starting with ${result.city}, ${result.country}. One city is processed per worker request. Results are saved immediately and the search continues after you close the app. No email is sent.`);
+      window.alert(`Lead Hunter queued ${result.cityCount} city search${result.cityCount === 1 ? "" : "es"}, starting with ${result.city}, ${result.country}. Each city is processed separately and saved immediately. In Preview, tap Process next city; the production worker continues automatically after you close the app. No email is sent.`);
     },
     onError: error => window.alert(error.message),
   });
@@ -367,7 +352,7 @@ export default function LeadHunter() {
           {campaignDetail.lastError && <p role="alert" className="section-muted">Last city error: {campaignDetail.lastError}</p>}
           {(campaignDetail.leads ?? []).map(lead => <div key={lead.id} className="lead-campaign-chat-row"><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small><small>{lead.email ?? "No public email"} · {lead.phone ?? "No public phone"}</small><a href={lead.sourceUrl} target="_blank" rel="noreferrer">Open source record</a></div>)}
         </>}
-        {campaignTask && <><span className="section-muted">The scheduled worker continues this search while the app is closed. One city is processed per worker job.</span><button className="secondary-action" disabled={leadStop.isPending} onClick={() => leadStop.mutate()}><Pause size={14}/> {leadStop.isPending ? "Stopping…" : "Stop search"}</button></>}
+        {campaignTask && <><span className="section-muted">Production processes one city every five-minute worker run, even after you close the app. Preview has no scheduled worker, so use the manual control to verify each city.</span><div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><button className="secondary-action" disabled={leadAdvance.isPending} onClick={() => void leadAdvance.mutateAsync()}><Play size={14}/> {leadAdvance.isPending ? "Processing one city…" : "Process next city now"}</button><button className="secondary-action" disabled={leadStop.isPending} onClick={() => leadStop.mutate()}><Pause size={14}/> {leadStop.isPending ? "Stopping…" : "Stop search"}</button></div></>}
       </section>}
       <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
         <div className="panel-heading"><div><span className="section-eyebrow">JOB DIAGNOSTICS</span><h2 style={{ margin: 0 }}>Last errors</h2></div><button className="secondary-action" onClick={() => void diagnostics.refetch()}><RefreshCw size={14}/> Refresh</button></div>
