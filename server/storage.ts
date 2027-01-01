@@ -14,7 +14,7 @@ function getSupabaseStorageConfig() {
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error("Private upload storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Production.");
   }
-  return { supabaseUrl: supabaseUrl.replace(/\\/$/, ""), serviceRoleKey };
+  return { supabaseUrl: supabaseUrl.replace(/\/$/, ""), serviceRoleKey };
 }
 
 function storageHeaders(serviceRoleKey: string) {
@@ -91,7 +91,7 @@ function encodeStoragePath(key: string) {
 }
 
 function normalizeKey(relKey: string) {
-  return relKey.replace(/^\\/+/, "");
+  return relKey.replace(/^\/+/, "");
 }
 
 function appendHashSuffix(relKey: string) {
