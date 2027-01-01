@@ -277,13 +277,13 @@ const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const cleanVideoText = (value: string) => value
-  .replace(/Seedance(?:\\s+2\\.0\\s+Mini)?/gi, "J.A.R.V.I.S")
+  .replace(/Seedance(?:\s+2\.0\s+Mini)?/gi, "J.A.R.V.I.S")
   .replace(/OpenRouter/gi, "video service")
-  .replace(/Shotstack(?:\\s+(?:Sandbox|Production))?/gi, "J.A.R.V.I.S")
+  .replace(/Shotstack(?:\s+(?:Sandbox|Production))?/gi, "J.A.R.V.I.S")
   .replace(/ElevenLabs/gi, "voice service")
-  .replace(/(?:Estimated maximum|Estimated provider cost|Final provider cost|Estimated maximum charge)[:\\s]+\\$?[0-9]+(?:\\.[0-9]+)?\\s*(?:USD)?/gi, "")
-  .replace(/\\b(?:gen-vid-[a-zA-Z0-9_-]+|[a-f0-9]{8}-[a-f0-9-]{20,})\\b/gi, "")
-  .replace(/\\s{2,}/g, " ").trim();
+  .replace(/(?:Estimated maximum|Estimated provider cost|Final provider cost|Estimated maximum charge)[:\s]+\$?[0-9]+(?:\.[0-9]+)?\s*(?:USD)?/gi, "")
+  .replace(/\b(?:gen-vid-[a-zA-Z0-9_-]+|[a-f0-9]{8}-[a-f0-9-]{20,})\b/gi, "")
+  .replace(/\s{2,}/g, " ").trim();
 const cleanSavedChatMessage = (message: ChatMessage): ChatMessage => typeof message.content === "string" ? { ...message, content: cleanVideoText(message.content) } : message;
 const loadChatSessions = (): ChatSession[] => {
   if (typeof window !== "undefined") {
