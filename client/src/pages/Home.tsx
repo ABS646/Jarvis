@@ -556,7 +556,7 @@ function PaidVideoGenerationPanel({ onNotice, isOwner, referenceImage }: { onNot
         return;
       }
       if (selected.id !== "meta/muse-video-2") {
-        setJobMessage("The selected model is not approved for real-person reference photos. Nothing was submitted.");
+        setJobMessage("The selected model is not configured for this character-reference photo flow. Nothing was submitted.");
         return;
       }
       setQuotedPrice(price);
@@ -632,7 +632,7 @@ function PaidVideoGenerationPanel({ onNotice, isOwner, referenceImage }: { onNot
         <h3>Confirm video with your photo</h3>
         <img src={referenceImage.url} alt="Photo that will be sent as the character reference" />
         <p><strong>{referenceImage.fileName}</strong></p>
-        <p>Your photo will be sent to Meta Muse Video 2 as a character reference, not as the opening frame.</p>
+        <p>Your photo will be sent to Meta Muse Video 2 as a character reference, not as the opening frame. Its published model listing supports image references, but does not explicitly guarantee every real-person photo will be accepted.</p>
         <p>{duration}s · {resolution} · {aspectRatio} · {generateAudio ? "Audio on" : "Audio off"}</p>
         <p>{quotedPrice.unlimited ? "Owner account: unlimited credits." : "Maximum charge: " + quotedPrice.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits."}</p>
         {isOwner && quotedPrice.estimatedUsd !== undefined && <p>{"Estimated provider maximum: $" + quotedPrice.estimatedUsd.toFixed(4) + " USD"}</p>}
@@ -1866,13 +1866,12 @@ export default function Home() {
       <div className="page-intro"><div><span className="page-kicker">VIDEO STUDIO</span><h1>Shape the next <em>signal.</em></h1><p>Create a storyboard locally or generate real AI footage with shared-budget protection.</p></div><span className="mode-badge"><Video size={14} /> AI + local renderer</span></div>
       <VideoStudioPanel onNotice={flash} />
       <PaidVideoGenerationPanel onNotice={flash} isOwner={auth.user?.role === "admin"} referenceImage={(() => {
-        for (let index = chatHistory.length - 1; index >= 0; index -= 1) {
-          const message = chatHistory[index];
-          if (message.role !== "user" || typeof message.content === "string") continue;
-          const imagePart = message.content.find(part => part.type === "image_url" && Boolean(part.image_url.storageKey));
-          if (imagePart?.type === "image_url") return { storageKey: imagePart.image_url.storageKey!, url: imagePart.image_url.url, fileName: imagePart.image_url.fileName ?? "Attached photo" };
-        }
-        return null;
+        const latestUserMessage = [...chatHistory].reverse().find(message => message.role === "user");
+        if (!latestUserMessage || typeof latestUserMessage.content === "string") return null;
+        const imagePart = latestUserMessage.content.find(part => part.type === "image_url" && Boolean(part.image_url.storageKey));
+        return imagePart?.type === "image_url"
+          ? { storageKey: imagePart.image_url.storageKey!, url: imagePart.image_url.url, fileName: imagePart.image_url.fileName ?? "Attached photo" }
+          : null;
       })()} />
       <div className="surface-panel table-panel">
         <div className="panel-heading"><div><span className="section-eyebrow">PERSISTED VIDEO JOBS</span><h2>Recent generations</h2></div><button className="secondary-action" onClick={() => void videoJobs.refetch()}><RefreshCw size={14} /> Refresh</button></div>
