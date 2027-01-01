@@ -201,6 +201,7 @@ export const appRouter = router({
     start: adminProcedure
       .input(z.object({
         city: z.string().trim().min(2).max(100),
+        additionalCities: z.array(z.string().trim().min(2).max(100)).max(19).default([]),
         country: z.string().trim().min(2).max(80),
         category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
         limit: z.number().int().min(5).max(100).default(5),
@@ -218,21 +219,26 @@ export const appRouter = router({
         if ((activeCampaignRows.rows ?? []).length) {
           throw new TRPCError({ code: "CONFLICT", message: "A Lead Hunter search is already running. Wait for it to finish or stop it before starting another city." });
         }
+        const cities = [...new Set([input.city, ...input.additionalCities].map(value => value.trim()).filter(Boolean))].slice(0, 20);
+        const markets = cities.map(city => ({ city, country: input.country, category: input.category }));
+        if (!markets.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Add at least one city to search." });
         const requestId = randomUUID();
-        const discoveryRows = await db.execute(sql`
-          INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
-          VALUES (${ctx.user.id}, ${input.country}, ${input.city}, ${input.category}, ${Math.max(input.limit, 5)}, 'running', CURRENT_DATE)
-          ON CONFLICT (user_id, country, city, category) DO UPDATE SET
-            status = CASE WHEN lead_discovery_jobs.status = 'paused' THEN 'paused' ELSE 'running' END,
-            daily_target = GREATEST(lead_discovery_jobs.daily_target, EXCLUDED.daily_target),
-            run_date = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN CURRENT_DATE ELSE lead_discovery_jobs.run_date END,
-            discovered_today = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN 0 ELSE lead_discovery_jobs.discovered_today END,
-            last_error = NULL,
-            updated_at = now()
-          RETURNING status
-        `);
-        if ((discoveryRows.rows?.[0] as { status?: string } | undefined)?.status === "paused") {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Discovery for this city is paused. Resume it before starting a campaign." });
+        for (const market of markets) {
+          const discoveryRows = await db.execute(sql`
+            INSERT INTO lead_discovery_jobs (user_id, country, city, category, daily_target, status, run_date)
+            VALUES (${ctx.user.id}, ${market.country}, ${market.city}, ${input.category}, ${Math.max(input.limit, 5)}, 'running', CURRENT_DATE)
+            ON CONFLICT (user_id, country, city, category) DO UPDATE SET
+              status = CASE WHEN lead_discovery_jobs.status = 'paused' THEN 'paused' ELSE 'running' END,
+              daily_target = GREATEST(lead_discovery_jobs.daily_target, EXCLUDED.daily_target),
+              run_date = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN CURRENT_DATE ELSE lead_discovery_jobs.run_date END,
+              discovered_today = CASE WHEN lead_discovery_jobs.run_date < CURRENT_DATE THEN 0 ELSE lead_discovery_jobs.discovered_today END,
+              last_error = NULL,
+              updated_at = now()
+            RETURNING status
+          `);
+          if ((discoveryRows.rows?.[0] as { status?: string } | undefined)?.status === "paused") {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Discovery for ${market.city}, ${market.country} is paused. Resume it before starting this campaign.` });
+          }
         }
         const task = await createWorkflowTask({
           userId: ctx.user.id,
@@ -242,8 +248,8 @@ export const appRouter = router({
             totalSaved: 0,
             remainingCapacity: input.limit,
             completedMarkets: 0,
-            totalMarkets: 1,
-            activeMarket: input,
+            totalMarkets: markets.length,
+            activeMarket: markets[0],
             lastUpdatedAt: new Date().toISOString(),
             leads: [],
             status: "queued",
@@ -259,7 +265,7 @@ export const appRouter = router({
             status: "queued",
             payload: JSON.stringify({
               taskId: task.id,
-              markets: [{ city: input.city, country: input.country, category: input.category }],
+              markets,
               marketIndex: 0,
               remaining: input.limit,
               totalSaved: 0,
