@@ -12,6 +12,42 @@ export const MAX_PROVIDER_IMAGE_PRICE_USD = 0.01;
 
 export type SpendReservation = { id: number; reservedUsd: number };
 
+/**
+ * Read live provider funds before reserving spend. Prefer account balance; if the
+ * configured key cannot read account credits, use a finite per-key remaining cap.
+ * Fail closed when neither source can establish an available balance.
+ */
+export async function getOpenRouterAvailableUsd(): Promise<number> {
+  const apiKey = ENV.openRouterApiKey.trim();
+  if (!apiKey) throw new Error("OpenRouter balance could not be verified. Paid generation is paused.");
+  const headers = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
+  const read = async (path: string) => {
+    const response = await fetch(`${ENV.openRouterBaseUrl}${path}`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    return await response.json() as Record<string, any>;
+  };
+  try {
+    const credits = await read("/credits");
+    const data = credits?.data;
+    if (data && Number.isFinite(data.total_credits) && Number.isFinite(data.total_usage)) {
+      const grants = Number.isFinite(data.grant_credits) ? data.grant_credits : 0;
+      const grantUsage = Number.isFinite(data.grant_usage) ? data.grant_usage : 0;
+      return Math.max(0, data.total_credits + grants - data.total_usage - grantUsage);
+    }
+    const keyInfo = await read("/key");
+    const remaining = keyInfo?.data?.limit_remaining;
+    if (typeof remaining === "number" && Number.isFinite(remaining)) return Math.max(0, remaining);
+    throw new Error("OpenRouter did not provide a readable account balance or per-key remaining limit. Use an OpenRouter management key for account balance checks, or configure a finite key limit.");
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("did not provide")) throw error;
+    throw new Error("Could not verify the live OpenRouter balance. Paid generation is paused until the balance check succeeds.");
+  }
+}
+
 export function estimateMaximumRequestCost(inputBytes: number, outputTokens: number, imageCount = 0) {
   if (!Number.isSafeInteger(inputBytes) || inputBytes < 1 || inputBytes > MAX_PROVIDER_INPUT_BYTES) {
     throw new Error("This request is too large for the current safe AI spending limit. Shorten the message or split the task.");
@@ -40,13 +76,15 @@ export async function reserveProviderSpend(input: {
 }): Promise<SpendReservation> {
   const db = await getDb();
   if (!db) throw new Error("Provider spending is blocked because the billing database is unavailable.");
-  const budget = ENV.jarvisProviderBudgetUsd;
-  if (budget <= 0) throw new Error("Paid AI requests are paused. The owner must configure the J.A.R.V.I.S provider budget first.");
+  const availableUsd = await getOpenRouterAvailableUsd();
   const reservedUsd = estimateMaximumRequestCost(input.inputBytes, input.outputTokens, input.imageCount ?? 0);
 
   await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
-    VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
-  await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${budget}), updated_at = NOW() WHERE id = 1`);
+    VALUES (1, ${availableUsd}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+  // The balance endpoint already accounts for provider spend. Add this app's
+  // settled spend back to the ceiling so it is not subtracted twice.
+  await db.execute(sql`UPDATE provider_budget
+    SET budget_usd = spent_usd + ${availableUsd}, updated_at = NOW() WHERE id = 1`);
   const reserved = await db.execute(sql`UPDATE provider_budget
     SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
     WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
@@ -85,13 +123,15 @@ export async function reserveProviderSpendAmount(input: {
   if (!Number.isFinite(input.amountUsd) || input.amountUsd <= 0 || input.amountUsd > 100) {
     throw new Error("The video price could not be safely estimated. No paid job was submitted.");
   }
-  const budget = ENV.jarvisProviderBudgetUsd;
-  if (budget <= 0) throw new Error("Paid generation is paused. The owner must configure the shared J.A.R.V.I.S budget first.");
+  const availableUsd = await getOpenRouterAvailableUsd();
   const reservedUsd = Math.ceil(input.amountUsd * 1_000_000) / 1_000_000;
 
   await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
-    VALUES (1, ${budget}, 0, 0) ON CONFLICT (id) DO NOTHING`);
-  await db.execute(sql`UPDATE provider_budget SET budget_usd = LEAST(budget_usd, ${budget}), updated_at = NOW() WHERE id = 1`);
+    VALUES (1, ${availableUsd}, 0, 0) ON CONFLICT (id) DO NOTHING`);
+  // Refresh the ceiling from live funds; historical database ceilings no longer
+  // pin the account to an obsolete value.
+  await db.execute(sql`UPDATE provider_budget
+    SET budget_usd = spent_usd + ${availableUsd}, updated_at = NOW() WHERE id = 1`);
   const reserved = await db.execute(sql`UPDATE provider_budget
     SET reserved_usd = reserved_usd + ${reservedUsd}, updated_at = NOW()
     WHERE id = 1 AND spent_usd + reserved_usd + ${reservedUsd} <= budget_usd
