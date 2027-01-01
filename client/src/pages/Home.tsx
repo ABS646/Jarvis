@@ -1447,13 +1447,14 @@ export default function Home() {
             : message.content.map((part): ChatContentPart => {
               if (part.type === "text") return { ...part, text: part.text.trim().slice(0, 6000) };
               if (part.type === "image_url") return { type: "image_url", image_url: { url: part.image_url.url, detail: part.image_url.detail } };
+              if (part.type === "file_url" && (part.file_url.mime_type === "application/pdf" || part.file_url.mime_type?.startsWith("audio/"))) return { type: "file_url", file_url: { url: part.file_url.url, mime_type: part.file_url.mime_type, storageKey: part.file_url.storageKey, fileName: part.file_url.fileName, size: part.file_url.size } };
               const fileName = part.type === "video_url" ? part.video_url.fileName ?? "video" : part.file_url.fileName ?? "file";
-              return { type: "text", text: "[Attachment saved: " + fileName + ". J.A.R.V.I.S can display this file, but cannot analyze this format in the current chat model.]" };
+              return { type: "text", text: "[Attachment saved: " + fileName + ". J.A.R.V.I.S can preview this file, but cannot analyze this format.]" };
             }),
         }))
         .filter(message => typeof message.content === "string"
           ? Boolean(message.content)
-          : message.content.some(part => part.type === "text" && part.text.trim()))
+          : message.content.some(part => part.type !== "text" || Boolean(part.text.trim())))
         .slice(-24)
         .map(message => ({ role: message.role, content: message.content }));
       const canStream = submittedAttachments.length === 0;
