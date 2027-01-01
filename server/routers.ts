@@ -59,15 +59,15 @@ const chatContentPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().trim().min(1).max(6000) }),
   z.object({
     type: z.literal("image_url"),
-    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional() }),
+    image_url: z.object({ url: z.string().min(1).max(16_000_000), detail: z.enum(["auto", "low", "high"]).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("file_url"),
-    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional() }),
+    file_url: z.object({ url: z.string().min(1).max(16_000_000), mime_type: z.string().max(160).optional(), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
   z.object({
     type: z.literal("video_url"),
-    video_url: z.object({ url: z.string().min(1).max(16_000_000) }),
+    video_url: z.object({ url: z.string().min(1).max(16_000_000), storageKey: z.string().max(500).optional(), fileName: z.string().max(180).optional(), size: z.number().int().nonnegative().optional() }),
   }),
 ]);
 const MAX_CHAT_ATTACHMENT_CHARS = 3_600_000;
