@@ -549,8 +549,6 @@ function PaidVideoGenerationPanel({ onNotice, isOwner, referenceImage }: { onNot
     try {
       if (!selected) return;
       const price = await quote.mutateAsync({ model: selected.id, duration, resolution, generateAudio });
-      const cost = price.unlimited ? "Your owner account has unlimited credits." : "Maximum charge: " + price.estimatedCredits.toLocaleString() + " J.A.R.V.I.S credits.";
-      const owner = isOwner && price.estimatedUsd !== undefined ? "\n\nModel: " + price.model + "\nEstimated maximum: " + price.estimatedUsd.toFixed(4) + " USD" : "";
       if (!referenceImage?.storageKey || !referenceImage.url) {
         setJobMessage("No usable photo reference is attached. Nothing was submitted. Attach the photo again and wait for its upload to finish.");
         return;
