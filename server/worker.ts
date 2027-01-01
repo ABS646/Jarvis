@@ -9,7 +9,7 @@ import { discoverRestaurantLeads, type RestaurantLeadMarket } from "./lead-hunte
 import { isCampaignStopped } from "./lead-hunter/campaigns";
 
 // One city per invocation keeps the work below Vercel's function deadline.
-const MARKETS_PER_BATCH = 1;
+export const MARKETS_PER_BATCH = 1;
 
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 4;
 
@@ -155,7 +155,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await updateWorkflowTask(campaign.taskId, job.userId, {
         status: complete ? "completed" : "running",
         progress,
-        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
+        detail: JSON.stringify({ requestedMaximum: campaign.remaining + campaign.totalSaved, totalSaved, remainingCapacity: remaining, completedMarkets: nextIndex, totalMarkets: campaign.markets.length, activeMarket: null, lastMarket: market, latestBatch: batch.markets[0] ?? null, lastError: cityError ?? campaign.lastError ?? null, lastUpdatedAt: new Date().toISOString(), leads, status: complete ? "completed" : "running" }),
         error: cityError,
       });
       if (complete) {
@@ -166,7 +166,7 @@ export async function processNextBackgroundJob(only?: { userId: number; kind: st
       await queueBackgroundJob({
         userId: job.userId,
         kind: "lead_hunter_campaign",
-        payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, leads }),
+        payload: JSON.stringify({ ...campaign, marketIndex: nextIndex, remaining, totalSaved, lastError: cityError ?? campaign.lastError ?? null, leads }),
         idempotencyKey: `lead-hunter:${campaign.requestId}:${nextIndex}`,
       });
       return { status: "batch_succeeded" as const, jobId: job.id, kind: job.kind, result: { totalSaved, completedMarkets: nextIndex, totalMarkets: campaign.markets.length } };
