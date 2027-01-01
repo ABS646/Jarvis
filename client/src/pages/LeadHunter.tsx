@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
@@ -73,7 +73,7 @@ export default function LeadHunter() {
   const [city, setCity] = useState("Dubai");
   const [country, setCountry] = useState("United Arab Emirates");
   const [category, setCategory] = useState<"all" | "shop" | "office" | "amenity" | "craft">("all");
-  const [dailyTarget, setDailyTarget] = useState(40);
+  const [dailyTarget, setDailyTarget] = useState(5);
   const [messageLead, setMessageLead] = useState<Lead | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [filterHasWebsite, setFilterHasWebsite] = useState<"any" | "yes" | "no">("no");
@@ -92,14 +92,42 @@ export default function LeadHunter() {
   const pipeline = trpc.leads.pipelineSummary.useQuery(undefined, { enabled: isAdmin, retry: false });
   const jobs = trpc.leads.discoveryJob.useQuery(undefined, { enabled: isAdmin, retry: false });
   const prices = trpc.leads.prices.useQuery(undefined, { enabled: isAdmin && showPricing, retry: false });
+  const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: isAdmin, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
+  const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: isAdmin, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
   const utils = trpc.useUtils();
+  const leadAdvance = trpc.leadCampaigns.advance.useMutation();
+  const advancingRef = useRef(false);
+  const campaignTask = (campaignTasks.data ?? []).find(task => task.title === "Lead Hunter restaurant campaign" && ["pending", "running"].includes(task.status));
+  const campaignDetail = (() => {
+    if (!campaignTask?.detail) return null;
+    try { return JSON.parse(campaignTask.detail) as { requestedMaximum?: number; totalSaved?: number; completedMarkets?: number; totalMarkets?: number; activeMarket?: { city?: string; country?: string } | null; lastError?: string | null; leads?: Lead[] }; }
+    catch { return null; }
+  })();
+  useEffect(() => {
+    if (!campaignTask) return;
+    const advance = async () => {
+      if (advancingRef.current) return;
+      advancingRef.current = true;
+      try {
+        await leadAdvance.mutateAsync();
+        await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
+        await utils.leads.list.invalidate();
+        await utils.leads.pipelineSummary.invalidate();
+      } catch (error) {
+        console.warn("[Lead Hunter] background advance failed", error);
+      } finally {
+        advancingRef.current = false;
+      }
+    };
+    void advance();
+    const timer = window.setInterval(() => void advance(), 2000);
+    return () => window.clearInterval(timer);
+  }, [campaignTask?.id]);
 
-  const discover = trpc.leads.discover.useMutation({
+  const startCampaign = trpc.leadCampaigns.start.useMutation({
     onSuccess: async result => {
-      await Promise.all([utils.leads.list.invalidate(), utils.leads.discoveryJob.invalidate(), utils.leads.pipelineSummary.invalidate()]);
-      window.alert(
-        `Found ${result.found} businesses without a listed website. Saved ${result.saved} new prospects.\nRemaining toward daily target: ${result.remaining}.\nSource: ${result.source}. ${result.attribution}`,
-      );
+      await Promise.all([campaignTasks.refetch(), diagnostics.refetch()]);
+      window.alert(`Lead Hunter queued a search in ${result.city}, ${result.country}. It will continue in the background even if you close the app. Each verified lead is saved immediately; no email is sent.`);
     },
     onError: error => window.alert(error.message),
   });
@@ -144,7 +172,7 @@ export default function LeadHunter() {
   const rows = leads.data ?? [];
   const counts = useMemo(() => ({
     total: rows.length,
-    qualified: rows.filter(x => x.score >= 40 && Boolean(x.phone || x.email)).length,
+    qualified: rows.filter(x => x.score >= 40).length,
     contactable: rows.filter(x => x.phone || x.email).length,
   }), [rows]);
   const pipelineCounts = pipeline.data ?? {};
@@ -306,10 +334,10 @@ export default function LeadHunter() {
           </button>
           <button
             className="primary-action"
-            disabled={discover.isPending || activeJob?.status === "paused"}
-            onClick={() => discover.mutate({ city, country, category, limit: Math.min(dailyTarget, 100) })}
+            disabled={startCampaign.isPending || Boolean(campaignTask) || activeJob?.status === "paused"}
+            onClick={() => startCampaign.mutate({ city, country, category, limit: Math.min(100, Math.max(5, dailyTarget)) })}
           >
-            <Search size={14} /> {discover.isPending ? "Discovering…" : "Run discovery"}
+            <Search size={14} /> {startCampaign.isPending ? "Queueing…" : campaignTask ? "Search running…" : "Start 5-lead search"}
           </button>
           {activeJob?.status === "paused" ? (
             <button className="secondary-action" onClick={() => resumeDiscovery.mutate({ country, city, category })}>
@@ -322,8 +350,24 @@ export default function LeadHunter() {
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. Only returned, contactable records are saved; no target padding.
+          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
         </p>
+      </section>
+
+      {(campaignTask || campaignTasks.data?.some(task => task.title === "Lead Hunter restaurant campaign")) && <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
+        <div className="panel-heading"><div><span className="section-eyebrow">BACKGROUND SEARCH</span><h2 style={{ margin: 0 }}>Lead Hunter progress</h2></div><span className="section-muted">{campaignTask?.status ?? "Idle"}</span></div>
+        {campaignDetail && <><strong>{campaignDetail.totalSaved ?? 0} / {campaignDetail.requestedMaximum ?? 5} saved</strong>
+          <span className="section-muted">{campaignDetail.activeMarket?.city ? `Current city: ${campaignDetail.activeMarket.city}, ${campaignDetail.activeMarket.country}` : `${campaignDetail.completedMarkets ?? 0} / ${campaignDetail.totalMarkets ?? 1} cities processed`}</span>
+          {campaignDetail.lastError && <p role="alert" className="section-muted">Last city error: {campaignDetail.lastError}</p>}
+          {(campaignDetail.leads ?? []).map(lead => <div key={lead.id} className="lead-campaign-chat-row"><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small><small>{lead.email ?? "No public email"} · {lead.phone ?? "No public phone"}</small><a href={lead.sourceUrl} target="_blank" rel="noreferrer">Open source record</a></div>)}
+        </>}
+        {campaignTask && <span className="section-muted">The scheduled worker continues this search while the app is closed. One city is processed per worker job.</span>}
+      </section>}
+      <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 8 }}>
+        <div className="panel-heading"><div><span className="section-eyebrow">JOB DIAGNOSTICS</span><h2 style={{ margin: 0 }}>Last errors</h2></div><button className="secondary-action" onClick={() => void diagnostics.refetch()}><RefreshCw size={14}/> Refresh</button></div>
+        {diagnostics.isLoading ? <p className="section-muted">Reading saved job errors…</p> : diagnostics.isError ? <p role="alert" className="section-muted">{diagnostics.error.message}</p> : (diagnostics.data?.backgroundJobs ?? []).slice(0, 5).map(job => <div key={job.id} className="lead-campaign-chat-row"><b>Job #{job.id} · {job.status} · attempt {job.attempts}</b><small>{job.city ?? "Unknown city"}{job.country ? `, ${job.country}` : ""}</small>{job.lastError && <small role="alert">{job.lastError}</small>}</div>)}
+        {(diagnostics.data?.discoveryJobs ?? []).slice(0, 5).map(job => job.lastError ? <div key={"discovery-" + job.id} className="lead-campaign-chat-row"><b>{job.city}, {job.country}</b><small role="alert">{job.lastError}</small></div> : null)}
+        {!diagnostics.isLoading && !diagnostics.isError && !(diagnostics.data?.backgroundJobs?.length) && !(diagnostics.data?.discoveryJobs?.length) && <p className="section-muted">No saved Lead Hunter job errors or job records were found.</p>}
       </section>
 
       {showPricing && (
