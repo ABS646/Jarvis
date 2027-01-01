@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import { sql } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./_core/oauth";
@@ -10,7 +11,7 @@ import { createContext } from "./_core/context";
 import { processNextBackgroundJob, processOwnerGmailAutoReplies } from "./worker";
 import { reconcileSettledCustomerCredits } from "./provider-usage";
 import { serveStatic } from "./_core/static";
-import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions, listPlatformUsers } from "./db";
+import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions, getDb, listPlatformUsers } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 import { handlePaystackWebhook, grantDueSubscriptionCredits } from "./paystack";
 
@@ -117,10 +118,26 @@ export function createApp(options: AppOptions = {}): Express {
           ?? (platformAdmins.length === 1 ? platformAdmins[0] : undefined)
         : platformAdmins.length === 1 ? platformAdmins[0] : undefined;
       if (owner) {
-        const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
-        if (leadHunterResult.status !== "idle") {
-          results.push(leadHunterResult);
-          processed += 1;
+        try {
+          const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
+          if (leadHunterResult.status !== "idle") {
+            results.push(leadHunterResult);
+            processed += 1;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Lead Hunter scheduled worker failed.";
+          try {
+            const db = await getDb();
+            if (db) await db.execute(sql`
+              UPDATE lead_discovery_jobs
+              SET status = 'error', last_error = ${message.slice(0, 2000)}, updated_at = now()
+              WHERE user_id = ${owner.id} AND status = 'running'
+            `);
+          } catch (recordError) {
+            console.error("[Lead Hunter] Could not persist scheduled worker error", recordError instanceof Error ? recordError.message : "unknown error");
+          }
+          console.error("[Lead Hunter] Scheduled city worker failed", { userId: owner.id, error: message });
+          processed = 1;
         }
       }
       // Other background jobs can still run, but never consume a second city
