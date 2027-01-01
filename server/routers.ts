@@ -76,7 +76,7 @@ async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: n
   if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF reading is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can read PDFs." });
   const bytes = await downloadOwnedMedia(storageKey, userId);
   if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") throw new TRPCError({ code: "BAD_REQUEST", message: "This file is not a valid PDF. Please upload a readable PDF." });
-  const pageCount = (bytes.toString("latin1").match(/\\/Type\\s*\\/Page\\b/g) ?? []).length;
+  const pageCount = (bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
   if (pageCount > MAX_PDF_PAGES) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "This PDF has more than " + MAX_PDF_PAGES + " pages. Split it into smaller files and try again." });
   if (!pageCount) throw new TRPCError({ code: "BAD_REQUEST", message: "J.A.R.V.I.S could not safely count this PDF pages. Export it again as a standard PDF and retry." });
   const reservation = await reserveProviderSpendAmount({ userId, model: "gpt-6-luna-pdf-ocr", amountUsd: PDF_OCR_RESERVATION_USD, provider: "openai-pdf-ocr" });
