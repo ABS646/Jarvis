@@ -276,11 +276,20 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
 const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
+const cleanVideoText = (value: string) => value
+  .replace(/Seedance(?:\\s+2\\.0\\s+Mini)?/gi, "J.A.R.V.I.S")
+  .replace(/OpenRouter/gi, "video service")
+  .replace(/Shotstack(?:\\s+(?:Sandbox|Production))?/gi, "J.A.R.V.I.S")
+  .replace(/ElevenLabs/gi, "voice service")
+  .replace(/(?:Estimated maximum|Estimated provider cost|Final provider cost|Estimated maximum charge)[:\\s]+\\$?[0-9]+(?:\\.[0-9]+)?\\s*(?:USD)?/gi, "")
+  .replace(/\\b(?:gen-vid-[a-zA-Z0-9_-]+|[a-f0-9]{8}-[a-f0-9-]{20,})\\b/gi, "")
+  .replace(/\\s{2,}/g, " ").trim();
+const cleanSavedChatMessage = (message: ChatMessage): ChatMessage => typeof message.content === "string" ? { ...message, content: cleanVideoText(message.content) } : message;
 const loadChatSessions = (): ChatSession[] => {
   if (typeof window !== "undefined") {
     try {
       const saved = JSON.parse(window.localStorage.getItem("jarvis-chat-sessions") || "null") as ChatSession[] | null;
-      if (saved?.length) return saved;
+      if (saved?.length) return saved.map(session => ({ ...session, messages: session.messages.map(cleanSavedChatMessage) }));
     } catch { /* use a clean session */ }
   }
   return [];
@@ -711,6 +720,7 @@ export default function Home() {
   const videoModels = trpc.video.models.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const videoJobs = trpc.video.jobs.useQuery(undefined, { enabled: Boolean(auth.user), refetchInterval: 15000, retry: false });
   const videoGenerate = trpc.video.generate.useMutation();
+  const videoQuote = trpc.video.quote.useMutation();
   const providerStatus = trpc.assistant.providerStatus.useQuery(undefined, { enabled: false, retry: false });
   const creditSummary = trpc.credits.summary.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
   const billingHistory = trpc.billing.history.useQuery(undefined, { enabled: Boolean(auth.user), retry: false });
@@ -879,7 +889,7 @@ export default function Home() {
         window.sessionStorage.setItem("jarvis-active-chat-id", active.id);
         setCurrentChatId(active.id);
         chatHistoryRef.current = active.messages as ChatMessage[];
-        setChatHistory(active.messages as ChatMessage[]);
+        setChatHistory((active.messages as ChatMessage[]).map(cleanSavedChatMessage));
       }
     } else {
       for (const session of chatSessions) chatSessionSave.mutate({ id: session.id, title: session.title, messages: session.messages.map(message => ({ ...message, content: chatMessageText(message.content) })), archived: Boolean(session.archived) });
