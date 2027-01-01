@@ -8,7 +8,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getLLMProviderStatus, invokeLLM, type Message } from "./_core/llm";
 import { getBrainAvailability, selectJarvisBrain, type JarvisBrain } from "./_core/aiRouter";
-import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRun, getAgentRun, listAgentRuns, listAgentRunSteps, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, updateAgentRun, updateAgentRunStep, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
+import { createActivityEvent, debitCredits, createApprovalRequest, createAgentRun, getAgentRun, listAgentRuns, listAgentRunSteps, createWorkflowTask, decideApprovalRequest, deleteEnvironmentSecret, deleteWorkflowTask, getCreditWallet, grantCredits, listActivityEvents, listApprovalRequests, listCreditTransactions, listEnvironmentSecrets, listLeadHunterBackgroundJobs, listPlatformUsers, listServiceConnections, listWorkflowTasks, queueBackgroundJob, revokeServiceConnection, updateUserProfile, updateWorkflowTask, updateAgentRun, updateAgentRunStep, upsertEnvironmentSecret, createKnowledgeDocument, listKnowledgeDocuments, deleteKnowledgeDocument, searchKnowledgeChunks, listChatSessions, saveChatSession, deleteChatSession, isEmailOptedOut, addEmailOptOut, listEmailOptOuts } from "./db";
 import { createCodeChallenge, createCodeVerifier, createConnectorState, decryptSecret, encryptSecret, getAuthorizationUrl, getConnectorRedirectUri, getProviderPublicStatus, PROVIDERS } from "./connectors";
 import { getServiceConnectionByProvider, updateServiceConnectionTokens } from "./db";
 import { getGmailMessage, getGmailThread, listGmailMessages, markGmailMessageRead, refreshGmailAccessToken, sendGmailMessage, sendGmailReply } from "./gmail";
@@ -170,6 +170,85 @@ export const appRouter = router({
       }),
   }),
   leadCampaigns: router({
+    diagnostics: adminProcedure.query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      const [backgroundJobs, discoveryJobs] = await Promise.all([
+        listLeadHunterBackgroundJobs(ctx.user.id, 15),
+        db.execute(sql`
+          SELECT id, city, country, category, status, discovered_today AS "discoveredToday",
+            daily_target AS "dailyTarget", last_error AS "lastError", last_run_at AS "lastRunAt",
+            updated_at AS "updatedAt"
+          FROM lead_discovery_jobs
+          WHERE user_id = ${ctx.user.id}
+          ORDER BY updated_at DESC
+          LIMIT 15
+        `),
+      ]);
+      return {
+        backgroundJobs: backgroundJobs.map(job => ({
+          ...job,
+          resultPayload: job.resultPayload?.slice(0, 1000) ?? null,
+          lastError: job.lastError?.slice(0, 2000) ?? null,
+        })),
+        discoveryJobs: (discoveryJobs.rows ?? []).map((job: any) => ({
+          ...job,
+          lastError: typeof job.lastError === "string" ? job.lastError.slice(0, 2000) : null,
+        })),
+      };
+    }),
+    start: adminProcedure
+      .input(z.object({
+        city: z.string().trim().min(2).max(100),
+        country: z.string().trim().min(2).max(80),
+        category: z.enum(["all", "shop", "office", "amenity", "craft"]).default("all"),
+        limit: z.number().int().min(5).max(100).default(5),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const requestId = randomUUID();
+        const task = await createWorkflowTask({
+          userId: ctx.user.id,
+          title: "Lead Hunter restaurant campaign",
+          detail: JSON.stringify({
+            requestedMaximum: input.limit,
+            totalSaved: 0,
+            remainingCapacity: input.limit,
+            completedMarkets: 0,
+            totalMarkets: 1,
+            activeMarket: input,
+            lastUpdatedAt: new Date().toISOString(),
+            leads: [],
+            status: "queued",
+          }),
+          status: "pending",
+          progress: 0,
+          approvalRequired: 0,
+        });
+        await queueBackgroundJob({
+          userId: ctx.user.id,
+          kind: "lead_hunter_campaign",
+          status: "queued",
+          payload: JSON.stringify({
+            taskId: task.id,
+            markets: [{ city: input.city, country: input.country, category: input.category }],
+            marketIndex: 0,
+            remaining: input.limit,
+            totalSaved: 0,
+            requestId,
+            leads: [],
+          }),
+          idempotencyKey: `lead-hunter:${requestId}:0`,
+          runAfter: new Date(),
+          attempts: 0,
+        });
+        await createActivityEvent({
+          userId: ctx.user.id,
+          kind: "wait",
+          message: `Lead Hunter queued a one-city search for ${input.city}, ${input.country}.`,
+          metadata: JSON.stringify({ taskId: task.id, requestId, limit: input.limit, category: input.category }),
+        });
+        return { taskId: task.id, status: "queued" as const, city: input.city, country: input.country, limit: input.limit };
+      }),
     advance: adminProcedure.mutation(async ({ ctx }) => {
       const startedAt = Date.now();
       try {
