@@ -1564,7 +1564,7 @@ export default function Home() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "The reasoning core is unavailable.";
       const failedMessages = isVideoRequest(trimmed)
-        ? [...nextMessages.slice(0, -1), { role: "assistant" as const, content: `Video was not submitted: ${message}. No video job was created and no provider budget was reserved.` }]
+        ? [...nextMessages.slice(0, -1), { role: "assistant" as const, content: "J.A.R.V.I.S could not submit this video. Please check your credits and try again. No video was created." }]
         : nextMessages.map((item, index) =>
           index === nextMessages.length - 1 && item.role === "user" ? { ...item, delivery: "failed" as const } : item
         );
