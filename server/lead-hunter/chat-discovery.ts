@@ -25,6 +25,10 @@ export function leadMarketSelectors(category: RestaurantLeadMarket["category"] =
   return ['["shop"]', '["office"]', '["craft"]', `["amenity"~"${AMENITY_FILTER}"]`];
 }
 
+export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefined) {
+  return Boolean(tags?.name?.trim()) && !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
+}
+
 function shortError(error: unknown, fallback: string) {
   return (error instanceof Error ? error.message : fallback).replace(/\\s+/g, " ").slice(0, 700);
 }
@@ -106,10 +110,9 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   }
 
   const candidates = (payload.elements ?? []).filter(item => {
-    const tags = item.tags ?? {};
     // Do not require a phone/email here: that discarded many otherwise valid
     // no-website businesses and made the visible result remain at zero.
-    return Boolean(tags.name?.trim()) && !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
+    return isNoWebsiteLeadCandidate(item.tags);
   });
   const savedLeads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
   let examined = 0;\n  let cityError: string | null = null;
