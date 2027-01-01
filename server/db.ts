@@ -372,6 +372,23 @@ export async function recoverStaleBackgroundJobs() {
   } catch (error) {
     console.warn("[Worker] Could not mark exhausted agent runs; continuing stale-job cleanup.", error instanceof Error ? error.message : String(error));
   }
+  // Surface exhausted Lead Hunter campaigns as failed instead of leaving the UI
+  // indefinitely displaying SEARCHING after their background job has stopped.
+  try {
+    await db.execute(sql`
+      UPDATE workflow_tasks SET status = 'failed',
+        error = 'Lead Hunter worker lease expired after the retry limit. Start a new campaign to continue.',
+        "updatedAt" = NOW()
+      WHERE id IN (
+        SELECT (payload::jsonb ->> 'taskId')::integer FROM background_jobs
+        WHERE status = 'running' AND locked_at < ${cutoff}
+          AND kind = 'lead_hunter_campaign' AND attempts >= 4
+          AND payload::jsonb ? 'taskId'
+      )
+    `);
+  } catch (error) {
+    console.warn("[Worker] Could not mark exhausted Lead Hunter tasks; background job will still be failed.", error instanceof Error ? error.message : String(error));
+  }
   await db.update(backgroundJobs).set({
     status: "failed",
     lockedAt: null,
