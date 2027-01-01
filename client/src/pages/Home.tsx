@@ -535,6 +535,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
   const [renderId, setRenderId] = useState("");
   const preferredModelId = "bytedance/seedance-2.0-mini";
   const selected = models.data?.find(item => item.id === modelId);
+  const quote = trpc.video.quote.useMutation();
   const generate = trpc.video.generate.useMutation({
     onSuccess: result => { setJobId(result.jobId); setJobMessage("Got it. J.A.R.V.I.S is creating your video."); onNotice("Video submitted", "J.A.R.V.I.S is creating your video."); },
     onError: () => { setJobMessage("J.A.R.V.I.S could not start this video. Please try again."); onNotice("Video could not start", "J.A.R.V.I.S could not start this video. Please try again."); },
@@ -600,7 +601,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
     <div className="panel-heading"><div><span className="section-eyebrow">AI VIDEO ENGINE</span><h2>Generate real AI footage</h2></div><Video size={18} /></div>
     <label className="profile-field"><span>Video brief</span><textarea className="video-brief-input" value={prompt} onChange={event => setPrompt(event.target.value)} rows={4} maxLength={2400} placeholder="Describe the video you want J.A.R.V.I.S to generate…" /></label>
     <div className="video-options">
-      {isOwner && selected && <label className="profile-field"><span>Internal model</span><strong>{selected.id}</strong></label>}
+      
       <label className="profile-field"><span>Duration</span><select value={duration} onChange={event => setDuration(Number(event.target.value))}>{supportedDurations.map(value => <option key={value} value={value}>{value} seconds</option>)}</select></label>
       <label className="profile-field"><span>Resolution</span><select value={resolution} onChange={event => setResolution(event.target.value as "480p" | "720p" | "1080p")}>{supportedResolutions.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       <label className="profile-field"><span>Aspect ratio</span><select value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}>{supportedRatios.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -622,7 +623,7 @@ function PaidVideoGenerationPanel({ onNotice }: { onNotice: (title: string, deta
        <p className="section-description">{narrationText.length.toLocaleString()} / 10,000 characters. Voice generation availability and pricing are confirmed before use.</p>
        <button className="secondary-action" disabled={narration.isPending || !narrationText.trim() || models.data?.[0]?.billingReady !== true} onClick={() => {
          const characters = narrationText.trim().length;
-         if (!window.confirm(`Generate narration with J.A.R.V.I.S?\n\nText: ${characters.toLocaleString()} characters\nUsage: charged by ElevenLabs to its connected API account. Narration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
+         if (!window.confirm(`Generate narration with J.A.R.V.I.S?\n\nText: ${characters.toLocaleString()} characters\nNarration is temporarily paused until J.A.R.V.I.S can quote and charge the exact cost safely.\n\nContinue?`)) return;
          narration.mutate({ text: narrationText.trim(), confirmed: true });
        }}>{narration.isPending ? "Generating narration…" : "Generate narration"}</button>
       <label className="profile-field"><span>Voiceover URL (optional)</span><input value={voiceoverUrl} onChange={event => setVoiceoverUrl(event.target.value)} placeholder="https://.../voiceover.mp3" /></label>
