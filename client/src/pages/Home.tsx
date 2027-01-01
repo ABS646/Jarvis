@@ -1260,7 +1260,7 @@ export default function Home() {
             return;
           }
           const uploaded = await mediaUpload.mutateAsync({ fileName: `voice-note-${new Date().toISOString().slice(11, 19).replaceAll(":", "-")}.webm`, contentType: "audio/webm", dataBase64: dataUrl.split(",")[1] ?? "" });
-          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: uploaded.fileName, type: blob.type, size: blob.size, dataUrl: uploaded.url, previewUrl: URL.createObjectURL(blob) }]);
+          setAttachments(previous => [...previous, { id: `voice-${Date.now()}`, name: uploaded.fileName, type: blob.type, size: blob.size, dataUrl: uploaded.url, storageKey: uploaded.storageKey, previewUrl: URL.createObjectURL(blob), uploadStatus: "ready", uploadProgress: 100 }]);
           flash("Voice note staged", "Attach it to a command when you are ready.");
         } else {
           flash("Voice note too large", "Keep voice notes under 2.5 MiB so J.A.R.V.I.S can inspect them.");
