@@ -101,6 +101,9 @@ export const appRouter = router({
         messages: z.array(z.object({
           role: z.enum(["user", "assistant", "system"]),
           content: z.string().max(20000),
+          videoJobId: z.string().trim().min(6).max(191).optional(),
+          videoStartedAt: z.number().int().nonnegative().optional(),
+          videoSubmitting: z.boolean().optional(),
         })).max(100),
         archived: z.boolean().optional(),
       }))
