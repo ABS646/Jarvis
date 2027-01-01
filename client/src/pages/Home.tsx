@@ -1199,60 +1199,44 @@ export default function Home() {
     workflowTaskUpdate.mutate({ id: Number(task.id), status, progress: status === "completed" ? 100 : task.progress });
   };
 
+  const uploadAttachment = async (attachment: LocalAttachment) => {
+    if (!attachment.file) return;
+    const file = attachment.file;
+    setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, uploadStatus: "uploading", uploadProgress: 15, uploadError: undefined } : item));
+    try {
+      const dataUrl = await readBlobAsDataUrl(file);
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, dataUrl, uploadProgress: 45 } : item));
+      const mimeType = attachment.type;
+      const allowedMime = mimeType.startsWith("image/") ? (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mimeType) ? mimeType : "image/jpeg") : mimeType === "application/pdf" ? mimeType : mimeType.startsWith("audio/") ? (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav"].includes(mimeType) ? mimeType : "audio/webm") : mimeType.startsWith("video/") ? (["video/mp4", "video/webm", "video/quicktime"].includes(mimeType) ? mimeType : "video/mp4") : "application/pdf";
+      const uploaded = await mediaUpload.mutateAsync({ fileName: file.name, contentType: allowedMime as "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf" | "audio/webm" | "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/wav" | "video/mp4" | "video/webm" | "video/quicktime", dataBase64: dataUrl.split(",")[1] ?? "" });
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, dataUrl: uploaded.url, storageKey: uploaded.storageKey, uploadStatus: "ready", uploadProgress: 100, uploadError: undefined } : item));
+    } catch {
+      setAttachments(previous => previous.map(item => item.id === attachment.id ? { ...item, uploadStatus: "failed", uploadProgress: 0, uploadError: "Upload failed. Check your connection and retry." } : item));
+    }
+  };
+  const retryAttachment = (id: string) => { const item = attachments.find(attachment => attachment.id === id); if (item) void uploadAttachment(item); };
+
   const handleAttachmentSelection = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
-    const acceptedFiles: File[] = [];
-    const availableSlots = Math.max(0, 5 - attachments.length);
-    let remainingOfficeBytes = Math.max(0, OFFICE_MAX_BYTES - attachments.filter(file => file.textContent !== undefined).reduce((total, file) => total + file.size, 0));
-    let remainingMediaBytes = Math.max(0, MEDIA_MAX_BYTES - attachments.filter(file => file.textContent === undefined).reduce((total, file) => total + file.size, 0));
-    let rejectedCount = Math.max(0, files.length - availableSlots);
-    for (const file of files.slice(0, availableSlots)) {
+    const accepted = files.slice(0, Math.max(0, 5 - attachments.length));
+    const staged: LocalAttachment[] = [];
+    for (const file of accepted) {
       const officeFile = isOfficeDocumentFile(file);
-      const textFile = isTextDocumentFile(file);
-      const supportedType = file.type.startsWith("image/") || file.type === "application/pdf" || file.type.startsWith("audio/") || file.type.startsWith("video/") || textFile || officeFile;
-      const sizeAllowed = officeFile ? file.size <= OFFICE_MAX_BYTES && file.size <= remainingOfficeBytes : file.size <= MEDIA_MAX_BYTES && file.size <= remainingMediaBytes;
-      if (!supportedType || !sizeAllowed) { rejectedCount += 1; continue; }
-      acceptedFiles.push(file);
-      if (officeFile || textFile) remainingOfficeBytes -= file.size; else remainingMediaBytes -= file.size;
-    }
-    try {
-      const nextAttachments = await Promise.all(acceptedFiles.map(async file => {
-        const officeFile = isOfficeDocumentFile(file);
-        const textDocument = isTextDocumentFile(file) || officeFile;
+      const textDocument = isTextDocumentFile(file) || officeFile;
+      const mediaType = file.type || (officeFile ? officeMimeType(file.name) : "application/octet-stream");
+      const supported = mediaType.startsWith("image/") || mediaType === "application/pdf" || mediaType.startsWith("audio/") || mediaType.startsWith("video/") || textDocument;
+      if (!supported || file.size > (textDocument ? OFFICE_MAX_BYTES : MAX_ATTACHMENT_BYTES)) continue;
+      try {
         const rawText = officeFile ? await extractOfficeText(file) : textDocument ? await file.text() : undefined;
-        const mimeType = officeFile ? officeMimeType(file.name) : file.type || "application/octet-stream";
-        const localDataUrl = textDocument ? "" : await readBlobAsDataUrl(file);
-        let storedUrl = localDataUrl;
-        if (!textDocument) {
-          const allowedMime = mimeType.startsWith("image/") ? (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(mimeType) ? mimeType : "image/jpeg")
-            : mimeType === "application/pdf" ? mimeType
-            : mimeType.startsWith("audio/") ? (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav"].includes(mimeType) ? mimeType : "audio/webm")
-            : mimeType.startsWith("video/") ? (["video/mp4", "video/webm", "video/quicktime"].includes(mimeType) ? mimeType : "video/mp4")
-            : "application/pdf";
-          const uploaded = await mediaUpload.mutateAsync({ fileName: file.name, contentType: allowedMime as "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf" | "audio/webm" | "audio/ogg" | "audio/mpeg" | "audio/mp4" | "audio/wav" | "video/mp4" | "video/webm" | "video/quicktime", dataBase64: localDataUrl.split(",")[1] ?? "" });
-          storedUrl = uploaded.url;
-        }
-        return {
-          id: file.name + "-" + file.lastModified,
-          name: file.name,
-          type: mimeType,
-          size: file.size,
-          dataUrl: storedUrl,
-          textContent: rawText?.slice(0, 20_000),
-          textTruncated: rawText !== undefined && rawText.length > 20_000,
-          previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
-        };
-      }));
-      setAttachments(previous => [...previous, ...nextAttachments].slice(-5));
-      if (nextAttachments.length) flash("Evidence staged", nextAttachments.length + " file(s) ready for J.A.R.V.I.S to inspect.");
-      if (rejectedCount) flash("Some files were skipped", "DOCX, XLSX and PPTX files can be up to 20 MiB. Other media and documents remain limited to 2.5 MiB total. " + rejectedCount + " file(s) were not staged.");
-    } catch (error) {
-      flash("Attachment failed", error instanceof Error ? error.message : "J.A.R.V.I.S could not read one of those files in this browser.");
+        staged.push({ id: typeof crypto.randomUUID === "function" ? crypto.randomUUID() : file.name + "-" + file.lastModified, name: file.name, type: mediaType, size: file.size, dataUrl: "", textContent: rawText?.slice(0, 20000), textTruncated: rawText !== undefined && rawText.length > 20000, previewUrl: file.type.startsWith("image/") || file.type.startsWith("video/") || file.type.startsWith("audio/") ? URL.createObjectURL(file) : undefined, file: textDocument ? undefined : file, uploadStatus: textDocument ? "ready" : "uploading", uploadProgress: textDocument ? 100 : 10 });
+      } catch { /* A malformed local document is skipped without discarding other files. */ }
     }
+    setAttachments(previous => [...previous, ...staged].slice(-5));
+    for (const item of staged) if (item.file) void uploadAttachment(item);
+    if (files.length > staged.length) flash("Some files were skipped", "Check file type, size and the five-attachment limit.");
     event.target.value = "";
   };
   const removeAttachment = (id: string) => setAttachments(previous => previous.filter(item => item.id !== id));
-
   const toggleVoiceNote = async () => {
     if (recordingVoiceNote) {
       mediaRecorderRef.current?.stop();
