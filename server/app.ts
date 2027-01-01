@@ -114,6 +114,7 @@ export function createApp(options: AppOptions = {}): Express {
       const platformAdmins = (await listPlatformUsers(200)).filter(user => user.role === "admin");
       const owner = configuredOwnerEmail
         ? platformAdmins.find(user => user.email?.trim().toLowerCase() === configuredOwnerEmail)
+          ?? (platformAdmins.length === 1 ? platformAdmins[0] : undefined)
         : platformAdmins.length === 1 ? platformAdmins[0] : undefined;
       if (owner) {
         const leadHunterResult = await processNextBackgroundJob({ userId: owner.id, kind: "lead_hunter_campaign" });
