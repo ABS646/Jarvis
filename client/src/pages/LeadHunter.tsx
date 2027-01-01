@@ -339,7 +339,7 @@ export default function LeadHunter() {
           </button>
           <button
             className="primary-action"
-            disabled={startCampaign.isPending || Boolean(campaignTask) || activeJob?.status === "paused"}
+            disabled={startCampaign.isPending || Boolean(campaignTask)}
             onClick={() => startCampaign.mutate({ city, country, category, limit: Math.min(100, Math.max(5, dailyTarget)) })}
           >
             <Search size={14} /> {startCampaign.isPending ? "Queueing…" : campaignTask ? "Search running…" : "Start 5-lead search"}
