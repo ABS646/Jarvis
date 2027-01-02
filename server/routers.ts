@@ -973,6 +973,7 @@ export const appRouter = router({
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shotstack assembly is paused because this account-specific provider price cannot yet be bounded and settled through the shared wallet. No render was submitted." });
         if (process.env.JARVIS_VIDEO_ASSEMBLY_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid Shotstack assembly is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
@@ -1091,6 +1092,7 @@ export const appRouter = router({
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ElevenLabs narration is paused because the account-specific character price cannot yet be verified and settled through the shared wallet. No audio was generated." });
         if (process.env.JARVIS_VIDEO_NARRATION_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid ElevenLabs narration is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
