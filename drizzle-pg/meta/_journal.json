@@ -92,6 +92,13 @@
       "when": 1799060400000,
       "tag": "0012_paystack_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1799060500000,
+      "tag": "0013_apify_usage_budget",
+      "breakpoints": true
     }
   ]
 }
