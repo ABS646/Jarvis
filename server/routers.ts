@@ -432,8 +432,8 @@ export const appRouter = router({
   }),
 
   assistant: router({
-    providerStatus: protectedProcedure.query(() => getLLMProviderStatus()),
-    brainStatus: protectedProcedure.query(() => ({
+    providerStatus: adminProcedure.query(() => getLLMProviderStatus()),
+    brainStatus: adminProcedure.query(() => ({
       availability: getBrainAvailability(),
       provider: ENV.openRouterApiKey ? "openrouter" : "unconfigured",
     })),
@@ -670,7 +670,7 @@ export const appRouter = router({
   }),
 
   admin: router({
-    providerBudget: protectedProcedure.query(async () => {
+    providerBudget: adminProcedure.query(async () => {
       const db = await (await import("./db")).getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Billing database is unavailable." });
       await db.execute(sql`INSERT INTO provider_budget (id, budget_usd, spent_usd, reserved_usd)
@@ -705,7 +705,7 @@ export const appRouter = router({
         })),
       };
     }),
-    reconcileCustomerSettlements: protectedProcedure.mutation(async () => {
+    reconcileCustomerSettlements: adminProcedure.mutation(async () => {
       try {
         return await reconcileSettledCustomerCredits(50);
       } catch (error) {
@@ -715,7 +715,7 @@ export const appRouter = router({
         });
       }
     }),
-    updateProviderBudget: protectedProcedure
+    updateProviderBudget: adminProcedure
       .input(z.object({ budgetUsd: z.number().finite().min(0.01).max(10000) }))
       .mutation(async ({ ctx, input }) => {
         const db = await (await import("./db")).getDb();
@@ -729,7 +729,7 @@ export const appRouter = router({
         await createActivityEvent({ userId: ctx.user.id, kind: "success", message: "Owner updated the shared AI and video spending limit.", metadata: JSON.stringify({ budgetUsd: input.budgetUsd }) });
         return { budgetUsd: Number(rows[0].budget_usd) };
       }),
-    overview: protectedProcedure.query(async () => {
+    overview: adminProcedure.query(async () => {
       const users = await listPlatformUsers(200);
       return {
         totalUsers: users.length,
@@ -737,7 +737,7 @@ export const appRouter = router({
         recentUsers: users.slice(0, 20),
       };
     }),
-    grantCredits: protectedProcedure
+    grantCredits: adminProcedure
       .input(z.object({
         userId: z.number().int().positive(),
         amount: z.number().int().positive().max(10000000),
