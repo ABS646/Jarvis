@@ -15,7 +15,7 @@ function validatePublicWebUrl(raw: string) {
   return url.toString();
 }
 
-export async function extractPublicPageMarkdown(_rawUrl: string) {
+export async function extractPublicPageMarkdown(rawUrl: string) {
   // Cloudflare Browser Run is usage-billed. Keep the agent browser tool fail-closed
   // until per-user wallet reservation and X-Browser-Ms-Used settlement are wired.
   throw new Error("Browser research is temporarily paused because its provider usage is not yet connected to the shared credit wallet. No browser run was submitted.");
