@@ -585,6 +585,7 @@ export const appRouter = router({
           for (const call of calls) {
             try {
               const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+              if (call.function.name.startsWith("gmail.") && !(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Gmail tools are restricted to the configured platform owner." });
               if (call.function.name === "gmail.send_message" || call.function.name === "gmail.reply_message") {
                 const recipient = call.function.name === "gmail.send_message" ? String(args.to ?? "") : "reply to selected message";
                 const subject = call.function.name === "gmail.send_message" ? String(args.subject ?? "") : "Gmail reply";
