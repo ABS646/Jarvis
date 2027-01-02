@@ -382,8 +382,9 @@ export async function handlePaystackWebhook(input: {
             const refundCredits = calculatePaystackRefundCredits(refundAmount, originalAmount, PAYSTACK_PRODUCTS.credit_topup.credits);
             const refundKey = ("paystack-refund:" + String(data.refund_reference ?? eventKey)).slice(0, 191);
             const result = await db.transaction(async tx => {
-              const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${refundKey} LIMIT 1`);
-              if ((prior.rows ?? []).length) return { complete: true };
+              const prior = await tx.execute(sql`SELECT amount FROM credit_transactions WHERE "idempotencyKey" = ${refundKey} LIMIT 1`);
+              const priorRow = (prior.rows ?? [])[0] as { amount?: number } | undefined;
+              if (priorRow) return { complete: Math.abs(Number(priorRow.amount ?? 0)) >= refundCredits };
               const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance FROM credit_wallets WHERE "userId" = ${order.user_id} FOR UPDATE`);
               const wallet = (locked.rows ?? [])[0] as { daily_balance: number; purchased_balance: number } | undefined;
               if (!wallet) return { complete: false };
