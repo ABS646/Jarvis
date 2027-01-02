@@ -4,20 +4,22 @@ import { expireDailyCreditBuckets, getDb } from "./db";
 import { nextLagosMidnight } from "./credit-buckets";
 
 export const PAYSTACK_PRODUCTS = {
-  basic_monthly: { amountKobo: 1_000_000, plan: "basic", dailyCredits: 1_300, planEnv: "PAYSTACK_BASIC_PLAN_CODE" },
-  pro_monthly: { amountKobo: 2_000_000, plan: "pro", dailyCredits: 2_600, planEnv: "PAYSTACK_PRO_PLAN_CODE" },
-  credit_topup: { amountKobo: 300_000, credits: 10_000 },
+  basic_monthly: { amountKobo: 1_000_000, currency: "NGN", plan: "basic", dailyCredits: 1_300, planEnv: "PAYSTACK_BASIC_PLAN_CODE" },
+  pro_monthly: { amountKobo: 2_000_000, currency: "NGN", plan: "pro", dailyCredits: 2_600, planEnv: "PAYSTACK_PRO_PLAN_CODE" },
+  usd_monthly: { amountKobo: 2_900, currency: "USD", plan: "usd", dailyCredits: 3_900, planEnv: "PAYSTACK_USD_PLAN_CODE" },
+  credit_topup: { amountKobo: 300_000, currency: "NGN", credits: 10_000 },
 } as const;
 export type PaystackProduct = keyof typeof PAYSTACK_PRODUCTS;
 
 export function validatePaystackPlan(input: {
   expectedCode: string;
   expectedAmountKobo: number;
+  expectedCurrency?: "NGN" | "USD";
   plan: { plan_code?: string; amount?: number; currency?: string; interval?: string };
 }) {
   if (input.plan.plan_code !== input.expectedCode ||
       Number(input.plan.amount) !== input.expectedAmountKobo ||
-      input.plan.currency !== "NGN" ||
+      input.plan.currency !== (input.expectedCurrency ?? "NGN") ||
       input.plan.interval !== "monthly") {
     throw new Error("The configured Paystack plan must match the expected NGN monthly price. Checkout was not initialized.");
   }
@@ -99,13 +101,13 @@ export async function initializePaystackCheckout(input: {
       "/plan/" + encodeURIComponent(planCode),
       { method: "GET" },
     );
-    validatePaystackPlan({ expectedCode: planCode, expectedAmountKobo: product.amountKobo, plan: remotePlan });
+    validatePaystackPlan({ expectedCode: planCode, expectedAmountKobo: product.amountKobo, expectedCurrency: product.currency, plan: remotePlan });
   }
   const reference = "jv" + randomUUID().replace(/-/g, "");
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable. No payment was initialized.");
   await db.execute(sql`INSERT INTO billing_payments (reference, user_id, product_key, amount_kobo, currency, status)
-    VALUES (${reference}, ${input.userId}, ${input.product}, ${product.amountKobo}, 'NGN', 'pending')`);
+    VALUES (${reference}, ${input.userId}, ${input.product}, ${product.amountKobo}, ${product.currency}, 'pending')`);
 
   try {
     const appUrl = (process.env.PUBLIC_APP_URL || "https://jarvis-abs-bbb7.vercel.app").replace(/\/$/, "");
@@ -114,7 +116,7 @@ export async function initializePaystackCheckout(input: {
       body: JSON.stringify({
         email: input.email,
         amount: String(product.amountKobo),
-        currency: "NGN",
+        currency: product.currency,
         reference,
         callback_url: appUrl + "/dashboard?billing=complete",
         ...(planCode ? { plan: planCode } : {}),
@@ -126,7 +128,7 @@ export async function initializePaystackCheckout(input: {
       throw new Error("Paystack returned an unexpected checkout URL.");
     }
     await db.execute(sql`UPDATE billing_payments SET authorization_url = ${authorizationUrl.toString()}, updated_at = now() WHERE reference = ${reference}`);
-    return { reference, authorizationUrl: authorizationUrl.toString(), amountKobo: product.amountKobo, currency: "NGN" as const };
+    return { reference, authorizationUrl: authorizationUrl.toString(), amountKobo: product.amountKobo, currency: product.currency };
   } catch (error) {
     await db.execute(sql`UPDATE billing_payments SET status = 'failed', updated_at = now() WHERE reference = ${reference}`);
     throw error;
@@ -200,7 +202,7 @@ async function processSuccessfulCharge(reference: string) {
     verifiedMetadata = {};
   }
   if (verified.status !== "success" || verified.reference !== reference ||
-      verified.amount !== Number(order.amount_kobo) || verified.currency !== "NGN" ||
+      verified.amount !== Number(order.amount_kobo) || verified.currency !== PAYSTACK_PRODUCTS[productKey].currency ||
       Number(verifiedMetadata.jarvis_user_id) !== Number(order.user_id) ||
       verifiedMetadata.jarvis_product_key !== order.product_key ||
       verifiedMetadata.jarvis_reference !== reference) {
@@ -267,7 +269,8 @@ export async function handlePaystackWebhook(input: {
     if (customer?.customer_code && customer.email && plan?.plan_code && typeof data.subscription_code === "string") {
       const basicCode = process.env.PAYSTACK_BASIC_PLAN_CODE?.trim();
       const proCode = process.env.PAYSTACK_PRO_PLAN_CODE?.trim();
-      const planKey = plan.plan_code === basicCode ? "basic" : plan.plan_code === proCode ? "pro" : null;
+      const usdCode = process.env.PAYSTACK_USD_PLAN_CODE?.trim();
+      const planKey = plan.plan_code === basicCode ? "basic" : plan.plan_code === proCode ? "pro" : plan.plan_code === usdCode ? "usd" : null;
       const matchedUser = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${customer.email}) LIMIT 1`);
       const matchedRows = (matchedUser as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
       if (planKey && matchedRows[0]) {
@@ -314,10 +317,10 @@ export async function grantDueSubscriptionCredits() {
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.status IN ('active','non_renewing') AND u.role = 'user'
       AND (s.last_daily_grant_date IS NULL OR s.last_daily_grant_date < ${today}::date)`);
-  const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" }> }).rows ?? [];
+  const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" | "usd" }> }).rows ?? [];
   let granted = 0;
   for (const row of rows) {
-    const credits = row.plan_key === "pro" ? 2_600 : 1_300;
+    const credits = row.plan_key === "pro" ? 2_600 : row.plan_key === "usd" ? 3_900 : 1_300;
     const key = "subscription-daily:" + row.user_id + ":" + today;
     await db.transaction(async tx => {
       const claim = await tx.execute(sql`INSERT INTO billing_daily_grants (user_id, grant_date, credits)
