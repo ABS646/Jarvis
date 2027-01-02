@@ -185,7 +185,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
         let run = payload.data;
         for (let attempt = 0; attempt < 2 && ["READY", "RUNNING"].includes(String(run.status)); attempt++) {
           try {
-            const poll = await fetch(api + "/actor-runs/" + encodeURIComponent(run.id) + "?waitForFinish=7", {
+            const poll = await fetch(api + "/actor-runs/" + encodeURIComponent(String(run.id)) + "?waitForFinish=7", {
               headers, signal: AbortSignal.timeout(8_000), redirect: "error",
             });
             if (!poll.ok) break;
