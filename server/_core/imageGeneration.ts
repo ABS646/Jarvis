@@ -16,6 +16,7 @@
  *   });
  */
 import { ENV } from "./env";
+import { storagePut } from "../storage";
 
 // Default model for generated sites. "MODEL_GPT_IMAGE_2" is the forge images.v1
 // enum for GPT Image 2 (id: gpt-image-2). If omitted, forge falls back to Gemini 2.5 Flash.
@@ -90,12 +91,13 @@ export async function generateImage(
     image?: { b64Json?: string; url?: string; mimeType?: string };
     error?: unknown;
   };
-  if (result.error || !result.image) throw new Error("Image service did not return an image");
+  const image = result.image;
+  if (result.error || !image) throw new Error("Image service did not return an image");
   let buffer: Buffer;
-  if (result.image.b64Json) {
-    buffer = Buffer.from(result.image.b64Json, "base64");
-  } else if (result.image.url) {
-    const imageResponse = await fetch(result.image.url);
+  if (image.b64Json) {
+    buffer = Buffer.from(image.b64Json, "base64");
+  } else if (image.url) {
+    const imageResponse = await fetch(image.url);
     if (!imageResponse.ok) throw new Error(`Image download failed (${imageResponse.status})`);
     buffer = Buffer.from(await imageResponse.arrayBuffer());
   } else {
@@ -106,7 +108,7 @@ export async function generateImage(
   const { url } = await storagePut(
     `generated/${Date.now()}.png`,
     buffer,
-    result.image.mimeType
+    image.mimeType
   );
   return {
     url,
