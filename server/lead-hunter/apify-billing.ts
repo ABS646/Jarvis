@@ -15,7 +15,7 @@ export async function executeBilledApifyRun(input: {
   reserve: () => Promise<ApifyRunBillingReservation>;
   run: () => Promise<ApifyRunResult>;
   settle: (reservationId: number, actualUsd: number, status: "succeeded" | "failed") => Promise<unknown>;
-  hold: (reservationId: number, actualUsd: number | null) => Promise<unknown>;
+  hold: (reservationId: number, actualUsd: number | null, runId?: string) => Promise<unknown>;
 }) {
   const reservation = await input.reserve();
   let result: ApifyRunResult;
@@ -32,12 +32,12 @@ export async function executeBilledApifyRun(input: {
   }
   const actualUsd = result.usageTotalUsd;
   if (typeof actualUsd !== "number" || !Number.isFinite(actualUsd) || actualUsd < 0) {
-    await input.hold(reservation.id, null);
-    throw new Error("Apify did not report final usageTotalUsd. The full reservation remains held for reconciliation.");
+    await input.hold(reservation.id, null, result.id);
+    throw new Error("Apify run " + String(result.id ?? "unknown") + " did not report final usageTotalUsd. The full reservation remains held for reconciliation.");
   }
   const succeeded = result.status === "SUCCEEDED";
   await input.settle(reservation.id, actualUsd, succeeded ? "succeeded" : "failed");
-  await input.hold(reservation.id, actualUsd);
+  await input.hold(reservation.id, actualUsd, result.id);
   if (!succeeded) throw new Error("Apify run " + String(result.id ?? "unknown") + " ended with status " + String(result.status ?? "unknown") + ".");
   return { reservation, result, actualUsd };
 }
