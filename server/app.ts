@@ -148,9 +148,10 @@ export function createApp(options: AppOptions = {}): Express {
         results.push(result);
         processed += 1;
       }
-      const gmailAutoReply = processed === 0
-        ? await processOwnerGmailAutoReplies()
-        : { status: "deferred" as const, reason: "Background jobs were prioritized in this run." };
+      // The dedicated GitHub Actions OIDC monitor invokes this worker every five
+      // minutes. Always poll the owner's lead-reply inbox after background work;
+      // otherwise a busy queue can defer Gmail forever.
+      const gmailAutoReply = await processOwnerGmailAutoReplies();
       res.status(200).json({ ok: true, gmailAutoReply, creditReconciliation, subscriptionCredits, processed: results.filter(result => result.status !== "idle").length, results });
     } catch (error) {
       console.error("[Worker] Scheduled run failed", error instanceof Error ? error.message : "unknown error");
