@@ -309,6 +309,8 @@ export async function handlePaystackWebhook(input: {
         }
       }
     }
+  } else if (eventType === "charge.failed" && typeof data.reference === "string") {
+    await db.execute(sql`UPDATE billing_payments SET status = 'failed', updated_at = now() WHERE reference = ${data.reference} AND status = 'pending'`);
   } else if (eventType === "subscription.create") {
     const customer = data.customer as { customer_code?: string; email?: string } | undefined;
     const plan = data.plan as { plan_code?: string } | undefined;
