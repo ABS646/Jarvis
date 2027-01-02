@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import Admin from "./pages/Admin";
 import LeadHunter from "./pages/LeadHunter";
 import AgentRuns from "./pages/AgentRuns";
+import Inbox from "./pages/Inbox";
 
 function Router() {
   return (
