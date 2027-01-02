@@ -10,6 +10,8 @@ export const VELTO_CREDIT_VALUE_NGN = 0.1;
 export const VELTO_CREDITS_PER_NGN_PROVIDER_COST = 10;
 export const VELTO_TOP_UP = { credits: 10_000, priceNgn: 3_000 } as const;
 export const VELTO_TARGET_GROSS_MARGIN = 0.5;
+/** Conservative margin model assumes the maximum currently known 5.5% provider fee. */
+export const VELTO_CONSERVATIVE_PROVIDER_FEE_RATE = 0.055;
 
 export const VELTO_PLANS = {
   starter: { name: "Starter", currency: "NGN", monthlyPrice: 0, dailyCredits: 100 },
@@ -76,7 +78,7 @@ export function calculateVeltoPlanEconomics(plan: VeltoPlanKey, usdNgnRate: numb
   const product = VELTO_PLANS[plan];
   const revenueNgn = getVeltoPlanMonthlyRevenueNgn(plan, usdNgnRate);
   const includedCredits = product.dailyCredits * days;
-  const maximumProviderCostNgn = includedCredits * VELTO_CREDIT_VALUE_NGN;
+  const maximumProviderCostNgn = includedCredits * VELTO_CREDIT_VALUE_NGN * (1 + VELTO_CONSERVATIVE_PROVIDER_FEE_RATE);
   const grossContributionNgn = revenueNgn - maximumProviderCostNgn;
   return {
     plan,
