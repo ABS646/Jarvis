@@ -7,7 +7,6 @@ describe("Paystack billing catalog", () => {
     expect(PAYSTACK_PRODUCTS.basic_monthly).toMatchObject({ amountKobo: 1_000_000, dailyCredits: 1_300 });
     expect(PAYSTACK_PRODUCTS.pro_monthly).toMatchObject({ amountKobo: 2_000_000, dailyCredits: 2_600 });
     expect(PAYSTACK_PRODUCTS.usd_monthly).toMatchObject({ amountKobo: 2_900, currency: "USD", dailyCredits: 3_900 });
-    expect(PAYSTACK_PRODUCTS.usd_monthly).toMatchObject({ amountKobo: 2_900, currency: "USD", dailyCredits: 3_900 });
     expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, currency: "NGN", credits: 10_000 });
   });
   it("grants the correct daily credits for every subscription plan", () => {
