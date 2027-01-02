@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { getDb, createActivityEvent, isConfiguredPlatformOwner, getEnvironmentSecret } from "../db";
 import { decryptSecret } from "../connectors";
 import { reserveExternalProviderUsage, settleExternalProviderUsage } from "../provider-usage";
+import { ApifyRunRejectedError, executeBilledApifyRun } from "./apify-billing";
 import { scoreLead } from "./scoring";
 import { readJsonResponse } from "./http";
 
@@ -137,75 +138,49 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
   const reservation = await reserveApifyBudget(userId, db, maximumChargeUsd, idempotencyKey);
   if (!reservation) return null;
 
-  let usageReservation: Awaited<ReturnType<typeof reserveExternalProviderUsage>>;
+  let billedRun: Awaited<ReturnType<typeof executeBilledApifyRun>>;
   try {
-    usageReservation = await reserveExternalProviderUsage({
-      userId, provider: "apify", model: "compass/crawler-google-places",
-      maximumCostUsd: reservation.reserveUsd,
-      ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
+    billedRun = await executeBilledApifyRun({
+      reserve: async () => reserveExternalProviderUsage({
+        userId, provider: "apify", model: "compass/crawler-google-places",
+        maximumCostUsd: reservation.reserveUsd,
+        ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
+      }),
+      run: async () => {
+        const response = await fetch(
+          api + "/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              searchStringsArray: [searchTerm], locationQuery: market.city + ", " + market.country,
+              maxCrawledPlacesPerSearch: maxItems, language: "en",
+              scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
+              maximumLeadsEnrichmentRecords: 0, maxCompetitorsToAnalyze: 0,
+            }),
+            signal: AbortSignal.timeout(27_000), redirect: "error",
+          },
+        );
+        if (!response.ok) {
+          if (response.status >= 400 && response.status < 500) throw new ApifyRunRejectedError("Apify Actor rejected the run (HTTP " + response.status + ").");
+          throw new Error("Apify Actor returned HTTP " + response.status + "; the run may have started and its reservation remains held.");
+        }
+        const payload = await response.json() as { data?: { id?: string; status?: string; defaultDatasetId?: string; usageTotalUsd?: number | null } };
+        if (!payload.data) throw new Error("Apify returned an invalid run response; the reservation remains held.");
+        return payload.data;
+      },
+      settle: async (usageId, actualUsd, status) => settleExternalProviderUsage(usageId, actualUsd, status),
+      hold: async (_usageId, actualUsd) => settleApifyBudget(db, reservation.id, actualUsd, actualUsd === null ? "unknown" : "completed"),
     });
   } catch (error) {
-    await settleApifyBudget(db, reservation.id, 0, "unknown");
-    throw error;
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(
-      api + "/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
-      {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          searchStringsArray: [searchTerm],
-          locationQuery: market.city + ", " + market.country,
-          maxCrawledPlacesPerSearch: maxItems,
-          language: "en",
-          scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
-          maximumLeadsEnrichmentRecords: 0,
-          maxCompetitorsToAnalyze: 0,
-        }),
-        signal: AbortSignal.timeout(27_000),
-        redirect: "error",
-      },
-    );
-  } catch {
-    await settleApifyBudget(db, reservation.id, null, "unknown");
-    throw new Error("Apify run submission timed out or lost its connection. The full customer and platform reservations remain held to prevent a duplicate paid run.");
-  }
-  if (!response.ok) {
-    if (response.status >= 400 && response.status < 500) {
-      await settleExternalProviderUsage(usageReservation.id, 0, "failed");
-      await settleApifyBudget(db, reservation.id, 0, "unknown");
-    } else {
-      await settleApifyBudget(db, reservation.id, null, "unknown");
+    if (error instanceof ApifyRunRejectedError) {
+      throw error;
     }
-    throw new Error("Apify Actor returned HTTP " + response.status + ". " + (response.status >= 500 ? "The run may have started; its reservation remains held." : "No run was accepted and the reservation was released."));
+    if (error instanceof Error && /reservation|usageTotalUsd|status|HTTP/.test(error.message)) throw error;
+    throw new Error("Apify run failed: " + shortError(error, "unknown provider error"));
   }
-
-  const runPayload = await response.json() as { data?: { id?: string; status?: string; defaultDatasetId?: string; usageTotalUsd?: number | null } };
-  const run = runPayload.data;
-  if (!run?.id) {
-    await settleApifyBudget(db, reservation.id, null, "unknown");
-    throw new Error("Apify did not return a run ID. The reservation remains held for reconciliation.");
-  }
-  if (run.status !== "SUCCEEDED" || !run.defaultDatasetId) {
-    const actual = run.usageTotalUsd;
-    if (typeof actual === "number" && Number.isFinite(actual) && actual >= 0) {
-      await settleExternalProviderUsage(usageReservation.id, actual, "failed");
-      await settleApifyBudget(db, reservation.id, actual, "completed");
-    } else {
-      await settleApifyBudget(db, reservation.id, null, "unknown");
-    }
-    throw new Error("Apify run " + run.id + " did not complete successfully (status: " + String(run.status ?? "unknown") + "). " +
-      (typeof actual === "number" ? "Actual provider usage was settled." : "The full reservation remains held because Apify did not report final usage."));
-  }
-  if (typeof run.usageTotalUsd !== "number" || !Number.isFinite(run.usageTotalUsd) || run.usageTotalUsd < 0) {
-    await settleApifyBudget(db, reservation.id, null, "unknown");
-    throw new Error("Apify completed but did not return usageTotalUsd. The full reservation remains held for reconciliation; no unpriced refund was issued.");
-  }
-  await settleExternalProviderUsage(usageReservation.id, run.usageTotalUsd, "succeeded");
-  await settleApifyBudget(db, reservation.id, run.usageTotalUsd, "completed");
+  const run = billedRun.result;
+  if (!run.id || !run.defaultDatasetId) throw new Error("Apify run completed and was billed, but did not return its run ID or dataset ID.");
 
   const datasetResponse = await fetch(
     api + "/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
