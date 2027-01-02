@@ -25,24 +25,8 @@ export function backgroundRetryDelayMs(attempt: number) {
   return Math.min(15 * 60_000, 30_000 * 2 ** (safeAttempt - 1));
 }
 
-async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgroundJob>>) {
-  if (!job) throw new Error("Background job is missing");
-  const webhookRecord = await getEnvironmentSecret("N8N_WEBHOOK_URL", job.userId);
-  if (!webhookRecord) throw new Error("N8N_WEBHOOK_URL is not configured in the API Vault");
-  const webhookUrl = decryptSecret(webhookRecord.encryptedValue);
-  const payload = JSON.parse(job.payload) as { workflowPayload: Record<string, unknown> };
-  const body = JSON.stringify({
-    idempotencyKey: job.idempotencyKey,
-    callbackUrl: callbackUrl(),
-    payload: payload.workflowPayload,
-  });
-  const response = await fetch(webhookUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-JARVIS-Signature": signN8nPayload(body) },
-    body,
-  });
-  if (!response.ok) throw new Error(`n8n webhook returned HTTP ${response.status}`);
-  await markBackgroundJobWaiting(job.id);
+async function dispatchN8nWebhook(_job: Awaited<ReturnType<typeof claimNextBackgroundJob>>) {
+  throw new Error("n8n execution is paused until downstream workflow costs can be bounded and charged to the shared wallet. No webhook was sent.");
 }
 
 export async function processNextBackgroundJob(only?: { userId?: number; kind?: string; excludeKind?: string }) {

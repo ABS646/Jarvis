@@ -1,5 +1,8 @@
 import { sql } from "drizzle-orm";
-import { getDb, createActivityEvent, isConfiguredPlatformOwner } from "../db";
+import { getDb, createActivityEvent, isConfiguredPlatformOwner, getEnvironmentSecret } from "../db";
+import { decryptSecret } from "../connectors";
+import { reserveExternalProviderUsage, settleExternalProviderUsage } from "../provider-usage";
+import { ApifyRunRejectedError, executeBilledApifyRun } from "./apify-billing";
 import { scoreLead } from "./scoring";
 import { readJsonResponse } from "./http";
 
@@ -23,6 +26,20 @@ export function leadMarketSelectors(category: RestaurantLeadMarket["category"] =
   if (category === "shop" || category === "office" || category === "craft") return [`["${category}"]`];
   if (category === "amenity") return [`["amenity"~"${AMENITY_FILTER}"]`];
   return ['["shop"]', '["office"]', '["craft"]', `["amenity"~"${AMENITY_FILTER}"]`];
+}
+
+export function calculateApifyMaximumChargeUsd(pricingInfo: {
+  pricingModel?: string;
+  pricePerUnitUsd?: number;
+  tieredPricing?: Record<string, { tieredPricePerUnitUsd?: number }>;
+}, maxItems: number) {
+  if (!Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > 25) throw new Error("Apify item count is outside the supported limit.");
+  if (pricingInfo.pricingModel !== "PRICE_PER_DATASET_ITEM") throw new Error("Apify Actor pricing is not a supported per-dataset-item model. Paid discovery is blocked.");
+  const unitPrice = Number(pricingInfo.pricePerUnitUsd ?? pricingInfo.tieredPricing?.BRONZE?.tieredPricePerUnitUsd);
+  if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error("Apify did not return a verifiable per-item price. Paid discovery is blocked.");
+  const maximum = Math.ceil(unitPrice * maxItems * 1_000_000) / 1_000_000;
+  if (!Number.isFinite(maximum) || maximum <= 0 || maximum > 100) throw new Error("Apify's maximum item price exceeds the safe per-run billing limit.");
+  return maximum;
 }
 
 export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefined) {
@@ -56,30 +73,31 @@ async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<R
     WHERE user_id = ${userId} LIMIT 1
   `);
   const subscription = (result.rows ?? [])[0] as { plan_key?: string; status?: string } | undefined;
-  return subscription?.plan_key === "pro" && ["active", "non_renewing"].includes(subscription.status ?? "");
+  return ["pro", "usd", "ultra", "max"].includes(subscription?.plan_key ?? "") && ["active", "non_renewing"].includes(subscription?.status ?? "");
 }
 
-async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
+async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>, maximumChargeUsd: number, idempotencyKey: string) {
   const configuredBudget = Number(process.env.APIFY_GLOBAL_BUDGET_USD ?? "1.50");
-  if (!Number.isFinite(configuredBudget) || configuredBudget <= 0) return null;
+  if (!Number.isFinite(configuredBudget) || configuredBudget <= 0 ||
+      !Number.isFinite(maximumChargeUsd) || maximumChargeUsd <= 0) return null;
   return db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('jarvis_apify_global_budget'))`);
     const totals = await tx.execute(sql`
       SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE actual_usd END), 0)::numeric AS committed
-      FROM apify_usage_ledger
-      WHERE status IN ('reserved', 'completed', 'unknown')
+      FROM apify_usage_ledger WHERE status IN ('reserved', 'completed', 'unknown')
     `);
     const committed = Number((totals.rows ?? [])[0]?.committed ?? 0);
     const remaining = Math.max(0, configuredBudget - committed);
-    const reserveUsd = Math.min(1.5, remaining);
+    const reserveUsd = Math.min(remaining, maximumChargeUsd, 1.50);
     if (reserveUsd < 0.01) return null;
     const inserted = await tx.execute(sql`
-      INSERT INTO apify_usage_ledger (user_id, reserved_usd, status)
-      VALUES (${userId}, ${reserveUsd}, 'reserved')
-      RETURNING id
+      INSERT INTO apify_usage_ledger (user_id, reserved_usd, status, idempotency_key)
+      VALUES (${userId}, ${reserveUsd}, 'reserved', ${idempotencyKey})
+      ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id
     `);
     const id = Number((inserted.rows ?? [])[0]?.id);
-    return Number.isSafeInteger(id) ? { id, reserveUsd } : null;
+    if (!Number.isSafeInteger(id)) throw new Error("An Apify run for this user and city has already been submitted today. Check the existing Lead Hunter results before retrying.");
+    return { id, reserveUsd };
   });
 }
 
@@ -88,66 +106,119 @@ async function settleApifyBudget(
   reservationId: number,
   actualUsd: number | null,
   status: "completed" | "unknown",
+  runId?: string,
+  releaseIdempotency = false,
 ) {
   await db.execute(sql`
     UPDATE apify_usage_ledger
-    SET actual_usd = ${actualUsd}, status = ${status}, updated_at = now()
-    WHERE id = ${reservationId} AND status = 'reserved'
+    SET actual_usd = ${actualUsd}, status = ${status}, actor_run_id = COALESCE(${runId ?? null}, actor_run_id),
+      idempotency_key = CASE WHEN ${releaseIdempotency} THEN NULL ELSE idempotency_key END, updated_at = now()
+    WHERE id = ${reservationId} AND (status = 'reserved' OR (${releaseIdempotency} AND actual_usd = 0 AND actor_run_id IS NULL AND status IN ('unknown', 'completed')))
   `);
 }
 
 async function discoverWithApify(userId: number, market: RestaurantLeadMarket, cap: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
-  const token = process.env.APIFY_API_TOKEN?.trim();
-  // Keep paid Actor runs opt-in. A token alone must never trigger billable scraping.
-  if (!token || process.env.APIFY_LEAD_HUNTER_ENABLED !== "true") return null;
+  const secret = await getEnvironmentSecret("APIFY_API_TOKEN", userId);
+  if (!secret?.encryptedValue) throw new Error("Add APIFY_API_TOKEN to your API Vault before using Apify Lead Hunter.");
+  const token = decryptSecret(secret.encryptedValue);
+  if (!token) throw new Error("The saved Apify API Vault credential could not be decrypted.");
 
+  const api = "https://api.apify.com/v2";
+  const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
+  const actorResponse = await fetch(api + "/acts/compass~crawler-google-places", {
+    headers, signal: AbortSignal.timeout(10_000), redirect: "error",
+  });
+  if (!actorResponse.ok) throw new Error("Apify could not read Google Maps Actor pricing (HTTP " + actorResponse.status + ").");
+  const actorPayload = await actorResponse.json() as { data?: { pricingInfo?: {
+    pricingModel?: string; pricePerUnitUsd?: number; tieredPricing?: Record<string, { tieredPricePerUnitUsd?: number }>;
+  } } };
+  const pricing = actorPayload.data?.pricingInfo;
+  if (pricing?.pricingModel !== "PRICE_PER_DATASET_ITEM") {
+    throw new Error("Apify Google Maps Actor pricing is not a supported per-dataset-item model. Paid discovery is blocked until its price can be bounded.");
+  }
   const searchTerm = market.category === "shop" ? "shops"
     : market.category === "office" ? "offices"
       : market.category === "craft" ? "craft businesses"
         : market.category === "amenity" ? "restaurants and cafes"
           : "restaurants and cafes";
-  const reservation = await reserveApifyBudget(userId, db);
+  const maxItems = Math.min(cap, 25);
+  const maximumChargeUsd = calculateApifyMaximumChargeUsd(pricing, maxItems);
+  const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const idempotencyKey = ("lead-hunter:" + userId + ":" + market.city.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + market.country.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + (market.category ?? "all") + ":" + dayKey).slice(0, 191);
+  const reservation = await reserveApifyBudget(userId, db, maximumChargeUsd, idempotencyKey);
   if (!reservation) return null;
-  const chargeCapUsd = reservation.reserveUsd;
-  const response = await fetch(
-    "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
-    {
-      method: "POST",
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        searchStringsArray: [searchTerm],
-        locationQuery: market.city + ", " + market.country,
-        maxCrawledPlacesPerSearch: Math.min(cap, 25),
-        language: "en",
-        scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
-        maximumLeadsEnrichmentRecords: 0,
-        maxCompetitorsToAnalyze: 0,
-      }),
-      signal: AbortSignal.timeout(27_000),
-    },
-  );
-  if (!response.ok) {
-    await settleApifyBudget(db, reservation.id, null, "unknown");
-    throw new Error("Apify Actor returned HTTP " + response.status);
+
+  let billedRun: Awaited<ReturnType<typeof executeBilledApifyRun>>;
+  try {
+    billedRun = await executeBilledApifyRun({
+      reserve: async () => {
+        try {
+          return await reserveExternalProviderUsage({
+            userId, provider: "apify", model: "compass/crawler-google-places",
+            maximumCostUsd: reservation.reserveUsd,
+            ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
+          });
+        } catch (error) {
+          await settleApifyBudget(db, reservation.id, 0, "unknown", undefined, true);
+          throw error;
+        }
+      },
+      run: async () => {
+        const response = await fetch(
+          api + "/acts/compass~crawler-google-places/runs?waitForFinish=18&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              searchStringsArray: [searchTerm], locationQuery: market.city + ", " + market.country,
+              maxCrawledPlacesPerSearch: maxItems, language: "en",
+              scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
+              maximumLeadsEnrichmentRecords: 0, maxCompetitorsToAnalyze: 0,
+            }),
+            signal: AbortSignal.timeout(20_000), redirect: "error",
+          },
+        );
+        if (!response.ok) {
+          if (response.status >= 400 && response.status < 500) throw new ApifyRunRejectedError("Apify Actor rejected the run (HTTP " + response.status + ").");
+          throw new Error("Apify Actor returned HTTP " + response.status + "; the run may have started and its reservation remains held.");
+        }
+        const payload = await response.json() as { data?: { id?: string; status?: string; defaultDatasetId?: string; usageTotalUsd?: number | null } };
+        if (!payload.data?.id) throw new Error("Apify returned no run ID; the reservation remains held.");
+        let run = payload.data;
+        for (let attempt = 0; attempt < 2 && ["READY", "RUNNING"].includes(String(run.status)); attempt++) {
+          try {
+            const poll = await fetch(api + "/actor-runs/" + encodeURIComponent(String(run.id)) + "?waitForFinish=7", {
+              headers, signal: AbortSignal.timeout(8_000), redirect: "error",
+            });
+            if (!poll.ok) break;
+            const polled = await poll.json() as { data?: typeof run };
+            if (!polled.data) break;
+            run = polled.data;
+          } catch {
+            break;
+          }
+        }
+        return run;
+      },
+      settle: async (usageId, actualUsd, status) => settleExternalProviderUsage(usageId, actualUsd, status),
+      hold: async (_usageId, actualUsd, runId) => settleApifyBudget(db, reservation.id, actualUsd, actualUsd === null ? "unknown" : "completed", runId),
+    });
+  } catch (error) {
+    if (error instanceof ApifyRunRejectedError) {
+      await settleApifyBudget(db, reservation.id, 0, "unknown", undefined, true);
+      throw error;
+    }
+    if (error instanceof Error && /reservation|usageTotalUsd|status|HTTP/.test(error.message)) throw error;
+    throw new Error("Apify run failed: " + shortError(error, "unknown provider error"));
   }
-  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string; usageTotalUsd?: number } };
-  const run = runPayload.data;
-  if (run?.status !== "SUCCEEDED" || !run.defaultDatasetId) {
-    await settleApifyBudget(db, reservation.id, typeof run?.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? run.usageTotalUsd : null, "unknown");
-    throw new Error("Apify run did not finish within the 25-second discovery window.");
-  }
-  await settleApifyBudget(
-    db,
-    reservation.id,
-    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? Math.max(0, run.usageTotalUsd) : null,
-    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? "completed" : "unknown",
-  );
+  const run = billedRun.result;
+  if (!run.id || !run.defaultDatasetId) throw new Error("Apify run completed and was billed, but did not return its run ID or dataset ID.");
 
   const datasetResponse = await fetch(
-    "https://api.apify.com/v2/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
-    { headers: { Authorization: "Bearer " + token, Accept: "application/json" }, signal: AbortSignal.timeout(8_000) },
+    api + "/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
+    { headers, signal: AbortSignal.timeout(8_000), redirect: "error" },
   );
-  if (!datasetResponse.ok) throw new Error("Apify dataset returned HTTP " + datasetResponse.status);
+  if (!datasetResponse.ok) throw new Error("Apify run completed and was billed, but its dataset request failed (HTTP " + datasetResponse.status + ").");
   const places = await datasetResponse.json() as ApifyPlace[];
   const candidates = places.filter(place => place.title?.trim() && !place.website?.trim());
   const leads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
@@ -158,27 +229,14 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     const email = place.email?.trim() || null;
     const sourceUrl = place.url?.trim() || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(name + ", " + market.city);
     const sourceKey = ("apify/google-maps/" + (place.placeId?.trim() || sourceUrl || (name + "/" + market.city).toLowerCase())).slice(0, 240);
-    const scored = scoreLead({
-      hasWebsite: false,
-      hasActiveSocial: Boolean(place.facebook || place.instagram),
-      hasReachableContact: Boolean(phone || email),
-      industryFit: true,
-      hasAiChat: false,
-    });
+    const scored = scoreLead({ hasWebsite: false, hasActiveSocial: Boolean(place.facebook || place.instagram), hasReachableContact: Boolean(phone || email), industryFit: true, hasAiChat: false });
     if (!scored.qualified) continue;
     const inserted = await db.execute(sql`
-      INSERT INTO lead_prospects (
-        user_id, source_key, name, category, city, country, website, phone, email,
-        source_url, score, status, notes
-      ) VALUES (
-        ${userId}, ${sourceKey}, ${name.slice(0, 255)},
-        ${(place.categoryName || "Business").slice(0, 120)},
-        ${(place.city || market.city).slice(0, 120)},
-        ${(place.country || market.country).slice(0, 80)}, NULL,
-        ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null},
-        ${sourceUrl.slice(0, 2000)}, ${scored.score}, 'discovered',
-        ${"Discovered via Apify Google Maps. No public website was returned. " + scored.reasons.join("; ")}
-      )
+      INSERT INTO lead_prospects (user_id, source_key, name, category, city, country, website, phone, email, source_url, score, status, notes)
+      VALUES (${userId}, ${sourceKey}, ${name.slice(0, 255)}, ${(place.categoryName || "Business").slice(0, 120)},
+        ${(place.city || market.city).slice(0, 120)}, ${(place.country || market.country).slice(0, 80)}, NULL,
+        ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null}, ${sourceUrl.slice(0, 2000)},
+        ${scored.score}, 'discovered', ${"Discovered via Apify Google Maps. No public website was returned. " + scored.reasons.join("; ")})
       ON CONFLICT (user_id, source_key) DO NOTHING
       RETURNING id, name, city, country, phone, email, score, source_url AS "sourceUrl"
     `);
@@ -186,14 +244,11 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     if (lead) leads.push(lead);
   }
   return {
-    requestedMaximum: cap,
-    totalSaved: leads.length,
-    remainingCapacity: Math.max(0, cap - leads.length),
+    requestedMaximum: cap, totalSaved: leads.length, remainingCapacity: Math.max(0, cap - leads.length),
     source: "Apify Google Maps",
     markets: [{ city: market.city, country: market.country, found: candidates.length, examined: candidates.length, saved: leads.length }],
-    leads,
-    error: null,
-    note: `Saved immediately to the existing Lead Hunter database. Apify is restricted to paid Pro accounts and the platform-wide monthly budget; this run was reserved up to US${chargeCapUsd.toFixed(2)}. No outreach was sent.`,
+    leads, error: null,
+    note: "Saved immediately to the Lead Hunter database. Apify usage was settled from its reported run cost. No outreach was sent.",
   };
 }
 
@@ -210,7 +265,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const db = await getDb();
   if (!db) throw new Error("Database is not available.");
 
-  if (process.env.APIFY_API_TOKEN?.trim() && process.env.APIFY_LEAD_HUNTER_ENABLED === "true" && await hasPaidApifyEntitlement(userId, db)) {
+  if (await hasPaidApifyEntitlement(userId, db)) {
     try {
       const apifyResult = await discoverWithApify(userId, market, cap, db);
       if (apifyResult && apifyResult.totalSaved > 0) {
@@ -223,7 +278,9 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
         return apifyResult;
       }
     } catch (error) {
-      console.warn("[Lead Hunter] Apify unavailable; falling back to OpenStreetMap.", shortError(error, "Apify discovery failed"));
+      const message = shortError(error, "Apify discovery failed");
+      await createActivityEvent({ userId, kind: "error", message: "Apify Lead Hunter failed: " + message, metadata: JSON.stringify({ source: "Apify Google Maps", city: market.city, country: market.country }) }).catch(() => undefined);
+      throw new Error("Apify Lead Hunter failed: " + message);
     }
   }
 

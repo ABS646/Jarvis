@@ -20,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend, settleCustomerCreditsForUsage } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -74,6 +74,7 @@ function openAiErrorMessage(payload: any, fallback: string) {
 }
 
 async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: number): Promise<string> {
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF OCR is paused: the configured model and provider price schedule are not verified for shared-wallet settlement. No provider request was sent." });
   if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF reading is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can read PDFs." });
   const bytes = await downloadOwnedMedia(storageKey, userId);
   if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") throw new TRPCError({ code: "BAD_REQUEST", message: "This file is not a valid PDF. Please upload a readable PDF." });
@@ -110,6 +111,7 @@ async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: n
 }
 
 async function transcribeOpenRouterAudio(storageKey: string, fileName: string, userId: number): Promise<string> {
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription is paused: the configured model and per-minute price are not verified for shared-wallet settlement. No provider request was sent." });
   if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Voice transcription is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can transcribe voice notes." });
   const bytes = await downloadOwnedMedia(storageKey, userId);
   const reservation = await reserveProviderSpendAmount({ userId, model: "gpt-transcribe", amountUsd: AUDIO_TRANSCRIPTION_RESERVATION_USD, provider: "openai-transcription" });
@@ -638,7 +640,7 @@ export const appRouter = router({
 
   billing: router({
     checkout: protectedProcedure
-      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "credit_topup"]) }))
+      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "usd_monthly", "credit_topup"]) }))
       .mutation(async ({ ctx, input }) => {
         if (!ctx.user.email) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add an email address to your account before checkout." });
         try {
@@ -851,26 +853,13 @@ export const appRouter = router({
         const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
         const creditsReserved = customerQuote?.estimatedCredits ?? 0;
         const billingFxRate = customerQuote?.fxRateNgnPerUsd ?? null;
-        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
-        try {
-          if (creditsReserved > 0) {
-            await debitCredits({
-              userId: ctx.user.id,
-              amount: creditsReserved,
-              description: `Reserved maximum customer charge for ${input.model} video generation`,
-              idempotencyKey: `video-reserve:${reservation.id}`,
-            });
-          }
-        } catch (error) {
-          await settleProviderSpend(reservation.id, 0, "failed", 0);
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "Insufficient customer credits. No video was submitted." });
-        }
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd, reservedCredits: creditsReserved, billingFxRate });
         const idempotencyKey = randomUUID();
         try {
           await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate }) });
         } catch (error) {
-          if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
+          if (creditsReserved > 0) await settleCustomerCreditsForUsage(reservation.id, 0);
           throw error;
         }
         let response: Response;
@@ -889,7 +878,7 @@ export const appRouter = router({
         if (!response.ok || !result.id) {
           if (response.status >= 400 && response.status < 500) {
             await settleProviderSpend(reservation.id, 0, "failed", 0);
-            if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Refunded video credits because the provider rejected the request", idempotencyKey: `video-release:${reservation.id}` });
+            if (creditsReserved > 0) await settleCustomerCreditsForUsage(reservation.id, 0);
           }
           if (response.status >= 500) {
             throw new TRPCError({ code: "BAD_GATEWAY", message: "The provider returned a server error and may have accepted the job. The reservation remains held; do not submit again until reconciled." });
@@ -926,31 +915,14 @@ export const appRouter = router({
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
-          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ownerExempt || reservedCredits === 0) return true;
-          if (!Number.isFinite(metadata.billingFxRate) || Number(metadata.billingFxRate) < 500 || Number(metadata.billingFxRate) > 5000) return false;
-          const actualCredits = quoteProviderCostCredits(actualUsd, Number(metadata.billingFxRate)).estimatedCredits;
-          if (actualCredits > reservedCredits) {
-            // Keep the customer reservation intact and report review_required, but still
-            // settle the provider ledger with its true cost so the shared cap stays accurate.
-            return false;
-          }
-          const refund = reservedCredits - actualCredits;
-          if (refund > 0) await grantCredits({
-            userId: ctx.user.id, amount: refund,
-            description: "Refunded unused video-generation credit reservation",
-            idempotencyKey: `video-refund:${metadata.usageId}`,
-          });
-          return true;
+          if (!metadata.usageId) return false;
+          if (Number(metadata.creditsReserved ?? 0) <= 0) return true;
+          const outcome = await settleCustomerCreditsForUsage(metadata.usageId, actualUsd);
+          return outcome.status === "settled";
         };
         const releaseCustomerCredits = async () => {
-          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ownerExempt || reservedCredits === 0) return;
-          await grantCredits({
-            userId: ctx.user.id, amount: reservedCredits,
-            description: "Refunded video credits because the provider cancelled or expired the job",
-            idempotencyKey: `video-release:${metadata.usageId}`,
-          });
+          if (!metadata.usageId || Number(metadata.creditsReserved ?? 0) <= 0) return;
+          await settleCustomerCreditsForUsage(metadata.usageId, 0);
         };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
@@ -1002,6 +974,7 @@ export const appRouter = router({
         }).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shotstack assembly is paused because this account-specific provider price cannot yet be bounded and settled through the shared wallet. No render was submitted." });
         if (process.env.JARVIS_VIDEO_ASSEMBLY_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid Shotstack assembly is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
@@ -1015,7 +988,7 @@ export const appRouter = router({
           });
           return result;
         } catch (error) {
-          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack render could not be submitted." });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: String(error) || "Shotstack render could not be submitted." });
         }
       }),
     renderStatus: protectedProcedure
@@ -1120,6 +1093,7 @@ export const appRouter = router({
         confirmed: z.literal(true),
       }))
       .mutation(async ({ ctx, input }) => {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ElevenLabs narration is paused because the account-specific character price cannot yet be verified and settled through the shared wallet. No audio was generated." });
         if (process.env.JARVIS_VIDEO_NARRATION_BILLING_READY !== "true") {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Paid ElevenLabs narration is paused until its exact provider pricing, customer-wallet reservation, and cost settlement are implemented and verified." });
         }
@@ -1143,9 +1117,9 @@ export const appRouter = router({
             userId: ctx.user.id,
             kind: "error",
             message: "ElevenLabs narration generation failed.",
-            metadata: JSON.stringify({ provider: "elevenlabs", reason: error instanceof Error ? error.message : "Unknown error" }),
+            metadata: JSON.stringify({ provider: "elevenlabs", reason: String(error) || "Unknown error" }),
           });
-          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Narration generation failed." });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: String(error) || "Narration generation failed." });
         }
       }),
   }),

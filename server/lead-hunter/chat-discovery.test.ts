@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampLeadDiscoveryLimit, isNoWebsiteLeadCandidate, leadMarketSelectors, LEAD_CITY_DEADLINE_MS } from "./chat-discovery";
+import { calculateApifyMaximumChargeUsd, clampLeadDiscoveryLimit, isNoWebsiteLeadCandidate, leadMarketSelectors, LEAD_CITY_DEADLINE_MS } from "./chat-discovery";
 
 describe("Lead Hunter discovery hard limit", () => {
   it("preserves small remaining limits instead of forcing a five-lead minimum", () => {
@@ -40,5 +40,17 @@ describe("Lead Hunter candidate filtering", () => {
 
   it("stays below the configured Vercel 60-second function limit", () => {
     expect(LEAD_CITY_DEADLINE_MS).toBeLessThan(60_000);
+  });
+});
+
+describe("Apify price ceiling", () => {
+  it("uses the published per-item price to bound the maximum run charge", () => {
+    expect(calculateApifyMaximumChargeUsd({ pricingModel: "PRICE_PER_DATASET_ITEM", pricePerUnitUsd: 0.012 }, 25)).toBe(0.3);
+    expect(calculateApifyMaximumChargeUsd({ pricingModel: "PRICE_PER_DATASET_ITEM", tieredPricing: { BRONZE: { tieredPricePerUnitUsd: 0.02 } } }, 10)).toBe(0.2);
+  });
+  it("blocks unsupported or unpriced actors", () => {
+    expect(() => calculateApifyMaximumChargeUsd({ pricingModel: "PAY_PER_EVENT" }, 10)).toThrow(/not a supported/);
+    expect(() => calculateApifyMaximumChargeUsd({ pricingModel: "PRICE_PER_DATASET_ITEM" }, 10)).toThrow(/verifiable/);
+    expect(() => calculateApifyMaximumChargeUsd({ pricingModel: "PRICE_PER_DATASET_ITEM", pricePerUnitUsd: 0.01 }, 26)).toThrow(/item count/);
   });
 });
