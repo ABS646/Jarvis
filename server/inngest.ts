@@ -3,21 +3,14 @@ import { serve } from "inngest/express";
 import { processNextBackgroundJob } from "./worker";
 import { inngest } from "./inngest-client";
 
-
 const processBackgroundJob = inngest.createFunction(
   {
     id: "velto-process-background-job",
     name: "Process VELTO AI background job",
     retries: 3,
+    triggers: [{ event: "velto/background-job.queued" }],
   },
-  { event: "velto/background-job.queued" },
-  async (rawContext: unknown) => {
-    const { event, step } = rawContext as {
-      event: { data: Record<string, unknown> };
-      step: {
-        run<T>(id: string, callback: () => Promise<T>): Promise<T>;
-      };
-    };
+  async ({ event, step }) => {
     const userId = Number(event.data.userId);
     const kind = typeof event.data.kind === "string" ? event.data.kind : "";
     if (!Number.isSafeInteger(userId) || userId < 1 || !kind) {
