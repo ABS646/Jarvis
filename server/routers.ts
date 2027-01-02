@@ -1904,7 +1904,7 @@ export const appRouter = router({
       if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail first." });
       const message = await getGmailMessage(decryptSecret(connection.encryptedAccessToken), input.messageId);
       const sender = (message.from.match(/<([^>]+)>/)?.[1] ?? message.from).trim().toLowerCase();
-      if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(sender)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This message has no valid reply address." });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This message has no valid reply address." });
       const approval = await createApprovalRequest({ userId: ctx.user.id, action: ("Approve Gmail reply: " + sender).slice(0, 191), detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.reply_message", input: { messageId: message.id, body: input.body }, display: { to: sender, subject: message.subject || "Gmail reply" } }), tag: "gmail_chat", risk: "sensitive", idempotencyKey: "gmail-inbox-reply:" + ctx.user.id + ":" + message.id + ":" + Date.now() });
       return { approvalId: approval.id, status: approval.status };
     }),
