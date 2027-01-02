@@ -107,7 +107,9 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       : market.category === "craft" ? "craft businesses"
         : market.category === "amenity" ? "restaurants and cafes"
           : "restaurants and cafes";
-  const reservation = await reserveApifyBudget(userId, db);\n  if (!reservation) return null;\n  const chargeCapUsd = reservation.reserveUsd;
+  const reservation = await reserveApifyBudget(userId, db);
+  if (!reservation) return null;
+  const chargeCapUsd = reservation.reserveUsd;
   const response = await fetch(
     "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
     {
@@ -125,7 +127,10 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       signal: AbortSignal.timeout(27_000),
     },
   );
-  if (!response.ok) {\n    await settleApifyBudget(db, reservation.id, null, "unknown");\n    throw new Error("Apify Actor returned HTTP " + response.status);\n  }
+  if (!response.ok) {
+    await settleApifyBudget(db, reservation.id, null, "unknown");
+    throw new Error("Apify Actor returned HTTP " + response.status);
+  }
   const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string } };
   const run = runPayload.data;
   if (run?.status !== "SUCCEEDED" || !run.defaultDatasetId) {
@@ -240,7 +245,8 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const [south, north, west, east] = bounds;
   const bbox = `${south},${west},${north},${east}`;
   const selectors = leadMarketSelectors(market.category);
-  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\n");
+  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("
+");
   // Fetch a wider candidate set because many OSM businesses have a website tag or
   // are already saved. This is still capped to protect provider load and function time.
   const candidateLimit = Math.min(Math.max(cap * 20, 100), 1500);
