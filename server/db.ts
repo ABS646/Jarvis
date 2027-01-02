@@ -24,6 +24,7 @@ import {
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { calculateCreditDebit } from "./credit-buckets";
+import { inngest } from "./inngest-client";
 
 let _pool: Pool | null = null;
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -260,6 +261,7 @@ export async function revokeServiceConnection(
 export async function queueBackgroundJob(values: InsertBackgroundJob) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  let job: typeof backgroundJobs.$inferSelect | undefined;
   try {
     await db.insert(backgroundJobs).values(values);
   } catch (error) {
@@ -274,15 +276,32 @@ export async function queueBackgroundJob(values: InsertBackgroundJob) {
       )
       .limit(1);
     if (!existing[0]) throw error;
-    return existing[0];
+    job = existing[0];
   }
-  return (
-    await db
-      .select()
-      .from(backgroundJobs)
-      .where(eq(backgroundJobs.idempotencyKey, values.idempotencyKey))
-      .limit(1)
-  )[0];
+  if (!job) {
+    job = (
+      await db
+        .select()
+        .from(backgroundJobs)
+        .where(eq(backgroundJobs.idempotencyKey, values.idempotencyKey))
+        .limit(1)
+    )[0];
+  }
+  if (job?.status === "queued") {
+    try {
+      await inngest.send({
+        id: `velto-background-job-${job.id}`,
+        name: "velto/background-job.queued",
+        data: { userId: job.userId, kind: job.kind },
+      });
+    } catch (error) {
+      // The existing scheduled database worker remains the fallback if Inngest
+      // is not configured or temporarily unavailable.
+      console.warn("[Inngest] Could not dispatch background job; scheduled worker will pick it up.", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  if (!job) throw new Error("Queued background job could not be loaded.");
+  return job;
 }
 export async function claimNextBackgroundJob(only?: { userId?: number; kind?: string; excludeKind?: string }) {
   const db = await getDb();
