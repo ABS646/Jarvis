@@ -5,7 +5,7 @@ ALTER TABLE billing_payments ADD CONSTRAINT billing_payments_status_check
   CHECK (status IN ('pending', 'paid', 'failed', 'review_required', 'refund_pending', 'refunded'));
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS billing_subscription_history (
-  id bigserial PRIMARY KEY,
+  id serial PRIMARY KEY,
   user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   subscription_code varchar(64),
   plan_key varchar(12) NOT NULL,
