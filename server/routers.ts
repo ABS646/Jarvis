@@ -916,11 +916,12 @@ export const appRouter = router({
         let billingStatus = "reserved";
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
           if (!metadata.usageId) return false;
+          if (Number(metadata.creditsReserved ?? 0) <= 0) return true;
           const outcome = await settleCustomerCreditsForUsage(metadata.usageId, actualUsd);
           return outcome.status === "settled";
         };
         const releaseCustomerCredits = async () => {
-          if (!metadata.usageId) return;
+          if (!metadata.usageId || Number(metadata.creditsReserved ?? 0) <= 0) return;
           await settleCustomerCreditsForUsage(metadata.usageId, 0);
         };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
