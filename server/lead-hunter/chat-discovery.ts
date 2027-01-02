@@ -61,7 +61,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
           : "restaurants and cafes";
   const chargeCapUsd = 0.5;
   const response = await fetch(
-    "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd,
+    "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
     {
       method: "POST",
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
@@ -98,7 +98,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     const phone = place.phone?.trim() || null;
     const email = place.email?.trim() || null;
     const sourceUrl = place.url?.trim() || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(name + ", " + market.city);
-    const sourceKey = "apify/google-maps/" + (place.placeId?.trim() || sourceUrl || (name + "/" + market.city).toLowerCase());
+    const sourceKey = ("apify/google-maps/" + (place.placeId?.trim() || sourceUrl || (name + "/" + market.city).toLowerCase())).slice(0, 240);
     const scored = scoreLead({
       hasWebsite: false,
       hasActiveSocial: Boolean(place.facebook || place.instagram),
