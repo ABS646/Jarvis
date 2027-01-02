@@ -1997,6 +1997,7 @@ export default function Home() {
           <button className={`app-nav-item ${view === "AI Assistant" ? "active" : ""}`} onClick={() => navigateTo("AI Assistant")}><Bot size={17} /><span>Chat</span></button>
           <button className={`app-nav-item ${view === "Tasks & Workflows" ? "active" : ""}`} onClick={() => navigateTo("Tasks & Workflows")}><Layers3 size={17} /><span>Projects</span></button>
           <button className={`app-nav-item ${view === "Agent Runs" ? "active" : ""}`} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network size={17} /><span>Agents</span></button>
+          <button className={`app-nav-item ${view === "Leads & Outreach" ? "active" : ""}`} onClick={() => { setLocation("/leads"); setSidebarOpen(false); }}><Search size={17} /><span>Lead Hunter</span></button>
           <button className={`app-nav-item ${view === "Integrations" ? "active" : ""}`} onClick={() => navigateTo("Integrations")}><Unplug size={17} /><span>Connections</span></button>
           <button className="app-nav-item" onClick={() => { setProfileOpen(true); setSidebarOpen(false); }}><Users size={17} /><span>Profile</span></button>
           <button className={`app-nav-item ${view === "Billing" ? "active" : ""}`} onClick={() => navigateTo("Billing")}><CreditCard size={17} /><span>Billing</span></button>
