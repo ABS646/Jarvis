@@ -309,31 +309,90 @@ export async function handlePaystackWebhook(input: {
       if (planKey && matchedRows[0]) {
         await db.execute(sql`INSERT INTO billing_subscriptions
           (user_id, plan_key, plan_code, customer_code, subscription_code, status, last_daily_grant_date)
-          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'pending_payment', NULL)
+          VALUES (${matchedRows[0].id}, ${planKey}, ${plan.plan_code}, ${customer.customer_code}, ${data.subscription_code}, 'active', NULL)
           ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, plan_code = EXCLUDED.plan_code,
             customer_code = EXCLUDED.customer_code, subscription_code = EXCLUDED.subscription_code,
-            status = CASE WHEN billing_subscriptions.status = 'active' THEN 'active' ELSE 'pending_payment' END,
-            updated_at = now()`);
+            status = 'active', updated_at = now()`);
+        await recordSubscriptionHistory({ userId: Number(matchedRows[0].id), subscriptionCode: data.subscription_code,
+          planKey, eventType, status: "active", eventKey });
       }
     }
-  } else if (eventType === "subscription.not_renew") {
-    if (typeof data.subscription_code === "string") {
-      await db.execute(sql`UPDATE billing_subscriptions SET status = 'non_renewing', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
-    }
-  } else if (eventType === "subscription.disable") {
-    if (typeof data.subscription_code === "string") {
-      await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
-    }
-  } else if (eventType === "invoice.payment_failed") {
-    if (typeof data.subscription_code === "string") {
-      await db.execute(sql`UPDATE billing_subscriptions SET status = 'past_due', updated_at = now() WHERE subscription_code = ${data.subscription_code}`);
-    }
-  } else if (eventType === "invoice.payment_succeeded" || eventType === "invoice.update") {
+  } else if (["subscription.not_renew", "subscription.disable", "invoice.payment_failed", "invoice.payment_succeeded", "invoice.update"].includes(eventType)) {
     const subscription = data.subscription as { subscription_code?: string } | undefined;
     const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
-    const paid = eventType === "invoice.payment_succeeded" || data.paid === true || data.paid === 1 || data.status === "success";
     if (code) {
-      await db.execute(sql`UPDATE billing_subscriptions SET status = ${paid ? "active" : "past_due"}, updated_at = now() WHERE subscription_code = ${code}`);
+      const found = await db.execute(sql`SELECT user_id, plan_key FROM billing_subscriptions WHERE subscription_code = ${code} LIMIT 1`);
+      const sub = (found.rows ?? [])[0] as { user_id?: number; plan_key?: string } | undefined;
+      const status = eventType === "subscription.not_renew" ? "non_renewing"
+        : eventType === "subscription.disable" ? "disabled"
+          : eventType === "invoice.payment_failed" ? "past_due"
+            : (eventType === "invoice.payment_succeeded" || data.paid === true || data.paid === 1 || data.status === "success") ? "active" : "past_due";
+      await db.execute(sql`UPDATE billing_subscriptions SET status = ${status}, updated_at = now() WHERE subscription_code = ${code}`);
+      if (sub?.user_id && sub.plan_key) {
+        const transaction = data.transaction as { reference?: string; amount?: number; currency?: string; paid_at?: string } | undefined;
+        if (status === "active" && typeof transaction?.reference === "string" && transaction.reference) {
+          const productKey = sub.plan_key === "basic" ? "basic_monthly" : sub.plan_key === "pro" ? "pro_monthly" : "usd_monthly";
+          await db.execute(sql`INSERT INTO billing_payments
+            (reference, user_id, product_key, amount_kobo, currency, status, paid_at)
+            VALUES (${transaction.reference}, ${sub.user_id}, ${productKey}, ${Number(transaction.amount ?? data.amount ?? 0)},
+              ${String(transaction.currency ?? data.currency ?? "NGN")}, 'paid',
+              ${transaction.paid_at ? new Date(transaction.paid_at) : data.paid_at ? new Date(String(data.paid_at)) : new Date()})
+            ON CONFLICT (reference) DO NOTHING`);
+        }
+        await recordSubscriptionHistory({
+          userId: Number(sub.user_id), subscriptionCode: code, planKey: sub.plan_key, eventType, status,
+          amount: Number.isFinite(Number(data.amount)) ? Number(data.amount) : null,
+          currency: typeof data.currency === "string" ? data.currency : null, eventKey,
+        });
+      }
+    }
+  } else if (["refund.pending", "refund.processing", "refund.failed", "refund.processed"].includes(eventType)) {
+    const transactionReference = String(data.transaction_reference ?? "");
+    if (transactionReference) {
+      const found = await db.execute(sql`SELECT reference, user_id, product_key, amount_kobo, currency
+        FROM billing_payments WHERE reference = ${transactionReference} LIMIT 1`);
+      const order = (found.rows ?? [])[0] as { reference: string; user_id: number; product_key: string; amount_kobo: number; currency: string } | undefined;
+      if (order) {
+        if (eventType === "refund.pending" || eventType === "refund.processing") {
+          await db.execute(sql`UPDATE billing_payments SET status = 'refund_pending', updated_at = now() WHERE reference = ${transactionReference}`);
+        } else if (eventType === "refund.failed") {
+          await db.execute(sql`UPDATE billing_payments SET status = 'paid', updated_at = now() WHERE reference = ${transactionReference} AND status = 'refund_pending'`);
+        } else {
+          const refundAmount = Number(data.amount);
+          const originalAmount = Number(order.amount_kobo);
+          const currencyMatches = String(data.currency ?? order.currency) === order.currency;
+          if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > originalAmount || !currencyMatches) {
+            await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${transactionReference}`);
+          } else if (order.product_key === "credit_topup") {
+            const refundCredits = Math.ceil(PAYSTACK_PRODUCTS.credit_topup.credits * refundAmount / originalAmount);
+            const refundKey = "paystack-refund:" + String(data.refund_reference ?? eventKey);
+            const result = await db.transaction(async tx => {
+              const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${refundKey} LIMIT 1`);
+              if ((prior.rows ?? []).length) return { complete: true };
+              const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance FROM credit_wallets WHERE "userId" = ${order.user_id} FOR UPDATE`);
+              const wallet = (locked.rows ?? [])[0] as { daily_balance: number; purchased_balance: number } | undefined;
+              if (!wallet) return { complete: false };
+              const debit = Math.min(Number(wallet.purchased_balance), refundCredits);
+              const purchasedBalance = Number(wallet.purchased_balance) - debit;
+              const dailyBalance = Number(wallet.daily_balance);
+              const balance = purchasedBalance + dailyBalance;
+              await tx.execute(sql`UPDATE credit_wallets SET balance = ${balance}, purchased_balance = ${purchasedBalance}, "updatedAt" = now()
+                WHERE "userId" = ${order.user_id}`);
+              if (debit > 0) {
+                await tx.execute(sql`INSERT INTO credit_transactions ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
+                  VALUES (${order.user_id}, ${-debit}, ${balance}, 'refund', 'Reversed refunded Paystack top-up credits', ${refundKey})
+                  ON CONFLICT ("idempotencyKey") DO NOTHING`);
+              }
+              return { complete: debit === refundCredits };
+            });
+            await db.execute(sql`UPDATE billing_payments SET status = ${result.complete ? "refunded" : "review_required"}, updated_at = now()
+              WHERE reference = ${transactionReference}`);
+          } else {
+            await db.execute(sql`UPDATE billing_payments SET status = 'refunded', updated_at = now() WHERE reference = ${transactionReference}`);
+            await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE user_id = ${order.user_id}`);
+          }
+        }
+      }
     }
   }
   await db.execute(sql`INSERT INTO billing_webhook_events (event_key, event_type) VALUES (${eventKey}, ${eventType}) ON CONFLICT (event_key) DO NOTHING`);
