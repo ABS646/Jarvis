@@ -59,7 +59,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       : market.category === "craft" ? "craft businesses"
         : market.category === "amenity" ? "restaurants and cafes"
           : "restaurants and cafes";
-  const chargeCapUsd = 0.5;
+  const chargeCapUsd = 1.5;
   const response = await fetch(
     "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
     {
@@ -134,7 +134,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     markets: [{ city: market.city, country: market.country, found: candidates.length, examined: candidates.length, saved: leads.length }],
     leads,
     error: null,
-    note: "Saved immediately to the existing Lead Hunter database. Apify scraping is capped at US$0.50 per Actor run; no outreach was sent.",
+    note: "Saved immediately to the existing Lead Hunter database. Apify scraping is capped at US$1.50 per Actor run; no outreach was sent.",
   };
 }
 
