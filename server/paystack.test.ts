@@ -6,7 +6,8 @@ describe("Paystack billing catalog", () => {
   it("uses the approved NGN prices and credit grants", () => {
     expect(PAYSTACK_PRODUCTS.basic_monthly).toMatchObject({ amountKobo: 1_000_000, dailyCredits: 1_300 });
     expect(PAYSTACK_PRODUCTS.pro_monthly).toMatchObject({ amountKobo: 2_000_000, dailyCredits: 2_600 });
-    expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, credits: 10_000 });
+    expect(PAYSTACK_PRODUCTS.usd_monthly).toMatchObject({ amountKobo: 2_900, currency: "USD", dailyCredits: 3_900 });
+    expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, currency: "NGN", credits: 10_000 });
   });
 });
 
@@ -17,6 +18,9 @@ describe("Paystack plan verification", () => {
       expectedAmountKobo: 1_000_000,
       plan: { plan_code: "PLN_basic", amount: 1_000_000, currency: "NGN", interval: "monthly" },
     })).toBe(true);
+  });
+  it("accepts the USD monthly plan in cents", () => {
+    expect(validatePaystackPlan({ expectedCode: "PLN_usd", expectedAmountKobo: 2_900, expectedCurrency: "USD", plan: { plan_code: "PLN_usd", amount: 2_900, currency: "USD", interval: "monthly" } })).toBe(true);
   });
   it("rejects a mismatched amount, currency, interval, or plan code", () => {
     expect(() => validatePaystackPlan({
