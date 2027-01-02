@@ -120,6 +120,13 @@
       "when": 1799060800000,
       "tag": "0016_billing_history_refunds",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1799060900000,
+      "tag": "0017_gmail_lead_thread_tracking",
+      "breakpoints": true
     }
   ]
 }
