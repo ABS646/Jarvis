@@ -150,6 +150,20 @@ async function verifyTransaction(reference: string) {
   return paystackRequest<VerifiedTransaction>("/transaction/verify/" + encodeURIComponent(reference), { method: "GET" });
 }
 
+export function paystackWebhookEventKey(eventType: string, data: Record<string, unknown>) {
+  const resource = data.id ?? data.reference ?? data.refund_reference ?? data.invoice_code ?? data.subscription_code ??
+    data.transaction_reference ?? [data.status ?? "unknown", data.amount ?? "0"].join(":");
+  return [eventType, String(resource)].join(":");
+}
+
+export function calculatePaystackRefundCredits(refundAmount: number, originalAmount: number, originalCredits: number) {
+  if (!Number.isFinite(refundAmount) || !Number.isFinite(originalAmount) || !Number.isSafeInteger(originalCredits) ||
+      refundAmount <= 0 || originalAmount <= 0 || refundAmount > originalAmount || originalCredits <= 0) {
+    throw new Error("Refund amount is invalid.");
+  }
+  return Math.ceil(originalCredits * refundAmount / originalAmount);
+}
+
 export function paystackDailyCredits(planKey: string): number {
   const daily: Record<string, number> = { basic: 1_300, pro: 2_600, usd: 3_900 };
   return daily[planKey] ?? 0;
@@ -270,8 +284,7 @@ export async function handlePaystackWebhook(input: {
   const data = event.data ?? {};
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
-  const eventResource = data.id ?? data.reference ?? data.refund_reference ?? data.invoice_code ?? data.subscription_code ?? data.transaction_reference ?? [data.status ?? "unknown", data.amount ?? "0"].join(":");
-  const eventKey = [eventType, String(eventResource)].join(":");
+  const eventKey = paystackWebhookEventKey(eventType, data);
   const seen = await db.execute(sql`SELECT event_key FROM billing_webhook_events WHERE event_key = ${eventKey} LIMIT 1`);
   if (((seen as unknown as { rows?: unknown[] }).rows ?? []).length) return { duplicate: true };
 
@@ -364,7 +377,7 @@ export async function handlePaystackWebhook(input: {
           if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > originalAmount || !currencyMatches) {
             await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${transactionReference}`);
           } else if (order.product_key === "credit_topup") {
-            const refundCredits = Math.ceil(PAYSTACK_PRODUCTS.credit_topup.credits * refundAmount / originalAmount);
+            const refundCredits = calculatePaystackRefundCredits(refundAmount, originalAmount, PAYSTACK_PRODUCTS.credit_topup.credits);
             const refundKey = "paystack-refund:" + String(data.refund_reference ?? eventKey);
             const result = await db.transaction(async tx => {
               const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${refundKey} LIMIT 1`);
