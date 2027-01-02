@@ -1,9 +1,8 @@
 import type { Express } from "express";
-import { Inngest } from "inngest";
 import { serve } from "inngest/express";
 import { processNextBackgroundJob } from "./worker";
+import { inngest } from "./inngest-client";
 
-export const inngest = new Inngest({ id: "velto-ai" });
 
 const processBackgroundJob = inngest.createFunction(
   {
