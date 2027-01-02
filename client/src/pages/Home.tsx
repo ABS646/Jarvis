@@ -270,6 +270,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Overview", icon: Command, group: "Workspace" },
   { label: "AI Assistant", icon: Bot, group: "Workspace" },
   { label: "Agent Runs", icon: Network, group: "Workspace" },
+  { label: "Leads & Outreach", icon: Users, group: "Operations" },
   { label: "Billing", icon: CreditCard, group: "System" },
   { label: "Settings", icon: Settings2, group: "System" },
 ];
