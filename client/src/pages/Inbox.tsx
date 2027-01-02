@@ -26,6 +26,7 @@ export default function Inbox() {
   const cleared = useRef(false);
   const inbox = trpc.gmail.inbox.useQuery({ maxResults: 20 });
   const approvals = trpc.gmail.approvals.useQuery(undefined, { refetchInterval: 10000 });
+  const savedResults = trpc.gmail.results.useQuery(undefined, { refetchInterval: 10000 });
   const cleanup = trpc.gmail.clearLegacyApprovals.useMutation();
   const search = trpc.gmail.search.useQuery({ query, maxResults: 25 }, { enabled: false });
   const prepareReply = trpc.gmail.prepareReply.useMutation({
@@ -69,6 +70,17 @@ export default function Inbox() {
             <Input value={query} onChange={event => setQuery(event.target.value)} placeholder="Gmail search, e.g. from:client@example.com" />
             <Button onClick={runSearch} disabled={search.isFetching || !query.trim()}>{search.isFetching ? "Searching…" : "Search"}</Button>
             <Button variant="outline" onClick={() => { setMessages((inbox.data?.messages ?? []) as GmailItem[]); setQuery("in:inbox newer_than:30d"); }}>Recent inbox</Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Results requested in chat</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            {(savedResults.data ?? []).length === 0 && <p className="text-sm text-muted-foreground">When you ask J.A.R.V.I.S to check Gmail, results will appear here instead of in chat.</p>}
+            {(savedResults.data ?? []).map(item => <div key={item.id} className="rounded-lg border p-3 space-y-2">
+              <div className="flex justify-between gap-2"><strong className="text-sm">{item.toolName === "gmail.get_message" ? "Opened email" : "Gmail search results"}</strong><span className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()}</span></div>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.result, null, 2)}</pre>
+            </div>)}
           </CardContent>
         </Card>
 
