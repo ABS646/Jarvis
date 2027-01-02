@@ -63,7 +63,7 @@ async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<Return
   const configuredBudget = Number(process.env.APIFY_GLOBAL_BUDGET_USD ?? "1.50");
   if (!Number.isFinite(configuredBudget) || configuredBudget <= 0) return null;
   return db.transaction(async tx => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('jarvis_apify_monthly_budget'))`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('jarvis_apify_global_budget'))`);
     const totals = await tx.execute(sql`
       SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE actual_usd END), 0)::numeric AS committed
       FROM apify_usage_ledger
@@ -130,11 +130,18 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     await settleApifyBudget(db, reservation.id, null, "unknown");
     throw new Error("Apify Actor returned HTTP " + response.status);
   }
-  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string } };
+  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string; usageTotalUsd?: number } };
   const run = runPayload.data;
   if (run?.status !== "SUCCEEDED" || !run.defaultDatasetId) {
+    await settleApifyBudget(db, reservation.id, typeof run?.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? run.usageTotalUsd : null, "unknown");
     throw new Error("Apify run did not finish within the 25-second discovery window.");
   }
+  await settleApifyBudget(
+    db,
+    reservation.id,
+    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? Math.max(0, run.usageTotalUsd) : null,
+    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? "completed" : "unknown",
+  );
 
   const datasetResponse = await fetch(
     "https://api.apify.com/v2/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
