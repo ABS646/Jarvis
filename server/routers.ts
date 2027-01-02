@@ -20,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { ENV } from "./_core/env";
 import { getDb } from "./db";
 import { quoteProviderCostCredits, quoteVideoCredits, reserveVideoProviderCost, type VideoModelKey } from "./billing-policy";
-import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend } from "./provider-usage";
+import { reconcileSettledCustomerCredits, reserveProviderSpendAmount, settleProviderSpend, settleCustomerCreditsForUsage } from "./provider-usage";
 import { createShotstackRender, getShotstackRender } from "./shotstack";
 import { getOutboundKillSwitchState, setOutboundKillSwitchState } from "./outbound-gate";
 import { normalizeSceneDurations } from "./video-pipeline";
@@ -851,26 +851,13 @@ export const appRouter = router({
         const customerQuote = ownerExempt ? null : quoteProviderCostCredits(reservedUsd);
         const creditsReserved = customerQuote?.estimatedCredits ?? 0;
         const billingFxRate = customerQuote?.fxRateNgnPerUsd ?? null;
-        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd });
-        try {
-          if (creditsReserved > 0) {
-            await debitCredits({
-              userId: ctx.user.id,
-              amount: creditsReserved,
-              description: `Reserved maximum customer charge for ${input.model} video generation`,
-              idempotencyKey: `video-reserve:${reservation.id}`,
-            });
-          }
-        } catch (error) {
-          await settleProviderSpend(reservation.id, 0, "failed", 0);
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "Insufficient customer credits. No video was submitted." });
-        }
+        const reservation = await reserveProviderSpendAmount({ userId: ctx.user.id, model: input.model, amountUsd: reservedUsd, reservedCredits: creditsReserved, billingFxRate });
         const idempotencyKey = randomUUID();
         try {
           await createActivityEvent({ userId: ctx.user.id, kind: "video_submit", message: "Video request reserved; submission is being attempted.", metadata: JSON.stringify({ usageId: reservation.id, model: input.model, idempotencyKey, estimatedUsd: estimateUsd, reservedUsd, creditsReserved, billingFxRate }) });
         } catch (error) {
-          if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Released video reservation because submission could not be recorded", idempotencyKey: `video-release:${reservation.id}` });
           await settleProviderSpend(reservation.id, 0, "failed", 0);
+          if (creditsReserved > 0) await settleCustomerCreditsForUsage(reservation.id, 0);
           throw error;
         }
         let response: Response;
@@ -889,7 +876,7 @@ export const appRouter = router({
         if (!response.ok || !result.id) {
           if (response.status >= 400 && response.status < 500) {
             await settleProviderSpend(reservation.id, 0, "failed", 0);
-            if (creditsReserved > 0) await grantCredits({ userId: ctx.user.id, amount: creditsReserved, description: "Refunded video credits because the provider rejected the request", idempotencyKey: `video-release:${reservation.id}` });
+            if (creditsReserved > 0) await settleCustomerCreditsForUsage(reservation.id, 0);
           }
           if (response.status >= 500) {
             throw new TRPCError({ code: "BAD_GATEWAY", message: "The provider returned a server error and may have accepted the job. The reservation remains held; do not submit again until reconciled." });
@@ -926,31 +913,13 @@ export const appRouter = router({
         const result = await response.json() as { status?: string; error?: string; unsigned_urls?: string[]; urls?: string[]; polling_url?: string; usage?: { cost?: number | null; is_byok?: boolean } };
         let billingStatus = "reserved";
         const settleCustomerCredits = async (actualUsd: number): Promise<boolean> => {
-          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ownerExempt || reservedCredits === 0) return true;
-          if (!Number.isFinite(metadata.billingFxRate) || Number(metadata.billingFxRate) < 500 || Number(metadata.billingFxRate) > 5000) return false;
-          const actualCredits = quoteProviderCostCredits(actualUsd, Number(metadata.billingFxRate)).estimatedCredits;
-          if (actualCredits > reservedCredits) {
-            // Keep the customer reservation intact and report review_required, but still
-            // settle the provider ledger with its true cost so the shared cap stays accurate.
-            return false;
-          }
-          const refund = reservedCredits - actualCredits;
-          if (refund > 0) await grantCredits({
-            userId: ctx.user.id, amount: refund,
-            description: "Refunded unused video-generation credit reservation",
-            idempotencyKey: `video-refund:${metadata.usageId}`,
-          });
-          return true;
+          if (!metadata.usageId) return false;
+          const outcome = await settleCustomerCreditsForUsage(metadata.usageId, actualUsd);
+          return outcome.status === "settled";
         };
         const releaseCustomerCredits = async () => {
-          const reservedCredits = Math.max(0, Math.floor(metadata.creditsReserved ?? 0));
-          if (ownerExempt || reservedCredits === 0) return;
-          await grantCredits({
-            userId: ctx.user.id, amount: reservedCredits,
-            description: "Refunded video credits because the provider cancelled or expired the job",
-            idempotencyKey: `video-release:${metadata.usageId}`,
-          });
+          if (!metadata.usageId) return;
+          await settleCustomerCreditsForUsage(metadata.usageId, 0);
         };
         if (result.status === "completed" && Number.isFinite(result.usage?.cost) && metadata.usageId) {
           await settleProviderSpend(metadata.usageId, Number(result.usage?.cost), "succeeded", 0);
