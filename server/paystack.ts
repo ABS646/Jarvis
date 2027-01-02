@@ -380,7 +380,7 @@ export async function handlePaystackWebhook(input: {
             await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${transactionReference}`);
           } else if (order.product_key === "credit_topup") {
             const refundCredits = calculatePaystackRefundCredits(refundAmount, originalAmount, PAYSTACK_PRODUCTS.credit_topup.credits);
-            const refundKey = "paystack-refund:" + String(data.refund_reference ?? eventKey);
+            const refundKey = ("paystack-refund:" + String(data.refund_reference ?? eventKey)).slice(0, 191);
             const result = await db.transaction(async tx => {
               const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${refundKey} LIMIT 1`);
               if ((prior.rows ?? []).length) return { complete: true };
@@ -404,7 +404,11 @@ export async function handlePaystackWebhook(input: {
               WHERE reference = ${transactionReference}`);
           } else {
             await db.execute(sql`UPDATE billing_payments SET status = 'refunded', updated_at = now() WHERE reference = ${transactionReference}`);
+            const subResult = await db.execute(sql`SELECT plan_key, subscription_code FROM billing_subscriptions WHERE user_id = ${order.user_id} LIMIT 1`);
+            const sub = (subResult.rows ?? [])[0] as { plan_key?: string; subscription_code?: string | null } | undefined;
             await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE user_id = ${order.user_id}`);
+            if (sub?.plan_key) await recordSubscriptionHistory({ userId: Number(order.user_id), subscriptionCode: sub.subscription_code,
+              planKey: sub.plan_key, eventType, status: "disabled", amount: refundAmount, currency: String(data.currency ?? order.currency), eventKey });
           }
         }
       }
