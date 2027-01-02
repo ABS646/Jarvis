@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApifyRunRejectedError, executeBilledApifyRun } from "./apify-billing";
+import { calculateCreditSettlement } from "../billing-policy";
 
 describe("Apify shared-wallet billing orchestration", () => {
   it("reserves before the run, settles actual usage, and returns the unused reservation for refund", async () => {
@@ -14,6 +15,20 @@ describe("Apify shared-wallet billing orchestration", () => {
     expect(order).toEqual(["reserve", "run", "settle:0.42:succeeded", "platform:0.42"]);
     expect(result.actualUsd).toBe(0.42);
     expect(settle).toHaveBeenCalledTimes(1);
+    const credits = calculateCreditSettlement(20_858, 0.42, 1_390.51);
+    expect(credits.refundCredits).toBeGreaterThan(0);
+    expect(credits.actualCredits + credits.refundCredits).toBe(20_858);
+  });
+
+  it("does not run the provider when the wallet cannot reserve credits", async () => {
+    const run = vi.fn(async () => ({ id: "must-not-run", status: "SUCCEEDED", usageTotalUsd: 0 }));
+    await expect(executeBilledApifyRun({
+      reserve: async () => { throw new Error("Insufficient credits"); },
+      run,
+      settle: async () => undefined,
+      hold: async () => undefined,
+    })).rejects.toThrow(/Insufficient credits/);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("releases a definite rejected submission without charging the customer", async () => {
