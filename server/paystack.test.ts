@@ -1,13 +1,20 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { PAYSTACK_PRODUCTS, validatePaystackPlan, verifyPaystackWebhookSignature } from "./paystack";
+import { PAYSTACK_PRODUCTS, paystackDailyCredits, validatePaystackPlan, verifyPaystackWebhookSignature } from "./paystack";
 
 describe("Paystack billing catalog", () => {
-  it("uses the approved NGN prices and credit grants", () => {
+  it("uses the approved NGN and USD prices and credit grants", () => {
     expect(PAYSTACK_PRODUCTS.basic_monthly).toMatchObject({ amountKobo: 1_000_000, dailyCredits: 1_300 });
     expect(PAYSTACK_PRODUCTS.pro_monthly).toMatchObject({ amountKobo: 2_000_000, dailyCredits: 2_600 });
     expect(PAYSTACK_PRODUCTS.usd_monthly).toMatchObject({ amountKobo: 2_900, currency: "USD", dailyCredits: 3_900 });
+    expect(PAYSTACK_PRODUCTS.usd_monthly).toMatchObject({ amountKobo: 2_900, currency: "USD", dailyCredits: 3_900 });
     expect(PAYSTACK_PRODUCTS.credit_topup).toMatchObject({ amountKobo: 300_000, currency: "NGN", credits: 10_000 });
+  });
+  it("grants the correct daily credits for every subscription plan", () => {
+    expect(paystackDailyCredits("basic")).toBe(1_300);
+    expect(paystackDailyCredits("pro")).toBe(2_600);
+    expect(paystackDailyCredits("usd")).toBe(3_900);
+    expect(paystackDailyCredits("unknown")).toBe(0);
   });
 });
 
