@@ -74,6 +74,7 @@ function openAiErrorMessage(payload: any, fallback: string) {
 }
 
 async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: number): Promise<string> {
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF OCR is paused: the configured model and provider price schedule are not verified for shared-wallet settlement. No provider request was sent." });
   if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "PDF reading is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can read PDFs." });
   const bytes = await downloadOwnedMedia(storageKey, userId);
   if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") throw new TRPCError({ code: "BAD_REQUEST", message: "This file is not a valid PDF. Please upload a readable PDF." });
