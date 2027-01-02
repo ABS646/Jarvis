@@ -67,7 +67,7 @@ import { useLocation } from "wouter";
 import { estimateVideoCostFromPricingSkus } from "../../../shared/video-pricing";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget";
+type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget" | "Inbox";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -257,6 +257,7 @@ const workspaceRoutes: Record<View, string> = {
   "Agent Runs": "/agents",
   "Tasks & Workflows": "/tasks",
   "Leads & Outreach": "/leads",
+  "Inbox": "/inbox",
   "Integrations": "/integrations",
   "Video Studio": "/video",
   "Analytics": "/analytics",
@@ -275,7 +276,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/inbox": "Inbox", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const cleanVideoText = (value: string) => value
@@ -1998,6 +1999,7 @@ export default function Home() {
           <button className={`app-nav-item ${view === "Tasks & Workflows" ? "active" : ""}`} onClick={() => navigateTo("Tasks & Workflows")}><Layers3 size={17} /><span>Projects</span></button>
           <button className={`app-nav-item ${view === "Agent Runs" ? "active" : ""}`} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network size={17} /><span>Agents</span></button>
           <button className={`app-nav-item ${view === "Leads & Outreach" ? "active" : ""}`} onClick={() => { setLocation("/leads"); setSidebarOpen(false); }}><Search size={17} /><span>Lead Hunter</span></button>
+          <button className={`app-nav-item ${view === "Inbox" ? "active" : ""}`} onClick={() => { setLocation("/inbox"); setSidebarOpen(false); }}><Mail size={17} /><span>Private Inbox</span></button>
           <button className={`app-nav-item ${view === "Integrations" ? "active" : ""}`} onClick={() => navigateTo("Integrations")}><Unplug size={17} /><span>Connections</span></button>
           <button className="app-nav-item" onClick={() => { setProfileOpen(true); setSidebarOpen(false); }}><Users size={17} /><span>Profile</span></button>
           <button className={`app-nav-item ${view === "Billing" ? "active" : ""}`} onClick={() => navigateTo("Billing")}><CreditCard size={17} /><span>Billing</span></button>
