@@ -783,7 +783,12 @@ export default function Home() {
     onError: error => flash("API Vault update failed", error.message),
   });
   const environmentRemove = trpc.environment.remove.useMutation({ onSuccess: async (_result, variables) => { await environmentQuery.refetch(); await activityQuery.refetch(); flash("Credential removed", `${variables.name} was removed from your API Vault.`); }, onError: error => flash("Credential could not be removed", error.message) });
-  const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 10000 });
+  const [resolvedGmailLeadReplyApprovals, setResolvedGmailLeadReplyApprovals] = useState<number[]>([]);
+  const gmailLeadReplyDecision = trpc.workflows.approvals.decide.useMutation({
+    onSuccess: async (_result, variables) => { setResolvedGmailLeadReplyApprovals(current => [...current, variables.id]); await activityQuery.refetch(); flash("Gmail approval updated", "The lead-reply action was processed."); },
+    onError: error => flash("Gmail approval failed", error.message),
+  });
   const activityRecord = trpc.workflows.activity.record.useMutation({ onSuccess: () => void activityQuery.refetch() });
   const knowledgeDocumentsQuery = trpc.knowledge.list.useQuery(undefined, { enabled: !isPublicPreview });
   const knowledgeAdd = trpc.knowledge.addText.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); setKnowledgeTitle(""); setKnowledgeContent(""); flash("Knowledge saved", "J.A.R.V.I.S can now retrieve this information when it is relevant."); }, onError: error => flash("Knowledge could not be saved", error.message) });
@@ -973,6 +978,14 @@ export default function Home() {
       return { ...connection, status: catalogRecord?.configured ? "Not connected" : "Setup required", meta: catalogRecord?.configured ? "OAuth is configured; connect an account" : connectionRequirements[connection.id] || "Provider configuration required" };
     }));
   }, [connectorCatalog.data, connectorList.data, providerStatus.data]);
+
+  const gmailLeadReplyNotifications = (activityQuery.data ?? []).flatMap(event => {
+    try {
+      const metadata = JSON.parse(event.metadata ?? "{}") as { kind?: string; approvalId?: number; sender?: string; subject?: string; draft?: string; leadId?: number };
+      if (metadata.kind !== "gmail_lead_reply" || !Number.isInteger(metadata.approvalId) || !metadata.draft) return [];
+      return [{ eventId: event.id, approvalId: metadata.approvalId!, sender: metadata.sender ?? "Lead", subject: metadata.subject ?? "Lead reply", draft: metadata.draft, leadId: metadata.leadId }];
+    } catch { return []; }
+  }).filter(item => !resolvedGmailLeadReplyApprovals.includes(item.approvalId)).slice(0, 5);
 
   useEffect(() => {
     if (!activityQuery.data) return;
@@ -1791,6 +1804,20 @@ export default function Home() {
         </div>
         {lightboxUrl && <div className="chat-image-lightbox" role="dialog" aria-modal="true" onClick={() => setLightboxUrl(null)}><button type="button" aria-label="Close image preview" onClick={() => setLightboxUrl(null)}><X size={20} /></button><img src={lightboxUrl} alt="Attachment preview" /></div>}
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
+        {gmailLeadReplyNotifications.length > 0 && <section className="gmail-lead-reply-cards" aria-label="New Lead Hunter email replies">
+          {gmailLeadReplyNotifications.map(item => <article key={item.approvalId} className="ai-message assistant">
+            <div className="ai-avatar">J</div>
+            <div className="ai-bubble">
+              <span>J.A.R.V.I.S · LEAD REPLY</span>
+              <strong>{item.sender} — {item.subject}</strong>
+              <p className="whitespace-pre-wrap">{item.draft}</p>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button type="button" className="primary-action" onClick={() => gmailLeadReplyDecision.mutate({ id: item.approvalId, status: "approved" })} disabled={gmailLeadReplyDecision.isPending}>Approve &amp; send</button>
+                <button type="button" className="secondary-action" onClick={() => gmailLeadReplyDecision.mutate({ id: item.approvalId, status: "rejected" })} disabled={gmailLeadReplyDecision.isPending}>Reject</button>
+              </div>
+            </div>
+          </article>)}
+        </section>}
         <div className="ai-composer jarvis-full-chat-composer">
           <div className="ai-attachments">{attachments.map(item => <div className="attachment-chip" key={item.id}>{item.type.startsWith("image/") && item.previewUrl ? <img src={item.previewUrl} alt="" /> : item.type.startsWith("video/") ? <Video size={16} /> : item.type.startsWith("audio/") ? <Headphones size={16} /> : <Upload size={13} />}<span className="attachment-chip-main"><b>{item.name}</b><small>{item.uploadStatus === "uploading" ? "Uploading " + (item.uploadProgress ?? 0) + "%" : item.uploadStatus === "failed" ? item.uploadError : item.textContent !== undefined || item.type.startsWith("image/") ? "Ready for J.A.R.V.I.S" : "Saved · preview only"}</small>{item.uploadStatus === "uploading" && <i className="attachment-progress"><i style={{ width: (item.uploadProgress ?? 0) + "%" }} /></i>}</span>{item.uploadStatus === "failed" && <button type="button" onClick={() => retryAttachment(item.id)}>Retry</button>}<button type="button" onClick={() => removeAttachment(item.id)} aria-label={"Remove " + item.name}><X size={12} /></button></div>)}</div>
           <div className="ai-input-row">
