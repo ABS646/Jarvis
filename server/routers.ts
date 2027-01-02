@@ -171,7 +171,7 @@ export const appRouter = router({
       }),
   }),
   leadCampaigns: router({
-    diagnostics: adminProcedure.query(async ({ ctx }) => {
+    diagnostics: protectedProcedure.query(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
       const [backgroundJobs, discoveryJobs] = await Promise.all([
@@ -198,7 +198,7 @@ export const appRouter = router({
         })),
       };
     }),
-    start: adminProcedure
+    start: protectedProcedure
       .input(z.object({
         city: z.string().trim().min(2).max(100),
         additionalCities: z.array(z.string().trim().min(2).max(100)).max(19).default([]),
@@ -307,7 +307,7 @@ export const appRouter = router({
         });
         return { taskId: task.id, status: "queued" as const, city: input.city, country: input.country, cityCount: markets.length, limit: input.limit };
       }),
-    advance: adminProcedure.mutation(async ({ ctx }) => {
+    advance: protectedProcedure.mutation(async ({ ctx }) => {
       const startedAt = Date.now();
       try {
         const result = await processNextBackgroundJob({ userId: ctx.user.id, kind: "lead_hunter_campaign" });
@@ -329,7 +329,7 @@ export const appRouter = router({
         throw error;
       }
     }),
-    stop: adminProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
+    stop: protectedProcedure.mutation(async ({ ctx }) => ({ stopped: await stopActiveCampaigns(ctx.user.id) })),
   }),
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
@@ -1361,7 +1361,7 @@ export const appRouter = router({
 
 
   leads: router({
-    list: adminProcedure
+    list: protectedProcedure
       .input(z.object({
         country: z.string().trim().max(80).optional(),
         category: z.string().trim().max(120).optional(),
@@ -1399,7 +1399,7 @@ export const appRouter = router({
         }>;
       }),
 
-    pipelineSummary: adminProcedure.query(async ({ ctx }) => {
+    pipelineSummary: protectedProcedure.query(async ({ ctx }) => {
       const db = await getDb();      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
       const result = await db.execute(sql`
         SELECT status, COUNT(*)::int AS count FROM lead_prospects
@@ -1412,7 +1412,7 @@ export const appRouter = router({
       return byStatus;
     }),
 
-    discoveryJob: adminProcedure.query(async ({ ctx }) => {
+    discoveryJob: protectedProcedure.query(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
       // Reset daily counters when the calendar day changes.
@@ -1432,7 +1432,7 @@ export const appRouter = router({
       }>;
     }),
 
-    setDiscoveryTarget: adminProcedure
+    setDiscoveryTarget: protectedProcedure
       .input(z.object({
         country: z.string().trim().min(2).max(80),
         city: z.string().trim().min(2).max(100),
@@ -1456,7 +1456,7 @@ export const appRouter = router({
         return { success: true as const };
       }),
 
-    pauseDiscovery: adminProcedure
+    pauseDiscovery: protectedProcedure
       .input(z.object({
         country: z.string().trim().min(2).max(80),
         city: z.string().trim().min(2).max(100),
@@ -1472,7 +1472,7 @@ export const appRouter = router({
         return { success: true as const };
       }),
 
-    resumeDiscovery: adminProcedure
+    resumeDiscovery: protectedProcedure
       .input(z.object({
         country: z.string().trim().min(2).max(80),
         city: z.string().trim().min(2).max(100),
@@ -1488,7 +1488,7 @@ export const appRouter = router({
         return { success: true as const };
       }),
 
-    discover: adminProcedure
+    discover: protectedProcedure
       .input(z.object({
         city: z.string().trim().min(2).max(100),
         country: z.string().trim().min(2).max(80),
@@ -1574,7 +1574,7 @@ export const appRouter = router({
         }
       }),
 
-    updateStatus: adminProcedure
+    updateStatus: protectedProcedure
       .input(z.object({
         id: z.number().int().positive(),
         status: z.enum([
@@ -1604,7 +1604,7 @@ export const appRouter = router({
         return lead;
       }),
 
-    requestOutreachApproval: adminProcedure
+    requestOutreachApproval: protectedProcedure
       .input(z.object({
         id: z.number().int().positive(),
         channel: z.enum(LEAD_OUTREACH_CHANNELS),
@@ -1678,7 +1678,7 @@ export const appRouter = router({
         return { approvalId: approval.id, status: "awaiting_review" as const };
       }),
 
-    sendEmail: adminProcedure
+    sendEmail: protectedProcedure
       .input(z.object({
         id: z.number().int().positive(),
         approvalId: z.number().int().positive(),

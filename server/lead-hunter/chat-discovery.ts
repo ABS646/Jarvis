@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { getDb, createActivityEvent } from "../db";
+import { getDb, createActivityEvent, isConfiguredPlatformOwner } from "../db";
 import { scoreLead } from "./scoring";
 import { readJsonResponse } from "./http";
 
@@ -49,6 +49,53 @@ type ApifyPlace = {
   instagram?: string;
 };
 
+async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
+  if (await isConfiguredPlatformOwner(userId).catch(() => false)) return true;
+  const result = await db.execute(sql`
+    SELECT plan_key, status FROM billing_subscriptions
+    WHERE user_id = ${userId} LIMIT 1
+  `);
+  const subscription = (result.rows ?? [])[0] as { plan_key?: string; status?: string } | undefined;
+  return subscription?.plan_key === "pro" && ["active", "non_renewing"].includes(subscription.status ?? "");
+}
+
+async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
+  const configuredBudget = Number(process.env.APIFY_GLOBAL_BUDGET_USD ?? "1.50");
+  if (!Number.isFinite(configuredBudget) || configuredBudget <= 0) return null;
+  return db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('jarvis_apify_global_budget'))`);
+    const totals = await tx.execute(sql`
+      SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE actual_usd END), 0)::numeric AS committed
+      FROM apify_usage_ledger
+      WHERE status IN ('reserved', 'completed', 'unknown')
+    `);
+    const committed = Number((totals.rows ?? [])[0]?.committed ?? 0);
+    const remaining = Math.max(0, configuredBudget - committed);
+    const reserveUsd = Math.min(1.5, remaining);
+    if (reserveUsd < 0.01) return null;
+    const inserted = await tx.execute(sql`
+      INSERT INTO apify_usage_ledger (user_id, reserved_usd, status)
+      VALUES (${userId}, ${reserveUsd}, 'reserved')
+      RETURNING id
+    `);
+    const id = Number((inserted.rows ?? [])[0]?.id);
+    return Number.isSafeInteger(id) ? { id, reserveUsd } : null;
+  });
+}
+
+async function settleApifyBudget(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  reservationId: number,
+  actualUsd: number | null,
+  status: "completed" | "unknown",
+) {
+  await db.execute(sql`
+    UPDATE apify_usage_ledger
+    SET actual_usd = ${actualUsd}, status = ${status}, updated_at = now()
+    WHERE id = ${reservationId} AND status = 'reserved'
+  `);
+}
+
 async function discoverWithApify(userId: number, market: RestaurantLeadMarket, cap: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
   const token = process.env.APIFY_API_TOKEN?.trim();
   // Keep paid Actor runs opt-in. A token alone must never trigger billable scraping.
@@ -59,7 +106,9 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       : market.category === "craft" ? "craft businesses"
         : market.category === "amenity" ? "restaurants and cafes"
           : "restaurants and cafes";
-  const chargeCapUsd = 1.5;
+  const reservation = await reserveApifyBudget(userId, db);
+  if (!reservation) return null;
+  const chargeCapUsd = reservation.reserveUsd;
   const response = await fetch(
     "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
     {
@@ -77,12 +126,22 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       signal: AbortSignal.timeout(27_000),
     },
   );
-  if (!response.ok) throw new Error("Apify Actor returned HTTP " + response.status);
-  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string } };
+  if (!response.ok) {
+    await settleApifyBudget(db, reservation.id, null, "unknown");
+    throw new Error("Apify Actor returned HTTP " + response.status);
+  }
+  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string; usageTotalUsd?: number } };
   const run = runPayload.data;
   if (run?.status !== "SUCCEEDED" || !run.defaultDatasetId) {
+    await settleApifyBudget(db, reservation.id, typeof run?.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? run.usageTotalUsd : null, "unknown");
     throw new Error("Apify run did not finish within the 25-second discovery window.");
   }
+  await settleApifyBudget(
+    db,
+    reservation.id,
+    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? Math.max(0, run.usageTotalUsd) : null,
+    typeof run.usageTotalUsd === "number" && Number.isFinite(run.usageTotalUsd) ? "completed" : "unknown",
+  );
 
   const datasetResponse = await fetch(
     "https://api.apify.com/v2/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
@@ -134,7 +193,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     markets: [{ city: market.city, country: market.country, found: candidates.length, examined: candidates.length, saved: leads.length }],
     leads,
     error: null,
-    note: "Saved immediately to the existing Lead Hunter database. Apify scraping is capped at US$1.50 per Actor run; no outreach was sent.",
+    note: `Saved immediately to the existing Lead Hunter database. Apify is restricted to paid Pro accounts and the platform-wide monthly budget; this run was reserved up to US${chargeCapUsd.toFixed(2)}. No outreach was sent.`,
   };
 }
 
@@ -151,7 +210,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const db = await getDb();
   if (!db) throw new Error("Database is not available.");
 
-  if (process.env.APIFY_API_TOKEN?.trim() && process.env.APIFY_LEAD_HUNTER_ENABLED === "true") {
+  if (process.env.APIFY_API_TOKEN?.trim() && process.env.APIFY_LEAD_HUNTER_ENABLED === "true" && await hasPaidApifyEntitlement(userId, db)) {
     try {
       const apifyResult = await discoverWithApify(userId, market, cap, db);
       if (apifyResult && apifyResult.totalSaved > 0) {
