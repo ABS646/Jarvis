@@ -56,7 +56,7 @@ async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<R
     WHERE user_id = ${userId} LIMIT 1
   `);
   const subscription = (result.rows ?? [])[0] as { plan_key?: string; status?: string } | undefined;
-  return subscription?.plan_key === "pro" && subscription.status === "active";
+  return subscription?.plan_key === "pro" && ["active", "non_renewing"].includes(subscription.status ?? "");
 }
 
 async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
@@ -182,7 +182,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     markets: [{ city: market.city, country: market.country, found: candidates.length, examined: candidates.length, saved: leads.length }],
     leads,
     error: null,
-    note: "Saved immediately to the existing Lead Hunter database. Apify scraping is capped at US$1.50 per Actor run; no outreach was sent.",
+    note: `Saved immediately to the existing Lead Hunter database. Apify is restricted to paid Pro accounts and the platform-wide monthly budget; this run was reserved up to US${chargeCapUsd.toFixed(2)}. No outreach was sent.`,
   };
 }
 
