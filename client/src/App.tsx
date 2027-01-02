@@ -18,6 +18,7 @@ function Router() {
       <Route path="/tasks" component={Home} />
       <Route path="/leads" component={LeadHunter} />
       <Route path="/agents" component={AgentRuns} />
+      <Route path="/inbox" component={Inbox} />
       <Route path="/integrations" component={Home} />
       <Route path="/video" component={Home} />
       <Route path="/analytics" component={Home} />
