@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS apify_usage_ledger (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+--> statement-breakpoint
 
 CREATE INDEX IF NOT EXISTS apify_usage_ledger_created_at_idx
   ON apify_usage_ledger (created_at DESC);
