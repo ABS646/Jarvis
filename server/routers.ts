@@ -988,7 +988,7 @@ export const appRouter = router({
           });
           return result;
         } catch (error) {
-          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Shotstack render could not be submitted." });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: String(error) || "Shotstack render could not be submitted." });
         }
       }),
     renderStatus: protectedProcedure
@@ -1117,9 +1117,9 @@ export const appRouter = router({
             userId: ctx.user.id,
             kind: "error",
             message: "ElevenLabs narration generation failed.",
-            metadata: JSON.stringify({ provider: "elevenlabs", reason: error instanceof Error ? error.message : "Unknown error" }),
+            metadata: JSON.stringify({ provider: "elevenlabs", reason: String(error) || "Unknown error" }),
           });
-          throw new TRPCError({ code: "BAD_GATEWAY", message: error instanceof Error ? error.message : "Narration generation failed." });
+          throw new TRPCError({ code: "BAD_GATEWAY", message: String(error) || "Narration generation failed." });
         }
       }),
   }),
