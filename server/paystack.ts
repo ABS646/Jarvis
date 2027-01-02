@@ -317,7 +317,8 @@ export async function grantDueSubscriptionCredits() {
   const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "starter" | "basic" | "pro" | "ultra" | "max" }> }).rows ?? [];
   let granted = 0;
   for (const row of rows) {
-    const dailyCredits: Record<string, number> = { starter: 100, basic: 1_300, pro: 2_300, ultra: 8_700, max: 21_900 };\n    const credits = dailyCredits[row.plan_key] ?? 0;\n    if (credits <= 0) continue;
+    const dailyCredits: Record<string, number> = { starter: 100, basic: 1_300, pro: 2_300, ultra: 8_700, max: 21_900 };
+    const credits = dailyCredits[row.plan_key] ?? 0;\n    if (credits <= 0) continue;
     const key = "subscription-daily:" + row.user_id + ":" + today;
     await db.transaction(async tx => {
       const claim = await tx.execute(sql`INSERT INTO billing_daily_grants (user_id, grant_date, credits)
