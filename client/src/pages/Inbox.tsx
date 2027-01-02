@@ -11,8 +11,9 @@ type GmailItem = {
   date: string; snippet: string; body: string;
 };
 
-function approvalPayload(detail: string): { input?: { body?: string }; display?: { to?: string; subject?: string }; leadId?: number } {
-  try { return JSON.parse(detail) as ReturnType<typeof approvalPayload>; }
+type GmailApprovalPayload = { input?: { body?: string }; display?: { to?: string; subject?: string }; leadId?: number };
+function approvalPayload(detail: string): GmailApprovalPayload {
+  try { return JSON.parse(detail) as GmailApprovalPayload; }
   catch { return {}; }
 }
 
