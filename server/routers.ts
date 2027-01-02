@@ -605,7 +605,12 @@ export const appRouter = router({
                 continue;
               }
               const output = await executeAgentTool(call.function.name, args, { userId: ctx.user.id, stepId: 0 });
-              chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+              if (call.function.name === "gmail.search_messages" || call.function.name === "gmail.get_message") {
+                await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: "Gmail results saved to your private Inbox page.", metadata: JSON.stringify({ kind: "gmail_inbox_result", toolName: call.function.name, input: args, result: output }) });
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ savedToPrivateInbox: true, message: "The Gmail results are available in the owner-only Private Inbox page. Do not include email contents in chat." }) });
+              } else {
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+              }
             } catch (error) {
               chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : "Gmail tool failed." }) });
             }
@@ -1907,6 +1912,14 @@ export const appRouter = router({
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This message has no valid reply address." });
       const approval = await createApprovalRequest({ userId: ctx.user.id, action: ("Approve Gmail reply: " + sender).slice(0, 191), detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.reply_message", input: { messageId: message.id, body: input.body }, display: { to: sender, subject: message.subject || "Gmail reply" } }), tag: "gmail_chat", risk: "sensitive", idempotencyKey: "gmail-inbox-reply:" + ctx.user.id + ":" + message.id + ":" + Date.now() });
       return { approvalId: approval.id, status: approval.status };
+    }),
+    results: adminProcedure.query(async ({ ctx }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      const events = await listActivityEvents(ctx.user.id, 100);
+      return events.flatMap(event => {
+        try { const metadata = JSON.parse(event.metadata ?? "{}") as { kind?: string; toolName?: string; input?: unknown; result?: unknown }; return metadata.kind === "gmail_inbox_result" ? [{ id: event.id, message: event.message, createdAt: event.createdAt, toolName: metadata.toolName, input: metadata.input, result: metadata.result }] : []; }
+        catch { return []; }
+      }).slice(0, 10);
     }),
     approvals: adminProcedure.query(async ({ ctx }) => {
       if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
