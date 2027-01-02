@@ -21,7 +21,7 @@ export function validatePaystackPlan(input: {
       Number(input.plan.amount) !== input.expectedAmountKobo ||
       input.plan.currency !== (input.expectedCurrency ?? "NGN") ||
       input.plan.interval !== "monthly") {
-    throw new Error("The configured Paystack plan must match the expected NGN monthly price. Checkout was not initialized.");
+    throw new Error("The configured Paystack plan must match the expected amount, currency, and monthly interval. Checkout was not initialized.");
   }
   return true;
 }
@@ -212,7 +212,7 @@ async function processSuccessfulCharge(reference: string) {
       verifiedMetadata.jarvis_product_key !== order.product_key ||
       verifiedMetadata.jarvis_reference !== reference) {
     await db.execute(sql`UPDATE billing_payments SET status = 'review_required', updated_at = now() WHERE reference = ${reference}`);
-    throw new Error("Paystack verification did not match the expected user, product, reference, amount, and NGN currency.");
+    throw new Error("Paystack verification did not match the expected user, product, reference, amount, and currency.");
   }
   const paid = await db.execute(sql`UPDATE billing_payments SET status = 'paid', paid_at = ${verified.paid_at ? new Date(verified.paid_at) : new Date()}, updated_at = now()
     WHERE reference = ${reference} AND status = 'pending' RETURNING user_id`);
