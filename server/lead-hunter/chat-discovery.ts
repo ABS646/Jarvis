@@ -73,7 +73,7 @@ async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<R
     WHERE user_id = ${userId} LIMIT 1
   `);
   const subscription = (result.rows ?? [])[0] as { plan_key?: string; status?: string } | undefined;
-  return ["pro", "ultra", "max"].includes(subscription?.plan_key ?? "") && ["active", "non_renewing"].includes(subscription?.status ?? "");
+  return ["pro", "usd", "ultra", "max"].includes(subscription?.plan_key ?? "") && ["active", "non_renewing"].includes(subscription?.status ?? "");
 }
 
 async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>, maximumChargeUsd: number, idempotencyKey: string) {
