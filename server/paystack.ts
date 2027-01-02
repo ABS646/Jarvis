@@ -150,6 +150,11 @@ async function verifyTransaction(reference: string) {
   return paystackRequest<VerifiedTransaction>("/transaction/verify/" + encodeURIComponent(reference), { method: "GET" });
 }
 
+export function paystackDailyCredits(planKey: string): number {
+  const daily: Record<string, number> = { basic: 1_300, pro: 2_600, usd: 3_900 };
+  return daily[planKey] ?? 0;
+}
+
 function lagosDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
@@ -320,7 +325,7 @@ export async function grantDueSubscriptionCredits() {
   const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" | "usd" }> }).rows ?? [];
   let granted = 0;
   for (const row of rows) {
-    const credits = row.plan_key === "pro" ? 2_600 : row.plan_key === "usd" ? 3_900 : 1_300;
+    const credits = paystackDailyCredits(row.plan_key);
     const key = "subscription-daily:" + row.user_id + ":" + today;
     await db.transaction(async tx => {
       const claim = await tx.execute(sql`INSERT INTO billing_daily_grants (user_id, grant_date, credits)
