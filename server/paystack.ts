@@ -408,6 +408,23 @@ export async function handlePaystackWebhook(input: {
             const subResult = await db.execute(sql`SELECT plan_key, subscription_code FROM billing_subscriptions WHERE user_id = ${order.user_id} LIMIT 1`);
             const sub = (subResult.rows ?? [])[0] as { plan_key?: string; subscription_code?: string | null } | undefined;
             await db.execute(sql`UPDATE billing_subscriptions SET status = 'disabled', updated_at = now() WHERE user_id = ${order.user_id}`);
+            const dailyRefundKey = ("paystack-refund-daily:" + String(data.refund_reference ?? eventKey)).slice(0, 191);
+            await db.transaction(async tx => {
+              const prior = await tx.execute(sql`SELECT id FROM credit_transactions WHERE "idempotencyKey" = ${dailyRefundKey} LIMIT 1`);
+              if ((prior.rows ?? []).length) return;
+              const locked = await tx.execute(sql`SELECT daily_balance, purchased_balance FROM credit_wallets WHERE "userId" = ${order.user_id} FOR UPDATE`);
+              const wallet = (locked.rows ?? [])[0] as { daily_balance: number; purchased_balance: number } | undefined;
+              if (!wallet) return;
+              const dailyBalance = Number(wallet.daily_balance);
+              const purchasedBalance = Number(wallet.purchased_balance);
+              const balance = purchasedBalance;
+              await tx.execute(sql`UPDATE credit_wallets SET balance = ${balance}, daily_balance = 0,
+                daily_expires_at = now(), "updatedAt" = now() WHERE "userId" = ${order.user_id}`);
+              if (dailyBalance > 0) await tx.execute(sql`INSERT INTO credit_transactions
+                ("userId", amount, "balanceAfter", kind, description, "idempotencyKey")
+                VALUES (${order.user_id}, ${-dailyBalance}, ${balance}, 'refund', 'Reversed remaining daily subscription credits after refund', ${dailyRefundKey})
+                ON CONFLICT ("idempotencyKey") DO NOTHING`);
+            });
             if (sub?.plan_key) await recordSubscriptionHistory({ userId: Number(order.user_id), subscriptionCode: sub.subscription_code,
               planKey: sub.plan_key, eventType, status: "disabled", amount: refundAmount, currency: String(data.currency ?? order.currency), eventKey });
           }
