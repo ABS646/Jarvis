@@ -1268,7 +1268,7 @@ export const appRouter = router({
               throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
             }
             const leadReply = JSON.parse(result.detail) as { leadId?: number; threadId?: string; input?: { messageId?: string; threadId?: string } };
-            if (Number.isInteger(leadReply.leadId)) {
+            if (result.status === "approved" && Number.isInteger(leadReply.leadId)) {
               if (!leadReply.threadId || leadReply.input?.threadId !== leadReply.threadId || !leadReply.input.messageId) throw new TRPCError({ code: "BAD_REQUEST", message: "Lead reply approval is missing its original Gmail thread." });
               const tracked = await db.execute(sql`SELECT l.email FROM lead_prospects l INNER JOIN lead_outreach_log o ON o.lead_id = l.id AND o.user_id = l.user_id WHERE l.user_id = ${ctx.user.id} AND l.id = ${leadReply.leadId} AND o.channel = 'email' AND o.status = 'sent' AND o.thread_id = ${leadReply.threadId} LIMIT 1`);
               const leadEmail = String((tracked.rows?.[0] as { email?: string } | undefined)?.email ?? "").trim().toLowerCase();
