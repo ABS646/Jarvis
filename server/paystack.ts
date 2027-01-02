@@ -314,10 +314,10 @@ export async function grantDueSubscriptionCredits() {
     INNER JOIN users u ON u.id = s.user_id
     WHERE s.status IN ('active','non_renewing') AND u.role = 'user'
       AND (s.last_daily_grant_date IS NULL OR s.last_daily_grant_date < ${today}::date)`);
-  const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "basic" | "pro" }> }).rows ?? [];
+  const rows = (result as unknown as { rows?: Array<{ user_id: number; plan_key: "starter" | "basic" | "pro" | "ultra" | "max" }> }).rows ?? [];
   let granted = 0;
   for (const row of rows) {
-    const credits = row.plan_key === "pro" ? 2_600 : 1_300;
+    const dailyCredits: Record<string, number> = { starter: 100, basic: 1_300, pro: 2_300, ultra: 8_700, max: 21_900 };\n    const credits = dailyCredits[row.plan_key] ?? 0;\n    if (credits <= 0) continue;
     const key = "subscription-daily:" + row.user_id + ":" + today;
     await db.transaction(async tx => {
       const claim = await tx.execute(sql`INSERT INTO billing_daily_grants (user_id, grant_date, credits)
