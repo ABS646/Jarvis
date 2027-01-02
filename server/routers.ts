@@ -1267,6 +1267,17 @@ export const appRouter = router({
               !payload.input || typeof payload.input !== "object" || Array.isArray(payload.input)) {
               throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
             }
+            const leadReply = JSON.parse(result.detail) as { leadId?: number; threadId?: string; input?: { messageId?: string; threadId?: string } };
+            if (Number.isInteger(leadReply.leadId)) {
+              if (!leadReply.threadId || leadReply.input?.threadId !== leadReply.threadId || !leadReply.input.messageId) throw new TRPCError({ code: "BAD_REQUEST", message: "Lead reply approval is missing its original Gmail thread." });
+              const tracked = await db.execute(sql`SELECT l.email FROM lead_prospects l INNER JOIN lead_outreach_log o ON o.lead_id = l.id AND o.user_id = l.user_id WHERE l.user_id = ${ctx.user.id} AND l.id = ${leadReply.leadId} AND o.channel = 'email' AND o.status = 'sent' AND o.thread_id = ${leadReply.threadId} LIMIT 1`);
+              const leadEmail = String((tracked.rows?.[0] as { email?: string } | undefined)?.email ?? "").trim().toLowerCase();
+              const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+              if (!leadEmail || !connection?.encryptedAccessToken) throw new TRPCError({ code: "FORBIDDEN", message: "The contacted lead or Gmail connection could not be verified." });
+              const original = await getGmailMessage(decryptSecret(connection.encryptedAccessToken), leadReply.input.messageId);
+              const originalSender = (original.from.match(/<([^>]+)>/)?.[1] ?? original.from).trim().toLowerCase();
+              if (original.threadId !== leadReply.threadId || originalSender !== leadEmail) throw new TRPCError({ code: "FORBIDDEN", message: "The reply sender and thread no longer match the contacted lead." });
+            }
             if (result.status === "approved") {
               const claimed = await db.execute(sql`UPDATE approval_requests
                 SET "executionStatus" = 'running', "updatedAt" = now()
