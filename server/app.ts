@@ -14,6 +14,7 @@ import { serveStatic } from "./_core/static";
 import { finishBackgroundJob, getBackgroundJobByIdempotencyKey, deleteInactiveChatSessions, getDb, listPlatformUsers } from "./db";
 import { verifyN8nSignature, type N8nCallbackBody } from "./n8n";
 import { handlePaystackWebhook, grantDueSubscriptionCredits } from "./paystack";
+import { registerInngestRoute } from "./inngest";
 
 type AppOptions = {
   serveFrontend?: boolean;
@@ -55,6 +56,7 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(express.urlencoded({ limit: "20mb", extended: true }));
 
   registerVideoContentRoute(app);
+  registerInngestRoute(app);
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
