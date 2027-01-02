@@ -26,8 +26,8 @@ export function backgroundRetryDelayMs(attempt: number) {
 }
 
 async function dispatchN8nWebhook(job: Awaited<ReturnType<typeof claimNextBackgroundJob>>) {
-  throw new Error("n8n execution is paused until downstream workflow costs can be bounded and charged to the shared wallet. No webhook was sent.");
   if (!job) throw new Error("Background job is missing");
+  throw new Error("n8n execution is paused until downstream workflow costs can be bounded and charged to the shared wallet. No webhook was sent.");
   const webhookRecord = await getEnvironmentSecret("N8N_WEBHOOK_URL", job.userId);
   if (!webhookRecord) throw new Error("N8N_WEBHOOK_URL is not configured in the API Vault");
   const webhookUrl = decryptSecret(webhookRecord.encryptedValue);
