@@ -342,7 +342,7 @@ export default function LeadHunter() {
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Pro and higher plans use the server-managed Google Maps source within the shared monthly Apify budget; Free and Basic use OpenStreetMap. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
+          Initial markets: 22 Arab countries. Free and Basic discovery use OpenStreetMap / Overpass. Pro and higher plans use Google Maps through the shared monthly Apify budget. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
         </p>
       </section>
 
