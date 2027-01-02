@@ -1404,7 +1404,6 @@ export default function Home() {
     setLastAction("J.A.R.V.I.S IS THINKING");
     addLog("info", "Processing command through the J.A.R.V.I.S reasoning core. No external workflow was started.");
     addLog("info", "J.A.R.V.I.S reasoning core is analyzing the request...");
-    flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
       if (isVideoRequest(trimmed)) {
