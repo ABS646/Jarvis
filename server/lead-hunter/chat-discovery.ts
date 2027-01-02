@@ -113,7 +113,7 @@ async function settleApifyBudget(
     UPDATE apify_usage_ledger
     SET actual_usd = ${actualUsd}, status = ${status}, actor_run_id = COALESCE(${runId ?? null}, actor_run_id),
       idempotency_key = CASE WHEN ${releaseIdempotency} THEN NULL ELSE idempotency_key END, updated_at = now()
-    WHERE id = ${reservationId} AND (status = 'reserved' OR (${releaseIdempotency} AND status = 'unknown' AND actual_usd = 0))
+    WHERE id = ${reservationId} AND (status = 'reserved' OR (${releaseIdempotency} AND actual_usd = 0 AND actor_run_id IS NULL AND status IN ('unknown', 'completed')))
   `);
 }
 
