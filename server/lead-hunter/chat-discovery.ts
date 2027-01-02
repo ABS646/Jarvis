@@ -107,11 +107,13 @@ async function settleApifyBudget(
   actualUsd: number | null,
   status: "completed" | "unknown",
   runId?: string,
+  releaseIdempotency = false,
 ) {
   await db.execute(sql`
     UPDATE apify_usage_ledger
-    SET actual_usd = ${actualUsd}, status = ${status}, actor_run_id = COALESCE(${runId ?? null}, actor_run_id), updated_at = now()
-    WHERE id = ${reservationId} AND status = 'reserved'
+    SET actual_usd = ${actualUsd}, status = ${status}, actor_run_id = COALESCE(${runId ?? null}, actor_run_id),
+      idempotency_key = CASE WHEN ${releaseIdempotency} THEN NULL ELSE idempotency_key END, updated_at = now()
+    WHERE id = ${reservationId} AND (status = 'reserved' OR (${releaseIdempotency} AND status = 'unknown' AND actual_usd = 0))
   `);
 }
 
@@ -157,7 +159,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
             ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
           });
         } catch (error) {
-          await settleApifyBudget(db, reservation.id, 0, "unknown");
+          await settleApifyBudget(db, reservation.id, 0, "unknown", undefined, true);
           throw error;
         }
       },
@@ -203,6 +205,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
     });
   } catch (error) {
     if (error instanceof ApifyRunRejectedError) {
+      await settleApifyBudget(db, reservation.id, 0, "unknown", undefined, true);
       throw error;
     }
     if (error instanceof Error && /reservation|usageTotalUsd|status|HTTP/.test(error.message)) throw error;
