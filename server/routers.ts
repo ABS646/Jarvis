@@ -111,6 +111,7 @@ async function readPdfWithOpenAI(storageKey: string, fileName: string, userId: n
 }
 
 async function transcribeOpenRouterAudio(storageKey: string, fileName: string, userId: number): Promise<string> {
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Audio transcription is paused: the configured model and per-minute price are not verified for shared-wallet settlement. No provider request was sent." });
   if (!ENV.openAiApiKey.trim()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Voice transcription is not configured yet. The owner must add the OpenAI API key before J.A.R.V.I.S can transcribe voice notes." });
   const bytes = await downloadOwnedMedia(storageKey, userId);
   const reservation = await reserveProviderSpendAmount({ userId, model: "gpt-transcribe", amountUsd: AUDIO_TRANSCRIPTION_RESERVATION_USD, provider: "openai-transcription" });
