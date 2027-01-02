@@ -43,6 +43,7 @@ export type GenerateImageResponse = {
 export async function generateImage(
   options: GenerateImageOptions
 ): Promise<GenerateImageResponse> {
+  throw new Error("Image generation is paused until the provider price schedule and shared-wallet reserve/settlement are verified. No provider request was sent.");
   if (!ENV.forgeApiUrl) {
     throw new Error("MANUS_API_URL is not configured");
   }
