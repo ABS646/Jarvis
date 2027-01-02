@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { PAYSTACK_PRODUCTS, paystackDailyCredits, validatePaystackPlan, verifyPaystackWebhookSignature } from "./paystack";
+import { PAYSTACK_PRODUCTS, calculatePaystackRefundCredits, paystackDailyCredits, paystackWebhookEventKey, validatePaystackPlan, verifyPaystackWebhookSignature } from "./paystack";
 
 describe("Paystack billing catalog", () => {
   it("uses the approved NGN and USD prices and credit grants", () => {
@@ -64,5 +64,19 @@ describe("Paystack webhook signature verification", () => {
       rawBody, secretKey: "unused", webhookSecret, nowSeconds,
       signature: `t=${nowSeconds - 301},v1=whk_test:${digest}`,
     })).toBe(false);
+  });
+});
+
+describe("Paystack webhook idempotency and refunds", () => {
+  it("derives stable keys for duplicate webhook deliveries and distinguishes refund states", () => {
+    const payload = { transaction_reference: "tx-1", refund_reference: "rf-1", amount: "150000", status: "processed" };
+    expect(paystackWebhookEventKey("refund.processed", payload)).toBe("refund.processed:rf-1");
+    expect(paystackWebhookEventKey("refund.processed", payload)).toBe(paystackWebhookEventKey("refund.processed", payload));
+    expect(paystackWebhookEventKey("refund.pending", payload)).not.toBe(paystackWebhookEventKey("refund.processed", payload));
+  });
+  it("reverses only the proportional purchased credits for partial and full refunds", () => {
+    expect(calculatePaystackRefundCredits(150_000, 300_000, 10_000)).toBe(5_000);
+    expect(calculatePaystackRefundCredits(300_000, 300_000, 10_000)).toBe(10_000);
+    expect(() => calculatePaystackRefundCredits(350_000, 300_000, 10_000)).toThrow(/invalid/);
   });
 });
