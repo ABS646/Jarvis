@@ -25,7 +25,7 @@ export function isBlockedGmailSender(message: {
   return /(?:^|[._+-])(no.?reply|do.?not.?reply|mailer.?daemon|notifications?|newsletter|newsletters|digest|alerts?|updates?|automated|bounces?)(?:$|[._+-])/.test(localPart)
     || Boolean(message.autoSubmitted && message.autoSubmitted.toLowerCase() !== "no")
     || Boolean(message.listId || message.listUnsubscribe)
-    || /^(bulk|list|junk)$/i.test(message.precedence.trim())
+    || /^(bulk|list|junk)$/i.test((message.precedence ?? "").trim())
     || /\b(newsletter|digest|notification|notifications|alert|automated report)\b/i.test(subject);
 }
 
