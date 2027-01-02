@@ -187,6 +187,19 @@ async function creditOnce(userId: number, credits: number, description: string, 
   }
 }
 
+async function recordSubscriptionHistory(input: {
+  userId: number; subscriptionCode?: string | null; planKey: string; eventType: string;
+  status: string; amount?: number | null; currency?: string | null; eventKey: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Billing database is unavailable.");
+  await db.execute(sql`INSERT INTO billing_subscription_history
+    (user_id, subscription_code, plan_key, event_type, status, amount_subunits, currency, event_key)
+    VALUES (${input.userId}, ${input.subscriptionCode ?? null}, ${input.planKey}, ${input.eventType},
+      ${input.status}, ${input.amount ?? null}, ${input.currency ?? null}, ${input.eventKey})
+    ON CONFLICT (event_key) DO NOTHING`);
+}
+
 async function processSuccessfulCharge(reference: string) {
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
@@ -257,7 +270,8 @@ export async function handlePaystackWebhook(input: {
   const data = event.data ?? {};
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
-  const eventKey = [eventType, String(data.id ?? data.reference ?? data.subscription_code ?? "unknown")].join(":");
+  const eventResource = data.id ?? data.reference ?? data.refund_reference ?? data.subscription_code ?? data.transaction_reference ?? [data.status ?? "unknown", data.amount ?? "0"].join(":");
+  const eventKey = [eventType, String(eventResource)].join(":");
   const seen = await db.execute(sql`SELECT event_key FROM billing_webhook_events WHERE event_key = ${eventKey} LIMIT 1`);
   if (((seen as unknown as { rows?: unknown[] }).rows ?? []).length) return { duplicate: true };
 
@@ -266,7 +280,21 @@ export async function handlePaystackWebhook(input: {
     if (!result.handled) {
       const subscription = data.subscription as { subscription_code?: string } | undefined;
       const code = typeof data.subscription_code === "string" ? data.subscription_code : subscription?.subscription_code;
-      if (code) await db.execute(sql`UPDATE billing_subscriptions SET status = 'active', updated_at = now() WHERE subscription_code = ${code}`);
+      if (code) {
+        const found = await db.execute(sql`SELECT user_id, plan_key FROM billing_subscriptions WHERE subscription_code = ${code} LIMIT 1`);
+        const sub = (found.rows ?? [])[0] as { user_id?: number; plan_key?: string } | undefined;
+        await db.execute(sql`UPDATE billing_subscriptions SET status = 'active', updated_at = now() WHERE subscription_code = ${code}`);
+        if (sub?.user_id && sub.plan_key) {
+          const productKey = sub.plan_key === "basic" ? "basic_monthly" : sub.plan_key === "pro" ? "pro_monthly" : "usd_monthly";
+          await db.execute(sql`INSERT INTO billing_payments
+            (reference, user_id, product_key, amount_kobo, currency, status, paid_at)
+            VALUES (${data.reference}, ${sub.user_id}, ${productKey}, ${Number(data.amount ?? 0)}, ${String(data.currency ?? "NGN")}, 'paid', ${data.paid_at ? new Date(String(data.paid_at)) : new Date()})
+            ON CONFLICT (reference) DO NOTHING`);
+          await recordSubscriptionHistory({ userId: sub.user_id, subscriptionCode: code, planKey: sub.plan_key,
+            eventType: "charge.success", status: "active", amount: Number(data.amount ?? 0),
+            currency: String(data.currency ?? "NGN"), eventKey });
+        }
+      }
     }
   } else if (eventType === "subscription.create") {
     const customer = data.customer as { customer_code?: string; email?: string } | undefined;
