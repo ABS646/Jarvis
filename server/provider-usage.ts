@@ -117,6 +117,8 @@ export async function reserveProviderSpendAmount(input: {
   model: string;
   amountUsd: number;
   provider?: string;
+  reservedCredits?: number;
+  billingFxRate?: number | null;
 }): Promise<SpendReservation> {
   const db = await getDb();
   if (!db) throw new Error("Provider spending is blocked because the billing database is unavailable.");
@@ -141,12 +143,21 @@ export async function reserveProviderSpendAmount(input: {
 
   try {
     const inserted = await db.execute(sql`INSERT INTO provider_usage
-      (user_id, provider, model, reserved_usd, reserved_credits, billing_status, status)
-      VALUES (${input.userId}, ${input.provider ?? "openrouter-video"}, ${input.model}, ${reservedUsd}, 0, 'not_applicable', 'reserved')
+      (user_id, provider, model, reserved_usd, reserved_credits, billing_fx_rate, billing_status, status)
+      VALUES (${input.userId}, ${input.provider ?? "openrouter-video"}, ${input.model}, ${reservedUsd}, ${input.reservedCredits ?? 0}, ${input.billingFxRate ?? null}, ${input.reservedCredits && input.reservedCredits > 0 ? "pending" : "not_applicable"}, 'reserved')
       RETURNING id`);
     const usageRows = (inserted as unknown as { rows?: Array<{ id: number }> }).rows ?? [];
     if (!usageRows[0]) throw new Error("Could not create video usage ledger entry.");
-    return { id: Number(usageRows[0].id), reservedUsd };
+    const id = Number(usageRows[0].id);
+    if ((input.reservedCredits ?? 0) > 0) {
+      try { await reserveCustomerCreditsForUsage(id, Number(input.userId), Number(input.reservedCredits)); }
+      catch (error) {
+        await rejectCustomerCreditsForUsage(id).catch(() => undefined);
+        await settleProviderSpend(id, 0, "failed", 0);
+        throw error;
+      }
+    }
+    return { id, reservedUsd };
   } catch (error) {
     await db.execute(sql`UPDATE provider_budget
       SET reserved_usd = GREATEST(0, reserved_usd - ${reservedUsd}), updated_at = NOW()
