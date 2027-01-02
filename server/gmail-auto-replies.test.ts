@@ -17,14 +17,16 @@ describe("Gmail auto-reply safety gate", () => {
 
 describe("Gmail routine reply approval", () => {
   it("creates an approval payload instead of sending a routine reply", () => {
-    const approval = buildRoutineReplyApproval(7, "message-123", "client@example.com", "Question", "Thanks for reaching out.");
+    const approval = buildRoutineReplyApproval(7, "message-123", "client@example.com", "Question", "Thanks for reaching out.", 44, "thread-abc");
     expect(approval.tag).toBe("gmail_chat");
     expect(approval.risk).toBe("sensitive");
     expect(approval.idempotencyKey).toBe("gmail-auto-reply:7:message-123");
     expect(JSON.parse(approval.detail)).toMatchObject({
       kind: "gmail_chat",
       toolName: "gmail.reply_message",
-      input: { messageId: "message-123", body: "Thanks for reaching out." },
+      input: { messageId: "message-123", body: "Thanks for reaching out.", threadId: "thread-abc" },
+      leadId: 44,
+      threadId: "thread-abc",
       display: { to: "client@example.com", subject: "Question" },
     });
   });
