@@ -638,7 +638,7 @@ export const appRouter = router({
 
   billing: router({
     checkout: protectedProcedure
-      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "credit_topup"]) }))
+      .input(z.object({ product: z.enum(["basic_monthly", "pro_monthly", "usd_monthly", "credit_topup"]) }))
       .mutation(async ({ ctx, input }) => {
         if (!ctx.user.email) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Add an email address to your account before checkout." });
         try {
