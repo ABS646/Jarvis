@@ -120,6 +120,9 @@ export async function reserveProviderSpendAmount(input: {
   reservedCredits?: number;
   billingFxRate?: number | null;
 }): Promise<SpendReservation> {
+  if ((input.reservedCredits ?? 0) > 0 && (!Number.isSafeInteger(input.reservedCredits) || !input.userId || input.userId <= 0 || !input.billingFxRate)) {
+    throw new Error("A valid customer wallet, credit reservation, and stored FX rate are required before video submission.");
+  }
   const db = await getDb();
   if (!db) throw new Error("Provider spending is blocked because the billing database is unavailable.");
   if (!Number.isFinite(input.amountUsd) || input.amountUsd <= 0 || input.amountUsd > 100) {
