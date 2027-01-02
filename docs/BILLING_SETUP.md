@@ -16,7 +16,7 @@ Create these three monthly plans in the Paystack Dashboard, with the exact curre
 
 The USD tier is **$29/month** with 3,900 daily credits. This places it above Pro while preserving the same increasing allowance structure. Top-up is a one-time ₦3,000 payment for 10,000 non-expiring purchased credits; it does not require a Paystack subscription plan.
 
-When creating plans, set interval to monthly. Confirm the USD plan can be created and subscribed to in the merchant's live Paystack account before enabling live USD checkout. The server verifies each remote plan's code, amount, currency, and interval before creating checkout.
+Before USD checkout, enable international payments in Paystack Dashboard → Settings → Preferences. Add and verify a Zenith USD domiciliary account under Settings → Accounts → Add USD account if USD payouts are required. Paystack lists Nigeria as supporting NGN and USD; its current published Nigerian USD international-card fee is 3.9%. When creating plans, set interval to monthly and the exact currency. The server verifies each remote plan's code, amount, currency, and interval before creating checkout. Confirm a live USD recurring subscription on the merchant account before enabling live USD checkout.
 
 ### Vercel environment variables
 
@@ -39,7 +39,7 @@ Configure this exact URL in the Paystack Dashboard:
 
 `https://jarvis-abs-bbb7.vercel.app/api/webhooks/paystack`
 
-Enable at least these events: `charge.success`, `subscription.create`, `subscription.not_renew`, `subscription.disable`, `invoice.payment_failed`, `invoice.payment_succeeded`, `invoice.update`, `refund.pending`, `refund.processing`, `refund.processed`, and `refund.failed`.
+Enable at least these events: `charge.success`, `charge.failed`, `subscription.create`, `subscription.not_renew`, `subscription.disable`, `invoice.payment_failed`, `invoice.payment_succeeded`, `invoice.update`, `refund.pending`, `refund.processing`, `refund.processed`, and `refund.failed`.
 
 The endpoint verifies the raw-body signature. The browser redirect never grants credits. Verify the live webhook using a small test transaction after staging validation.
 
