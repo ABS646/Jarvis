@@ -61,7 +61,7 @@ async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<R
   return ["pro", "ultra", "max"].includes(subscription?.plan_key ?? "") && ["active", "non_renewing"].includes(subscription?.status ?? "");
 }
 
-async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>, maximumChargeUsd: number) {
+async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>, maximumChargeUsd: number, idempotencyKey: string) {
   const configuredBudget = Number(process.env.APIFY_GLOBAL_BUDGET_USD ?? "1.50");
   if (!Number.isFinite(configuredBudget) || configuredBudget <= 0 ||
       !Number.isFinite(maximumChargeUsd) || maximumChargeUsd <= 0) return null;
@@ -76,11 +76,13 @@ async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<Return
     const reserveUsd = Math.min(remaining, maximumChargeUsd, 1.50);
     if (reserveUsd < 0.01) return null;
     const inserted = await tx.execute(sql`
-      INSERT INTO apify_usage_ledger (user_id, reserved_usd, status)
-      VALUES (${userId}, ${reserveUsd}, 'reserved') RETURNING id
+      INSERT INTO apify_usage_ledger (user_id, reserved_usd, status, idempotency_key)
+      VALUES (${userId}, ${reserveUsd}, 'reserved', ${idempotencyKey})
+      ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id
     `);
     const id = Number((inserted.rows ?? [])[0]?.id);
-    return Number.isSafeInteger(id) ? { id, reserveUsd } : null;
+    if (!Number.isSafeInteger(id)) throw new Error("An Apify run for this user and city has already been submitted today. Check the existing Lead Hunter results before retrying.");
+    return { id, reserveUsd };
   });
 }
 
@@ -130,7 +132,9 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
   if (!Number.isFinite(maximumChargeUsd) || maximumChargeUsd <= 0 || maximumChargeUsd > 100) {
     throw new Error("Apify's maximum item price exceeds the safe per-run billing limit.");
   }
-  const reservation = await reserveApifyBudget(userId, db, maximumChargeUsd);
+  const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const idempotencyKey = ("lead-hunter:" + userId + ":" + market.city.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + market.country.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + (market.category ?? "all") + ":" + dayKey).slice(0, 191);
+  const reservation = await reserveApifyBudget(userId, db, maximumChargeUsd, idempotencyKey);
   if (!reservation) return null;
 
   let usageReservation: Awaited<ReturnType<typeof reserveExternalProviderUsage>>;
