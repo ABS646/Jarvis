@@ -64,6 +64,6 @@ describe("Apify shared-wallet billing orchestration", () => {
       settle, hold,
     })).rejects.toThrow(/usageTotalUsd/);
     expect(settle).not.toHaveBeenCalled();
-    expect(hold).toHaveBeenCalledWith(10, null);
+    expect(hold).toHaveBeenCalledWith(10, null, "run-2");
   });
 });
