@@ -245,6 +245,19 @@ export const billingWebhookEvents = pgTable("billing_webhook_events", {
   processedAt: timestamp("processed_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const billingSubscriptionHistory = pgTable("billing_subscription_history", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  subscriptionCode: varchar("subscription_code", { length: 64 }),
+  planKey: varchar("plan_key", { length: 12 }).notNull(),
+  eventType: varchar("event_type", { length: 64 }).notNull(),
+  status: varchar("status", { length: 24 }).notNull(),
+  amountSubunits: integer("amount_subunits"),
+  currency: varchar("currency", { length: 3 }),
+  eventKey: varchar("event_key", { length: 191 }).notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const billingDailyGrants = pgTable("billing_daily_grants", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
