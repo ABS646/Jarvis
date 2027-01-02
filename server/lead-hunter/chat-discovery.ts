@@ -28,6 +28,20 @@ export function leadMarketSelectors(category: RestaurantLeadMarket["category"] =
   return ['["shop"]', '["office"]', '["craft"]', `["amenity"~"${AMENITY_FILTER}"]`];
 }
 
+export function calculateApifyMaximumChargeUsd(pricingInfo: {
+  pricingModel?: string;
+  pricePerUnitUsd?: number;
+  tieredPricing?: Record<string, { tieredPricePerUnitUsd?: number }>;
+}, maxItems: number) {
+  if (!Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > 25) throw new Error("Apify item count is outside the supported limit.");
+  if (pricingInfo.pricingModel !== "PRICE_PER_DATASET_ITEM") throw new Error("Apify Actor pricing is not a supported per-dataset-item model. Paid discovery is blocked.");
+  const unitPrice = Number(pricingInfo.pricePerUnitUsd ?? pricingInfo.tieredPricing?.BRONZE?.tieredPricePerUnitUsd);
+  if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error("Apify did not return a verifiable per-item price. Paid discovery is blocked.");
+  const maximum = Math.ceil(unitPrice * maxItems * 1_000_000) / 1_000_000;
+  if (!Number.isFinite(maximum) || maximum <= 0 || maximum > 100) throw new Error("Apify's maximum item price exceeds the safe per-run billing limit.");
+  return maximum;
+}
+
 export function isNoWebsiteLeadCandidate(tags: Record<string, string> | undefined) {
   if (!tags?.name?.trim()) return false;
   return !tags.website?.trim() && !tags["contact:website"]?.trim() && !tags.url?.trim();
@@ -119,20 +133,13 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
   if (pricing?.pricingModel !== "PRICE_PER_DATASET_ITEM") {
     throw new Error("Apify Google Maps Actor pricing is not a supported per-dataset-item model. Paid discovery is blocked until its price can be bounded.");
   }
-  const unitPrice = Number(pricing.pricePerUnitUsd ?? pricing.tieredPricing?.BRONZE?.tieredPricePerUnitUsd);
-  if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-    throw new Error("Apify did not return a verifiable per-item price for the selected Actor. Paid discovery is blocked.");
-  }
   const searchTerm = market.category === "shop" ? "shops"
     : market.category === "office" ? "offices"
       : market.category === "craft" ? "craft businesses"
         : market.category === "amenity" ? "restaurants and cafes"
           : "restaurants and cafes";
   const maxItems = Math.min(cap, 25);
-  const maximumChargeUsd = unitPrice * maxItems;
-  if (!Number.isFinite(maximumChargeUsd) || maximumChargeUsd <= 0 || maximumChargeUsd > 100) {
-    throw new Error("Apify's maximum item price exceeds the safe per-run billing limit.");
-  }
+  const maximumChargeUsd = calculateApifyMaximumChargeUsd(pricing, maxItems);
   const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const idempotencyKey = ("lead-hunter:" + userId + ":" + market.city.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + market.country.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ":" + (market.category ?? "all") + ":" + dayKey).slice(0, 191);
   const reservation = await reserveApifyBudget(userId, db, maximumChargeUsd, idempotencyKey);
@@ -141,11 +148,18 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
   let billedRun: Awaited<ReturnType<typeof executeBilledApifyRun>>;
   try {
     billedRun = await executeBilledApifyRun({
-      reserve: async () => reserveExternalProviderUsage({
-        userId, provider: "apify", model: "compass/crawler-google-places",
-        maximumCostUsd: reservation.reserveUsd,
-        ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
-      }),
+      reserve: async () => {
+        try {
+          return await reserveExternalProviderUsage({
+            userId, provider: "apify", model: "compass/crawler-google-places",
+            maximumCostUsd: reservation.reserveUsd,
+            ownerExempt: await isConfiguredPlatformOwner(userId).catch(() => false),
+          });
+        } catch (error) {
+          await settleApifyBudget(db, reservation.id, 0, "unknown");
+          throw error;
+        }
+      },
       run: async () => {
         const response = await fetch(
           api + "/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
