@@ -270,7 +270,7 @@ export async function handlePaystackWebhook(input: {
   const data = event.data ?? {};
   const db = await getDb();
   if (!db) throw new Error("Billing database is unavailable.");
-  const eventResource = data.id ?? data.reference ?? data.refund_reference ?? data.subscription_code ?? data.transaction_reference ?? [data.status ?? "unknown", data.amount ?? "0"].join(":");
+  const eventResource = data.id ?? data.reference ?? data.refund_reference ?? data.invoice_code ?? data.subscription_code ?? data.transaction_reference ?? [data.status ?? "unknown", data.amount ?? "0"].join(":");
   const eventKey = [eventType, String(eventResource)].join(":");
   const seen = await db.execute(sql`SELECT event_key FROM billing_webhook_events WHERE event_key = ${eventKey} LIMIT 1`);
   if (((seen as unknown as { rows?: unknown[] }).rows ?? []).length) return { duplicate: true };
@@ -463,8 +463,11 @@ export async function getBillingHistory(userId: number) {
     FROM billing_payments WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 50`);
   const subscriptions = await db.execute(sql`SELECT plan_key, status, subscription_code, created_at, updated_at
     FROM billing_subscriptions WHERE user_id = ${userId} LIMIT 1`);
+  const subscriptionHistory = await db.execute(sql`SELECT event_type, status, plan_key, amount_subunits, currency, created_at
+    FROM billing_subscription_history WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 50`);
   return {
     payments: (payments as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [],
     subscription: ((subscriptions as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [])[0] ?? null,
+    subscriptionHistory: (subscriptionHistory as unknown as { rows?: Array<Record<string, unknown>> }).rows ?? [],
   };
 }
