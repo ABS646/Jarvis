@@ -81,7 +81,8 @@ export default function LeadHunter() {
   const [showPricing, setShowPricing] = useState(false);
   const [priceEdits, setPriceEdits] = useState<Record<string, { normalNgn: number; discountNgn: number | null; discountAltNgn: number | null }>>({});
 
-  const isAdmin = auth.user?.role === "admin";\n  const hasAccess = Boolean(auth.user);
+  const isAdmin = auth.user?.role === "admin";
+  const hasAccess = Boolean(auth.user);
   const listInput = useMemo(() => ({
     status: filterStatus || undefined,
     hasWebsite: filterHasWebsite,
@@ -89,9 +90,9 @@ export default function LeadHunter() {
   }), [filterStatus, filterHasWebsite, country]);
 
   const leads = trpc.leads.list.useQuery(listInput, { enabled: hasAccess, retry: false });
-  const approvals = trpc.workflows.approvals.list.useQuery(undefined, { enabled: isAdmin, retry: false });
-  const pipeline = trpc.leads.pipelineSummary.useQuery(undefined, { enabled: isAdmin, retry: false });
-  const jobs = trpc.leads.discoveryJob.useQuery(undefined, { enabled: isAdmin, retry: false });
+  const approvals = trpc.workflows.approvals.list.useQuery(undefined, { enabled: hasAccess, retry: false });
+  const pipeline = trpc.leads.pipelineSummary.useQuery(undefined, { enabled: hasAccess, retry: false });
+  const jobs = trpc.leads.discoveryJob.useQuery(undefined, { enabled: hasAccess, retry: false });
   const prices = trpc.leads.prices.useQuery(undefined, { enabled: isAdmin && showPricing, retry: false });
   const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: hasAccess, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
   const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: hasAccess, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
@@ -219,8 +220,8 @@ export default function LeadHunter() {
       <main className="auth-screen">
         <section className="auth-card" style={{ maxWidth: 420 }}>
           <ShieldCheck size={28} />
-          <h1>Owner only</h1>
-          <p className="section-muted">Lead Hunter is restricted to the platform owner. Ordinary customer accounts cannot access prospect records.</p>
+          <h1>Sign in required</h1>
+          <p className="section-muted">Sign in to open your private Lead Hunter workspace.</p>
           <button className="secondary-action" onClick={() => setLocation("/")}>
             <ArrowLeft size={14} /> Back
           </button>
@@ -243,9 +244,9 @@ export default function LeadHunter() {
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-          <button className="secondary-action" onClick={() => setShowPricing(v => !v)}>
+          {isAdmin && <button className="secondary-action" onClick={() => setShowPricing(v => !v)}>
             <Settings2 size={14} /> Pricing
-          </button>
+          </button>}
           <button className="secondary-action" onClick={() => { leads.refetch(); jobs.refetch(); pipeline.refetch(); }}>
             <RefreshCw size={14} /> Refresh
           </button>
