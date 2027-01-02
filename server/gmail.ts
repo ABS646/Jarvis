@@ -20,6 +20,10 @@ export type GmailMessage = {
   labelIds: string[];
   messageId: string;
   references: string;
+  autoSubmitted: string;
+  listId: string;
+  listUnsubscribe: string;
+  precedence: string;
 };
 
 type TokenSet = { accessToken: string; refreshToken?: string; expiresAt?: Date };
@@ -126,6 +130,10 @@ export async function getGmailMessage(accessToken: string, id: string): Promise<
     labelIds: Array.isArray(message.labelIds) ? message.labelIds : [],
     messageId: headerValue(headers, "Message-ID"),
     references: headerValue(headers, "References"),
+    autoSubmitted: headerValue(headers, "Auto-Submitted"),
+    listId: headerValue(headers, "List-Id"),
+    listUnsubscribe: headerValue(headers, "List-Unsubscribe"),
+    precedence: headerValue(headers, "Precedence"),
   };
 }
 
