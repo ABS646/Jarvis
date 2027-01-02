@@ -24,7 +24,7 @@
     },
     {
       "path": "/api/scheduled/worker",
-      "schedule": "15 8 * * *"
+      "schedule": "0 23 * * *"
     }
   ]
 }
