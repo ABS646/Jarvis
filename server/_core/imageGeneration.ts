@@ -92,11 +92,12 @@ export async function generateImage(
     error?: unknown;
   };
   const image = result.image;
-  if (result.error || !image) throw new Error("Image service did not return an image");
+  if (!image) throw new Error("Image service did not return an image");
+  if (result.error) throw new Error("Image service returned an error");
   let buffer: Buffer;
-  if (image.b64Json) {
+  if (typeof image.b64Json === "string") {
     buffer = Buffer.from(image.b64Json, "base64");
-  } else if (image.url) {
+  } else if (typeof image.url === "string") {
     const imageResponse = await fetch(image.url);
     if (!imageResponse.ok) throw new Error(`Image download failed (${imageResponse.status})`);
     buffer = Buffer.from(await imageResponse.arrayBuffer());
