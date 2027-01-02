@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { expireDailyCreditBuckets, getDb } from "./db";
 import { calculateCreditDebit, calculateCreditRefund } from "./credit-buckets";
-import { calculateCreditSettlement } from "./billing-policy";
+import { calculateCreditSettlement, getUsdNgnRate, quoteProviderCostCredits } from "./billing-policy";
 import { ENV } from "./_core/env";
 
 export const MAX_PROVIDER_INPUT_BYTES = 4 * 1024 * 1024;
@@ -351,4 +351,58 @@ export async function reconcileSettledCustomerCredits(limit = 50) {
     else if (outcome.status === "review_required") reviewRequired++;
   }
   return { checked: rows.length, settled, reviewRequired };
+}
+
+
+/** Reserve bounded external provider usage against the shared customer wallet. */
+export async function reserveExternalProviderUsage(input: {
+  userId: number; provider: string; model: string; maximumCostUsd: number; ownerExempt: boolean;
+}): Promise<{ id: number; reservedUsd: number; reservedCredits: number; ownerExempt: boolean }> {
+  if (!Number.isSafeInteger(input.userId) || input.userId <= 0 ||
+      !/^[a-z0-9][a-z0-9._-]{1,63}$/i.test(input.provider) || !input.model.trim() ||
+      !Number.isFinite(input.maximumCostUsd) || input.maximumCostUsd <= 0 || input.maximumCostUsd > 100) {
+    throw new Error("The external provider price ceiling is invalid. The paid operation is blocked.");
+  }
+  const db = await getDb();
+  if (!db) throw new Error("Billing database unavailable. The paid operation is blocked.");
+  const fxRate = input.ownerExempt ? null : getUsdNgnRate();
+  const quote = input.ownerExempt ? null : quoteProviderCostCredits(input.maximumCostUsd, fxRate ?? undefined);
+  const credits = quote?.estimatedCredits ?? 0;
+  const inserted = await db.execute(sql`INSERT INTO provider_usage
+    (user_id, provider, model, reserved_usd, reserved_credits, billing_fx_rate, billing_status, status)
+    VALUES (${input.userId}, ${input.provider}, ${input.model}, ${input.maximumCostUsd},
+      ${credits}, ${fxRate}, ${credits > 0 ? "pending" : "not_applicable"}, 'reserved') RETURNING id`);
+  const id = Number((inserted as unknown as { rows?: Array<{ id: number }> }).rows?.[0]?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Could not create external provider usage reservation.");
+  if (credits > 0) {
+    try { await reserveCustomerCreditsForUsage(id, input.userId, credits); }
+    catch (error) {
+      await rejectCustomerCreditsForUsage(id).catch(() => undefined);
+      await db.execute(sql`UPDATE provider_usage SET actual_usd = 0, status = 'failed', settled_at = NOW() WHERE id = ${id} AND status = 'reserved'`);
+      throw error;
+    }
+  }
+  return { id, reservedUsd: input.maximumCostUsd, reservedCredits: credits, ownerExempt: input.ownerExempt };
+}
+
+/** Settle a third-party usage row once; the shared helper refunds unused credits. */
+export async function settleExternalProviderUsage(id: number, actualUsd: number, status: "succeeded" | "failed") {
+  if (!Number.isFinite(actualUsd) || actualUsd < 0 || actualUsd > 100) {
+    throw new Error("The provider did not report a valid final cost. The reservation must remain held for review.");
+  }
+  const db = await getDb();
+  if (!db) throw new Error("Billing database unavailable during external usage settlement.");
+  const update = await db.execute(sql`UPDATE provider_usage SET actual_usd = ${actualUsd}, status = ${status}, settled_at = NOW()
+    WHERE id = ${id} AND status = 'reserved' RETURNING billing_status`);
+  const row = (update as unknown as { rows?: Array<{ billing_status: string }> }).rows?.[0];
+  if (!row) {
+    const existing = await db.execute(sql`SELECT billing_status, status, actual_usd FROM provider_usage WHERE id = ${id} LIMIT 1`);
+    const prior = (existing as unknown as { rows?: Array<{ billing_status: string; status: string; actual_usd: number | string | null }> }).rows?.[0];
+    if (!prior) throw new Error("External provider usage reservation was not found.");
+    if (prior.status !== status || Number(prior.actual_usd) !== actualUsd) throw new Error("External provider usage was already settled with a different result.");
+    if (prior.billing_status === "reserved") return settleCustomerCreditsForUsage(id, actualUsd);
+    return { status: prior.billing_status };
+  }
+  if (row.billing_status === "reserved") return settleCustomerCreditsForUsage(id, actualUsd);
+  return { status: row.billing_status };
 }
