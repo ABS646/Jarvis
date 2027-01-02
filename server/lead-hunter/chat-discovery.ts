@@ -106,10 +106,11 @@ async function settleApifyBudget(
   reservationId: number,
   actualUsd: number | null,
   status: "completed" | "unknown",
+  runId?: string,
 ) {
   await db.execute(sql`
     UPDATE apify_usage_ledger
-    SET actual_usd = ${actualUsd}, status = ${status}, updated_at = now()
+    SET actual_usd = ${actualUsd}, status = ${status}, actor_run_id = COALESCE(${runId ?? null}, actor_run_id), updated_at = now()
     WHERE id = ${reservationId} AND status = 'reserved'
   `);
 }
@@ -162,7 +163,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
       },
       run: async () => {
         const response = await fetch(
-          api + "/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
+          api + "/acts/compass~crawler-google-places/runs?waitForFinish=18&maxTotalChargeUsd=" + reservation.reserveUsd + "&maxItems=" + maxItems,
           {
             method: "POST",
             headers: { ...headers, "Content-Type": "application/json" },
@@ -172,7 +173,7 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
               scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
               maximumLeadsEnrichmentRecords: 0, maxCompetitorsToAnalyze: 0,
             }),
-            signal: AbortSignal.timeout(27_000), redirect: "error",
+            signal: AbortSignal.timeout(20_000), redirect: "error",
           },
         );
         if (!response.ok) {
@@ -180,11 +181,25 @@ async function discoverWithApify(userId: number, market: RestaurantLeadMarket, c
           throw new Error("Apify Actor returned HTTP " + response.status + "; the run may have started and its reservation remains held.");
         }
         const payload = await response.json() as { data?: { id?: string; status?: string; defaultDatasetId?: string; usageTotalUsd?: number | null } };
-        if (!payload.data) throw new Error("Apify returned an invalid run response; the reservation remains held.");
-        return payload.data;
+        if (!payload.data?.id) throw new Error("Apify returned no run ID; the reservation remains held.");
+        let run = payload.data;
+        for (let attempt = 0; attempt < 2 && ["READY", "RUNNING"].includes(String(run.status)); attempt++) {
+          try {
+            const poll = await fetch(api + "/actor-runs/" + encodeURIComponent(run.id) + "?waitForFinish=7", {
+              headers, signal: AbortSignal.timeout(8_000), redirect: "error",
+            });
+            if (!poll.ok) break;
+            const polled = await poll.json() as { data?: typeof run };
+            if (!polled.data) break;
+            run = polled.data;
+          } catch {
+            break;
+          }
+        }
+        return run;
       },
       settle: async (usageId, actualUsd, status) => settleExternalProviderUsage(usageId, actualUsd, status),
-      hold: async (_usageId, actualUsd) => settleApifyBudget(db, reservation.id, actualUsd, actualUsd === null ? "unknown" : "completed"),
+      hold: async (_usageId, actualUsd, runId) => settleApifyBudget(db, reservation.id, actualUsd, actualUsd === null ? "unknown" : "completed", runId),
     });
   } catch (error) {
     if (error instanceof ApifyRunRejectedError) {
