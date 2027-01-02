@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import Admin from "./pages/Admin";
 import LeadHunter from "./pages/LeadHunter";
 import AgentRuns from "./pages/AgentRuns";
+import Inbox from "./pages/Inbox";
 
 function Router() {
   return (
@@ -18,6 +19,7 @@ function Router() {
       <Route path="/tasks" component={Home} />
       <Route path="/leads" component={LeadHunter} />
       <Route path="/agents" component={AgentRuns} />
+      <Route path="/inbox" component={Inbox} />
       <Route path="/integrations" component={Home} />
       <Route path="/video" component={Home} />
       <Route path="/analytics" component={Home} />

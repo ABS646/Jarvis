@@ -585,6 +585,7 @@ export const appRouter = router({
           for (const call of calls) {
             try {
               const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+              if (call.function.name.startsWith("gmail.") && !(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Gmail tools are restricted to the configured platform owner." });
               if (call.function.name === "gmail.send_message" || call.function.name === "gmail.reply_message") {
                 const recipient = call.function.name === "gmail.send_message" ? String(args.to ?? "") : "reply to selected message";
                 const subject = call.function.name === "gmail.send_message" ? String(args.subject ?? "") : "Gmail reply";
@@ -604,7 +605,12 @@ export const appRouter = router({
                 continue;
               }
               const output = await executeAgentTool(call.function.name, args, { userId: ctx.user.id, stepId: 0 });
-              chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+              if (call.function.name === "gmail.search_messages" || call.function.name === "gmail.get_message") {
+                await createActivityEvent({ userId: ctx.user.id, kind: "wait", message: "Gmail results saved to your private Inbox page.", metadata: JSON.stringify({ kind: "gmail_inbox_result", toolName: call.function.name, input: args, result: output }) });
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ savedToPrivateInbox: true, message: "The Gmail results are available in the owner-only Private Inbox page. Do not include email contents in chat." }) });
+              } else {
+                chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
+              }
             } catch (error) {
               chatMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: error instanceof Error ? error.message : "Gmail tool failed." }) });
             }
@@ -1257,6 +1263,7 @@ export const appRouter = router({
             }
           }
           if (result.tag === "gmail_chat") {
+            if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Gmail approvals are restricted to the configured platform owner." });
             let payload: { kind?: string; toolName?: string; input?: Record<string, unknown> };
             try { payload = JSON.parse(result.detail) as typeof payload; }
             catch { throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is malformed." }); }
@@ -1264,6 +1271,17 @@ export const appRouter = router({
               (payload.toolName !== "gmail.send_message" && payload.toolName !== "gmail.reply_message") ||
               !payload.input || typeof payload.input !== "object" || Array.isArray(payload.input)) {
               throw new TRPCError({ code: "BAD_REQUEST", message: "This Gmail approval request is invalid." });
+            }
+            const leadReply = JSON.parse(result.detail) as { leadId?: number; threadId?: string; input?: { messageId?: string; threadId?: string } };
+            if (result.status === "approved" && Number.isInteger(leadReply.leadId)) {
+              if (!leadReply.threadId || leadReply.input?.threadId !== leadReply.threadId || !leadReply.input.messageId) throw new TRPCError({ code: "BAD_REQUEST", message: "Lead reply approval is missing its original Gmail thread." });
+              const tracked = await db.execute(sql`SELECT l.email FROM lead_prospects l INNER JOIN lead_outreach_log o ON o.lead_id = l.id AND o.user_id = l.user_id WHERE l.user_id = ${ctx.user.id} AND l.id = ${leadReply.leadId} AND o.channel = 'email' AND o.status = 'sent' AND o.thread_id = ${leadReply.threadId} LIMIT 1`);
+              const leadEmail = String((tracked.rows?.[0] as { email?: string } | undefined)?.email ?? "").trim().toLowerCase();
+              const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+              if (!leadEmail || !connection?.encryptedAccessToken) throw new TRPCError({ code: "FORBIDDEN", message: "The contacted lead or Gmail connection could not be verified." });
+              const original = await getGmailMessage(decryptSecret(connection.encryptedAccessToken), leadReply.input.messageId);
+              const originalSender = (original.from.match(/<([^>]+)>/)?.[1] ?? original.from).trim().toLowerCase();
+              if (original.threadId !== leadReply.threadId || originalSender !== leadEmail) throw new TRPCError({ code: "FORBIDDEN", message: "The reply sender and thread no longer match the contacted lead." });
             }
             if (result.status === "approved") {
               const claimed = await db.execute(sql`UPDATE approval_requests
@@ -1748,8 +1766,8 @@ export const appRouter = router({
             WHERE id = ${input.id} AND user_id = ${ctx.user.id}
           `);
           await db.execute(sql`
-            INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, provider_message_id, approval_id, detail)
-            VALUES (${ctx.user.id}, ${input.id}, 'email', 'sent', ${sent.id}, ${input.approvalId}, ${"Gmail confirmed delivery acceptance"})
+            INSERT INTO lead_outreach_log (user_id, lead_id, channel, status, provider_message_id, thread_id, approval_id, detail)
+            VALUES (${ctx.user.id}, ${input.id}, 'email', 'sent', ${sent.id}, ${sent.threadId}, ${input.approvalId}, ${"Gmail confirmed delivery acceptance"})
           `);
           await db.execute(sql`
             UPDATE approval_requests SET "executionStatus" = 'succeeded', "updatedAt" = now()
@@ -1848,6 +1866,7 @@ export const appRouter = router({
 
   gmail: router({
     status: adminProcedure.query(async ({ ctx }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
       const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
       return {
         connected: Boolean(connection?.encryptedAccessToken),
@@ -1858,6 +1877,7 @@ export const appRouter = router({
     inbox: adminProcedure
       .input(z.object({ maxResults: z.number().int().min(1).max(30).default(15) }).optional())
       .query(async ({ ctx, input }) => {
+        if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
         const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
         if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail in J.A.R.V.I.S first." });
         let accessToken = decryptSecret(connection.encryptedAccessToken);
@@ -1873,7 +1893,45 @@ export const appRouter = router({
       }),
     processRoutineReplies: adminProcedure
       .input(z.object({ maxMessages: z.number().int().min(1).max(10).default(5) }).optional())
-      .mutation(({ ctx, input }) => processOwnerGmailInbox(ctx.user.id, input?.maxMessages ?? 5)),
+      .mutation(async ({ ctx, input }) => { if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." }); return processOwnerGmailInbox(ctx.user.id, input?.maxMessages ?? 5); }),
+    search: adminProcedure.input(z.object({ query: z.string().trim().min(1).max(500), maxResults: z.number().int().min(1).max(30).default(15) })).query(async ({ ctx, input }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+      if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail first." });
+      const accessToken = decryptSecret(connection.encryptedAccessToken);
+      const result = await listGmailMessages(accessToken, input.query, input.maxResults);
+      const messages = await Promise.all((result.messages ?? []).slice(0, input.maxResults).map(item => getGmailMessage(accessToken, item.id)));
+      return { messages, totalEstimate: result.resultSizeEstimate ?? messages.length };
+    }),
+    prepareReply: adminProcedure.input(z.object({ messageId: z.string().trim().min(1).max(191), body: z.string().trim().min(1).max(8000) })).mutation(async ({ ctx, input }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      const connection = await getServiceConnectionByProvider("gmail", ctx.user.id);
+      if (!connection?.encryptedAccessToken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect Gmail first." });
+      const message = await getGmailMessage(decryptSecret(connection.encryptedAccessToken), input.messageId);
+      const sender = (message.from.match(/<([^>]+)>/)?.[1] ?? message.from).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sender)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This message has no valid reply address." });
+      const approval = await createApprovalRequest({ userId: ctx.user.id, action: ("Approve Gmail reply: " + sender).slice(0, 191), detail: JSON.stringify({ kind: "gmail_chat", toolName: "gmail.reply_message", input: { messageId: message.id, body: input.body }, display: { to: sender, subject: message.subject || "Gmail reply" } }), tag: "gmail_chat", risk: "sensitive", idempotencyKey: "gmail-inbox-reply:" + ctx.user.id + ":" + message.id + ":" + Date.now() });
+      return { approvalId: approval.id, status: approval.status };
+    }),
+    results: adminProcedure.query(async ({ ctx }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      const events = await listActivityEvents(ctx.user.id, 100);
+      return events.flatMap(event => {
+        try { const metadata = JSON.parse(event.metadata ?? "{}") as { kind?: string; toolName?: string; input?: unknown; result?: unknown }; return metadata.kind === "gmail_inbox_result" ? [{ id: event.id, message: event.message, createdAt: event.createdAt, toolName: metadata.toolName, input: metadata.input, result: metadata.result }] : []; }
+        catch { return []; }
+      }).slice(0, 10);
+    }),
+    approvals: adminProcedure.query(async ({ ctx }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      return (await listApprovalRequests(ctx.user.id)).filter(item => item.tag === "gmail_chat" && item.status === "pending");
+    }),
+    clearLegacyApprovals: adminProcedure.mutation(async ({ ctx }) => {
+      if (!(await isConfiguredPlatformOwner(ctx.user.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Private Inbox is owner-only." });
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database is not available." });
+      const result = await db.execute(sql.raw("UPDATE approval_requests SET status = 'rejected', \"executionStatus\" = 'cancelled', \"decidedAt\" = now(), \"updatedAt\" = now() WHERE \"userId\" = " + Number(ctx.user.id) + " AND tag = 'gmail_chat' AND status = 'pending' AND detail NOT LIKE '%\"leadId\"%' RETURNING id"));
+      return { cleared: (result.rows ?? []).length };
+    }),
   }),
 
   emailOptOuts: router({

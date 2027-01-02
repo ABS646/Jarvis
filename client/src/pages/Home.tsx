@@ -67,7 +67,7 @@ import { useLocation } from "wouter";
 import { estimateVideoCostFromPricingSkus } from "../../../shared/video-pricing";
 
 type LogKind = "user" | "system" | "info" | "success" | "wait" | "error";
-type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget";
+type View = "Overview" | "AI Assistant" | "Agent Runs" | "Tasks & Workflows" | "Leads & Outreach" | "Integrations" | "Video Studio" | "Analytics" | "Approval Center" | "Settings" | "Billing" | "Owner Budget" | "Inbox";
 type CommandTool = "chat" | "knowledge" | "video" | "leads" | "tasks" | "connections" | "approvals" | "analytics";
 type ConnectionStatus = "Connected" | "Not connected" | "Setup required" | "Pending" | "Error" | "Simulated" | "Ready";
 
@@ -257,6 +257,7 @@ const workspaceRoutes: Record<View, string> = {
   "Agent Runs": "/agents",
   "Tasks & Workflows": "/tasks",
   "Leads & Outreach": "/leads",
+  "Inbox": "/inbox",
   "Integrations": "/integrations",
   "Video Studio": "/video",
   "Analytics": "/analytics",
@@ -275,7 +276,7 @@ const workspaceNav: Array<{ label: View; icon: LucideIcon; group: "Workspace" | 
   { label: "Settings", icon: Settings2, group: "System" },
 ];
 
-const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
+const routeToView: Record<string, View> = { "/": "AI Assistant", "/assistant": "AI Assistant", "/agents": "Agent Runs", "/dashboard": "Overview", "/tasks": "AI Assistant", "/leads": "Leads & Outreach", "/inbox": "Inbox", "/integrations": "Integrations", "/video": "AI Assistant", "/analytics": "AI Assistant", "/approvals": "AI Assistant", "/settings": "Settings", "/billing": "Billing", "/admin": "Owner Budget" };
 
 const welcomeMessage: ChatMessage = { role: "assistant", content: "Hello. I’m J.A.R.V.I.S, and I’m ready when you are. What do we have today?" };
 const cleanVideoText = (value: string) => value
@@ -782,7 +783,12 @@ export default function Home() {
     onError: error => flash("API Vault update failed", error.message),
   });
   const environmentRemove = trpc.environment.remove.useMutation({ onSuccess: async (_result, variables) => { await environmentQuery.refetch(); await activityQuery.refetch(); flash("Credential removed", `${variables.name} was removed from your API Vault.`); }, onError: error => flash("Credential could not be removed", error.message) });
-  const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview });
+  const activityQuery = trpc.workflows.activity.list.useQuery(undefined, { enabled: !isPublicPreview, refetchInterval: 10000 });
+  const [resolvedGmailLeadReplyApprovals, setResolvedGmailLeadReplyApprovals] = useState<number[]>([]);
+  const gmailLeadReplyDecision = trpc.workflows.approvals.decide.useMutation({
+    onSuccess: async (_result, variables) => { setResolvedGmailLeadReplyApprovals(current => [...current, variables.id]); await activityQuery.refetch(); flash("Gmail approval updated", "The lead-reply action was processed."); },
+    onError: error => flash("Gmail approval failed", error.message),
+  });
   const activityRecord = trpc.workflows.activity.record.useMutation({ onSuccess: () => void activityQuery.refetch() });
   const knowledgeDocumentsQuery = trpc.knowledge.list.useQuery(undefined, { enabled: !isPublicPreview });
   const knowledgeAdd = trpc.knowledge.addText.useMutation({ onSuccess: async () => { await knowledgeDocumentsQuery.refetch(); setKnowledgeTitle(""); setKnowledgeContent(""); flash("Knowledge saved", "J.A.R.V.I.S can now retrieve this information when it is relevant."); }, onError: error => flash("Knowledge could not be saved", error.message) });
@@ -972,6 +978,14 @@ export default function Home() {
       return { ...connection, status: catalogRecord?.configured ? "Not connected" : "Setup required", meta: catalogRecord?.configured ? "OAuth is configured; connect an account" : connectionRequirements[connection.id] || "Provider configuration required" };
     }));
   }, [connectorCatalog.data, connectorList.data, providerStatus.data]);
+
+  const gmailLeadReplyNotifications = (activityQuery.data ?? []).flatMap(event => {
+    try {
+      const metadata = JSON.parse(event.metadata ?? "{}") as { kind?: string; approvalId?: number; sender?: string; subject?: string; draft?: string; leadId?: number };
+      if (metadata.kind !== "gmail_lead_reply" || !Number.isInteger(metadata.approvalId) || !metadata.draft) return [];
+      return [{ eventId: event.id, approvalId: metadata.approvalId!, sender: metadata.sender ?? "Lead", subject: metadata.subject ?? "Lead reply", draft: metadata.draft, leadId: metadata.leadId }];
+    } catch { return []; }
+  }).filter(item => !resolvedGmailLeadReplyApprovals.includes(item.approvalId)).slice(0, 5);
 
   useEffect(() => {
     if (!activityQuery.data) return;
@@ -1404,7 +1418,6 @@ export default function Home() {
     setLastAction("J.A.R.V.I.S IS THINKING");
     addLog("info", "Processing command through the J.A.R.V.I.S reasoning core. No external workflow was started.");
     addLog("info", "J.A.R.V.I.S reasoning core is analyzing the request...");
-    flash("J.A.R.V.I.S is thinking", "Your command is being analyzed with the tactical reasoning core.");
     setLastAction("REASONING CORE ACTIVE");
     try {
       if (isVideoRequest(trimmed)) {
@@ -1782,7 +1795,7 @@ export default function Home() {
             const progress = task.progress ?? 0;
             return <div className="chat-video-status lead-campaign-chat-card" key={task.id} role="status"><strong>LEAD HUNTER · {task.status === "completed" ? "CAMPAIGN COMPLETE" : task.error === "Stopped by you" ? "STOPPED" : task.status === "failed" ? "CAMPAIGN FAILED" : "SEARCHING"}</strong><span>{total} of {requested} leads saved · {campaign.completedMarkets ?? 0}/{campaign.totalMarkets ?? 0} markets · {progress}%</span>{campaign.activeMarket && <span>Current city: {campaign.activeMarket.city}, {campaign.activeMarket.country}</span>}{campaign.lastUpdatedAt && <span>Last update: {new Date(campaign.lastUpdatedAt).toLocaleString()}</span>}{(task.status === "pending" || task.status === "running") && <><button type="button" className="secondary-action" onClick={async () => { try { await leadAdvance.mutateAsync(); await workflowTasksQuery.refetch(); } catch (error) { console.warn("[Lead Hunter] manual retry failed", error); } }}>Retry step</button><button type="button" className="secondary-action" onClick={async () => { await leadStop.mutateAsync(); await workflowTasksQuery.refetch(); }}>Stop search</button></>}{(campaign.lastError || task.error) && <span>Last error: {campaign.lastError || task.error}</span>}{(campaign.leads?.length ?? 0) > 0 && <details open><summary>View {campaign.leads!.length} saved businesses</summary><div className="lead-campaign-chat-list">{campaign.leads!.map(lead => <div className="lead-campaign-chat-row" key={lead.id}><b>{lead.name}</b><small>{lead.city}, {lead.country} · Score {lead.score}</small>{lead.email && <small>Email: {lead.email}</small>}{lead.phone && <small>Phone: {lead.phone}</small>}<a href={lead.sourceUrl} target="_blank" rel="noreferrer">Source record</a></div>)}</div></details>}</div>;
           })}
-          {approvals.filter(item => item.tag === "gmail_chat").map(item => {
+          {approvals.filter(item => { if (item.tag !== "gmail_chat") return false; try { return Number.isInteger((JSON.parse(item.detail) as { leadId?: number }).leadId); } catch { return false; } }).map(item => {
             const draft = parseGmailApproval(item.detail);
             if (!draft) return null;
             return <div className="chat-video-status lead-campaign-chat-card" key={"chat-approval-" + item.id}><strong>EMAIL APPROVAL REQUIRED</strong><span>To: {draft.to}</span><span>Subject: {draft.subject}</span><p className="chat-approval-body">{draft.body}</p><div className="approval-queue-actions"><button className="approve-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, true)}><Check size={14} /> Approve & send</button><button className="reject-action" disabled={approvalDecide.isPending} onClick={() => void resolveApproval(item, false)}><X size={14} /> Reject</button><button className="text-action" onClick={() => navigateTo("Approval Center")}>Open Approval Center <ChevronRight size={13} /></button></div></div>;
@@ -1791,6 +1804,20 @@ export default function Home() {
         </div>
         {lightboxUrl && <div className="chat-image-lightbox" role="dialog" aria-modal="true" onClick={() => setLightboxUrl(null)}><button type="button" aria-label="Close image preview" onClick={() => setLightboxUrl(null)}><X size={20} /></button><img src={lightboxUrl} alt="Attachment preview" /></div>}
         {showJumpToLatest && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>↓ Jump to latest</button>}
+        {gmailLeadReplyNotifications.length > 0 && <section className="gmail-lead-reply-cards" aria-label="New Lead Hunter email replies">
+          {gmailLeadReplyNotifications.map(item => <article key={item.approvalId} className="ai-message assistant">
+            <div className="ai-avatar">J</div>
+            <div className="ai-bubble">
+              <span>J.A.R.V.I.S · LEAD REPLY</span>
+              <strong>{item.sender} — {item.subject}</strong>
+              <p className="whitespace-pre-wrap">{item.draft}</p>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button type="button" className="primary-action" onClick={() => gmailLeadReplyDecision.mutate({ id: item.approvalId, status: "approved" })} disabled={gmailLeadReplyDecision.isPending}>Approve &amp; send</button>
+                <button type="button" className="secondary-action" onClick={() => gmailLeadReplyDecision.mutate({ id: item.approvalId, status: "rejected" })} disabled={gmailLeadReplyDecision.isPending}>Reject</button>
+              </div>
+            </div>
+          </article>)}
+        </section>}
         <div className="ai-composer jarvis-full-chat-composer">
           <div className="ai-attachments">{attachments.map(item => <div className="attachment-chip" key={item.id}>{item.type.startsWith("image/") && item.previewUrl ? <img src={item.previewUrl} alt="" /> : item.type.startsWith("video/") ? <Video size={16} /> : item.type.startsWith("audio/") ? <Headphones size={16} /> : <Upload size={13} />}<span className="attachment-chip-main"><b>{item.name}</b><small>{item.uploadStatus === "uploading" ? "Uploading " + (item.uploadProgress ?? 0) + "%" : item.uploadStatus === "failed" ? item.uploadError : item.textContent !== undefined || item.type.startsWith("image/") ? "Ready for J.A.R.V.I.S" : "Saved · preview only"}</small>{item.uploadStatus === "uploading" && <i className="attachment-progress"><i style={{ width: (item.uploadProgress ?? 0) + "%" }} /></i>}</span>{item.uploadStatus === "failed" && <button type="button" onClick={() => retryAttachment(item.id)}>Retry</button>}<button type="button" onClick={() => removeAttachment(item.id)} aria-label={"Remove " + item.name}><X size={12} /></button></div>)}</div>
           <div className="ai-input-row">
@@ -1999,6 +2026,7 @@ export default function Home() {
           <button className={`app-nav-item ${view === "Tasks & Workflows" ? "active" : ""}`} onClick={() => navigateTo("Tasks & Workflows")}><Layers3 size={17} /><span>Projects</span></button>
           <button className={`app-nav-item ${view === "Agent Runs" ? "active" : ""}`} onClick={() => { setLocation("/agents"); setSidebarOpen(false); }}><Network size={17} /><span>Agents</span></button>
           <button className={`app-nav-item ${view === "Leads & Outreach" ? "active" : ""}`} onClick={() => { setLocation("/leads"); setSidebarOpen(false); }}><Search size={17} /><span>Lead Hunter</span></button>
+          <button className={`app-nav-item ${view === "Inbox" ? "active" : ""}`} onClick={() => { setLocation("/inbox"); setSidebarOpen(false); }}><Mail size={17} /><span>Private Inbox</span></button>
           <button className={`app-nav-item ${view === "Integrations" ? "active" : ""}`} onClick={() => navigateTo("Integrations")}><Unplug size={17} /><span>Connections</span></button>
           <button className="app-nav-item" onClick={() => { setProfileOpen(true); setSidebarOpen(false); }}><Users size={17} /><span>Profile</span></button>
           <button className={`app-nav-item ${view === "Billing" ? "active" : ""}`} onClick={() => navigateTo("Billing")}><CreditCard size={17} /><span>Billing</span></button>
