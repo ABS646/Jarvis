@@ -11,7 +11,13 @@ const processBackgroundJob = inngest.createFunction(
     retries: 3,
   },
   { event: "velto/background-job.queued" },
-  async ({ event, step }) => {
+  async (rawContext: unknown) => {
+    const { event, step } = rawContext as {
+      event: { data: Record<string, unknown> };
+      step: {
+        run<T>(id: string, callback: () => Promise<T>): Promise<T>;
+      };
+    };
     const userId = Number(event.data.userId);
     const kind = typeof event.data.kind === "string" ? event.data.kind : "";
     if (!Number.isSafeInteger(userId) || userId < 1 || !kind) {
