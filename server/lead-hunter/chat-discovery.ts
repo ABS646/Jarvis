@@ -245,8 +245,7 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const [south, north, west, east] = bounds;
   const bbox = `${south},${west},${north},${east}`;
   const selectors = leadMarketSelectors(market.category);
-  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("
-");
+  const clauses = selectors.map(selector => `nwr["name"]${selector}(${bbox});`).join("\n");
   // Fetch a wider candidate set because many OSM businesses have a website tag or
   // are already saved. This is still capped to protect provider load and function time.
   const candidateLimit = Math.min(Math.max(cap * 20, 100), 1500);
