@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRoutineReplyApproval, GMAIL_PROCESSING_LEASE_MS, isGmailMessageLeaseExpired, isSafeRoutineReply } from "./gmail-auto-replies";
+import { buildRoutineReplyApproval, GMAIL_PROCESSING_LEASE_MS, isBlockedGmailSender, isDraftableLeadReply, isGmailMessageLeaseExpired, isSafeRoutineReply } from "./gmail-auto-replies";
 
 describe("Gmail auto-reply safety gate", () => {
   it("allows only high-confidence short routine replies", () => {
@@ -37,5 +37,24 @@ describe("Gmail inbox processing recovery", () => {
     expect(isGmailMessageLeaseExpired(new Date(now - GMAIL_PROCESSING_LEASE_MS - 1), now)).toBe(true);
     expect(isGmailMessageLeaseExpired(new Date(now - 60_000), now)).toBe(false);
     expect(isGmailMessageLeaseExpired("not-a-date", now)).toBe(false);
+  });
+});
+
+describe("Gmail lead reply filtering", () => {
+  it("blocks no-reply, newsletter, notification and automated mail", () => {
+    expect(isBlockedGmailSender({ from: "Store <no-reply@store.example>", subject: "Thanks" })).toBe(true);
+    expect(isBlockedGmailSender({ from: "News <news@store.example>", subject: "Weekly newsletter", listId: "weekly.store.example" })).toBe(true);
+    expect(isBlockedGmailSender({ from: "Alerts <alerts@store.example>", subject: "Account notification" })).toBe(true);
+    expect(isBlockedGmailSender({ from: "System <system@store.example>", subject: "Receipt", autoSubmitted: "auto-generated" })).toBe(true);
+  });
+
+  it("allows ordinary human senders without mailing-list headers", () => {
+    expect(isBlockedGmailSender({ from: "Owner <owner@cafe.example>", subject: "Re: Website enquiry" })).toBe(false);
+  });
+
+  it("accepts a non-empty draft for a verified lead even when it needs owner review", () => {
+    expect(isDraftableLeadReply({ classification: "important", confidence: 0.8, reply: "Thanks. I will review the details and get back to you." })).toBe(true);
+    expect(isDraftableLeadReply({ confidence: 0.59, reply: "Thanks." })).toBe(false);
+    expect(isDraftableLeadReply({ confidence: 0.9, reply: "x".repeat(4001) })).toBe(false);
   });
 });
