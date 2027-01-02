@@ -60,15 +60,14 @@ async function hasPaidApifyEntitlement(userId: number, db: NonNullable<Awaited<R
 }
 
 async function reserveApifyBudget(userId: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
-  const configuredBudget = Number(process.env.APIFY_GLOBAL_MONTHLY_BUDGET_USD ?? "1.50");
+  const configuredBudget = Number(process.env.APIFY_GLOBAL_BUDGET_USD ?? "1.50");
   if (!Number.isFinite(configuredBudget) || configuredBudget <= 0) return null;
   return db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('jarvis_apify_monthly_budget'))`);
     const totals = await tx.execute(sql`
       SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE actual_usd END), 0)::numeric AS committed
       FROM apify_usage_ledger
-      WHERE created_at >= date_trunc('month', now())
-        AND status IN ('reserved', 'completed', 'unknown')
+      WHERE status IN ('reserved', 'completed', 'unknown')
     `);
     const committed = Number((totals.rows ?? [])[0]?.committed ?? 0);
     const remaining = Math.max(0, configuredBudget - committed);
