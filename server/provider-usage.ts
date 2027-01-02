@@ -153,7 +153,7 @@ export async function reserveProviderSpendAmount(input: {
       try { await reserveCustomerCreditsForUsage(id, Number(input.userId), Number(input.reservedCredits)); }
       catch (error) {
         await rejectCustomerCreditsForUsage(id).catch(() => undefined);
-        await settleProviderSpend(id, 0, "failed", 0);
+        await db.execute(sql`UPDATE provider_usage SET actual_usd = 0, status = 'failed', settled_at = NOW() WHERE id = ${id} AND status = 'reserved'`);
         throw error;
       }
     }
