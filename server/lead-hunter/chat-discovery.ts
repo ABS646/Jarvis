@@ -34,6 +34,110 @@ function shortError(error: unknown, fallback: string) {
   return (error instanceof Error ? error.message : fallback).replace(/\s+/g, " ").slice(0, 700);
 }
 
+type ApifyPlace = {
+  placeId?: string;
+  title?: string;
+  categoryName?: string;
+  city?: string;
+  countryCode?: string;
+  country?: string;
+  website?: string;
+  phone?: string;
+  email?: string;
+  url?: string;
+  facebook?: string;
+  instagram?: string;
+};
+
+async function discoverWithApify(userId: number, market: RestaurantLeadMarket, cap: number, db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
+  const token = process.env.APIFY_API_TOKEN?.trim();
+  // Keep paid Actor runs opt-in. A token alone must never trigger billable scraping.
+  if (!token || process.env.APIFY_LEAD_HUNTER_ENABLED !== "true") return null;
+
+  const searchTerm = market.category === "shop" ? "shops"
+    : market.category === "office" ? "offices"
+      : market.category === "craft" ? "craft businesses"
+        : market.category === "amenity" ? "restaurants and cafes"
+          : "restaurants and cafes";
+  const chargeCapUsd = 1.5;
+  const response = await fetch(
+    "https://api.apify.com/v2/acts/compass~crawler-google-places/runs?waitForFinish=25&maxTotalChargeUsd=" + chargeCapUsd + "&maxItems=" + Math.min(cap, 25),
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        searchStringsArray: [searchTerm],
+        locationQuery: market.city + ", " + market.country,
+        maxCrawledPlacesPerSearch: Math.min(cap, 25),
+        language: "en",
+        scrapeSocialMediaProfiles: { facebooks: false, instagrams: false, youtubes: false, tiktoks: false, twitters: false },
+        maximumLeadsEnrichmentRecords: 0,
+        maxCompetitorsToAnalyze: 0,
+      }),
+      signal: AbortSignal.timeout(27_000),
+    },
+  );
+  if (!response.ok) throw new Error("Apify Actor returned HTTP " + response.status);
+  const runPayload = await response.json() as { data?: { status?: string; defaultDatasetId?: string } };
+  const run = runPayload.data;
+  if (run?.status !== "SUCCEEDED" || !run.defaultDatasetId) {
+    throw new Error("Apify run did not finish within the 25-second discovery window.");
+  }
+
+  const datasetResponse = await fetch(
+    "https://api.apify.com/v2/datasets/" + encodeURIComponent(run.defaultDatasetId) + "/items?limit=" + cap + "&clean=true",
+    { headers: { Authorization: "Bearer " + token, Accept: "application/json" }, signal: AbortSignal.timeout(8_000) },
+  );
+  if (!datasetResponse.ok) throw new Error("Apify dataset returned HTTP " + datasetResponse.status);
+  const places = await datasetResponse.json() as ApifyPlace[];
+  const candidates = places.filter(place => place.title?.trim() && !place.website?.trim());
+  const leads: Array<{ id: number; name: string; city: string; country: string; phone: string | null; email: string | null; score: number; sourceUrl: string }> = [];
+  for (const place of candidates) {
+    if (leads.length >= cap) break;
+    const name = place.title!.trim();
+    const phone = place.phone?.trim() || null;
+    const email = place.email?.trim() || null;
+    const sourceUrl = place.url?.trim() || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(name + ", " + market.city);
+    const sourceKey = ("apify/google-maps/" + (place.placeId?.trim() || sourceUrl || (name + "/" + market.city).toLowerCase())).slice(0, 240);
+    const scored = scoreLead({
+      hasWebsite: false,
+      hasActiveSocial: Boolean(place.facebook || place.instagram),
+      hasReachableContact: Boolean(phone || email),
+      industryFit: true,
+      hasAiChat: false,
+    });
+    if (!scored.qualified) continue;
+    const inserted = await db.execute(sql`
+      INSERT INTO lead_prospects (
+        user_id, source_key, name, category, city, country, website, phone, email,
+        source_url, score, status, notes
+      ) VALUES (
+        ${userId}, ${sourceKey}, ${name.slice(0, 255)},
+        ${(place.categoryName || "Business").slice(0, 120)},
+        ${(place.city || market.city).slice(0, 120)},
+        ${(place.country || market.country).slice(0, 80)}, NULL,
+        ${phone?.slice(0, 80) ?? null}, ${email?.slice(0, 320) ?? null},
+        ${sourceUrl.slice(0, 2000)}, ${scored.score}, 'discovered',
+        ${"Discovered via Apify Google Maps. No public website was returned. " + scored.reasons.join("; ")}
+      )
+      ON CONFLICT (user_id, source_key) DO NOTHING
+      RETURNING id, name, city, country, phone, email, score, source_url AS "sourceUrl"
+    `);
+    const lead = (inserted.rows ?? [])[0] as typeof leads[number] | undefined;
+    if (lead) leads.push(lead);
+  }
+  return {
+    requestedMaximum: cap,
+    totalSaved: leads.length,
+    remainingCapacity: Math.max(0, cap - leads.length),
+    source: "Apify Google Maps",
+    markets: [{ city: market.city, country: market.country, found: candidates.length, examined: candidates.length, saved: leads.length }],
+    leads,
+    error: null,
+    note: "Saved immediately to the existing Lead Hunter database. Apify scraping is capped at US$1.50 per Actor run; no outreach was sent.",
+  };
+}
+
 export async function discoverRestaurantLeads(userId: number, markets: RestaurantLeadMarket[], maximum: number) {
   const cap = clampLeadDiscoveryLimit(maximum);
   if (cap === 0) {
@@ -46,6 +150,23 @@ export async function discoverRestaurantLeads(userId: number, markets: Restauran
   const remainingMs = () => deadline - Date.now();
   const db = await getDb();
   if (!db) throw new Error("Database is not available.");
+
+  if (process.env.APIFY_API_TOKEN?.trim() && process.env.APIFY_LEAD_HUNTER_ENABLED === "true") {
+    try {
+      const apifyResult = await discoverWithApify(userId, market, cap, db);
+      if (apifyResult && apifyResult.totalSaved > 0) {
+        await createActivityEvent({
+          userId,
+          kind: "success",
+          message: `Lead Hunter saved ${apifyResult.totalSaved} no-website prospects from Apify in ${market.city}, ${market.country}.`,
+          metadata: JSON.stringify({ maximum: cap, source: apifyResult.source, ...apifyResult.markets[0] }),
+        }).catch(error => console.error("[Lead Hunter] Activity record failed", shortError(error, "activity write failed")));
+        return apifyResult;
+      }
+    } catch (error) {
+      console.warn("[Lead Hunter] Apify unavailable; falling back to OpenStreetMap.", shortError(error, "Apify discovery failed"));
+    }
+  }
 
   const geocodeUrl = new URL("https://nominatim.openstreetmap.org/search");
   geocodeUrl.search = new URLSearchParams({ city: market.city, country: market.country, format: "jsonv2", limit: "1" }).toString();
