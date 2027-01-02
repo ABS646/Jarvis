@@ -81,20 +81,20 @@ export default function LeadHunter() {
   const [showPricing, setShowPricing] = useState(false);
   const [priceEdits, setPriceEdits] = useState<Record<string, { normalNgn: number; discountNgn: number | null; discountAltNgn: number | null }>>({});
 
-  const isAdmin = auth.user?.role === "admin";
+  const isAdmin = auth.user?.role === "admin";\n  const hasAccess = Boolean(auth.user);
   const listInput = useMemo(() => ({
     status: filterStatus || undefined,
     hasWebsite: filterHasWebsite,
     country: country || undefined,
   }), [filterStatus, filterHasWebsite, country]);
 
-  const leads = trpc.leads.list.useQuery(listInput, { enabled: isAdmin, retry: false });
+  const leads = trpc.leads.list.useQuery(listInput, { enabled: hasAccess, retry: false });
   const approvals = trpc.workflows.approvals.list.useQuery(undefined, { enabled: isAdmin, retry: false });
   const pipeline = trpc.leads.pipelineSummary.useQuery(undefined, { enabled: isAdmin, retry: false });
   const jobs = trpc.leads.discoveryJob.useQuery(undefined, { enabled: isAdmin, retry: false });
   const prices = trpc.leads.prices.useQuery(undefined, { enabled: isAdmin && showPricing, retry: false });
-  const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: isAdmin, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
-  const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: isAdmin, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
+  const campaignTasks = trpc.workflows.tasks.list.useQuery(undefined, { enabled: hasAccess, refetchInterval: 3000, refetchIntervalInBackground: true, retry: false });
+  const diagnostics = trpc.leadCampaigns.diagnostics.useQuery(undefined, { enabled: hasAccess, refetchInterval: 10000, refetchIntervalInBackground: true, retry: false });
   const utils = trpc.useUtils();
   const leadAdvance = trpc.leadCampaigns.advance.useMutation({
     onSuccess: async () => {
@@ -138,7 +138,7 @@ export default function LeadHunter() {
   const requestApproval = trpc.leads.requestOutreachApproval.useMutation({
     onSuccess: async () => {
       await utils.leads.list.invalidate();
-      window.alert("Outreach draft submitted for owner approval. Approve it in Approval Center, then send.");
+      window.alert("Outreach draft submitted for your approval. Approve it in Approval Center, then send.");
     },
     onError: error => window.alert(error.message),
   });
@@ -214,7 +214,7 @@ export default function LeadHunter() {
     );
   }
 
-  if (!isAdmin) {
+  if (!auth.user) {
     return (
       <main className="auth-screen">
         <section className="auth-card" style={{ maxWidth: 420 }}>
@@ -341,7 +341,7 @@ export default function LeadHunter() {
           )}
         </div>
         <p className="section-muted" style={{ margin: 0, fontSize: 13 }}>
-          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Google Places is planned as a second source but remains disabled until an API key and an explicit spend limit are configured. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
+          Initial markets: 22 Arab countries. Free discovery uses OpenStreetMap / Overpass public tags. Pro and higher plans use the server-managed Google Maps source within the shared monthly Apify budget; Free and Basic use OpenStreetMap. No-website businesses are saved even when the public listing has no email or phone. Contact details are optional; no target padding.
         </p>
       </section>
 
@@ -361,7 +361,7 @@ export default function LeadHunter() {
         {!diagnostics.isLoading && !diagnostics.isError && !(diagnostics.data?.backgroundJobs?.length) && !(diagnostics.data?.discoveryJobs?.length) && <p className="section-muted">No saved Lead Hunter job errors or job records were found.</p>}
       </section>
 
-      {showPricing && (
+      {isAdmin && showPricing && (
         <section className="surface-panel" style={{ padding: 16, marginBottom: 16, display: "grid", gap: 12 }}>
           <div>
             <span className="section-eyebrow">OWNER PRICING</span>
